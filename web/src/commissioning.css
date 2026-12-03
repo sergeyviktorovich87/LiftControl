@@ -9,3 +9,24 @@
 @media(max-width:760px){.comm-lift-panels{gap:14px}.comm-lift-panels>section{padding:16px}.comm-lift-card .comm-lift-heading h2{font-size:24px}.comm-lift-card .comm-lift-heading{gap:12px}.comm-lift-state{font-size:10px}.comm-readiness{padding:16px;margin-bottom:14px}.comm-lift-panels .comm-section-heading>button{flex-basis:100%;width:100%;min-height:44px}.comm-lift-panels .comm-section-heading>div{flex-basis:100%}.comm-lift-card .comm-issue>button{width:100%;min-height:44px}.comm-tabs{grid-template-columns:repeat(2,minmax(0,1fr))}.comm-general-issues{padding:10px}}
 
 @media(max-width:760px){.comm-lift-detail{padding:0;border:0}.comm-show-detail .comm-lift-card{width:100%}}
+
+.comm-lift-filters{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 12px}
+.comm-workspace .comm-lift-filters button{min-height:40px;padding:6px 9px;font-size:12px;gap:6px;white-space:normal;background:var(--surface)}
+.comm-workspace .comm-lift-filters button[aria-pressed=true]{color:var(--green);border-color:var(--green);background:var(--pale)}
+.comm-lift-filters button span{color:var(--text);background:var(--soft);border-radius:10px;padding:1px 5px;font-size:10px}
+.comm-filter-hint{font-size:11px;color:var(--muted);margin:0 0 12px;line-height:1.45}
+.comm-workspace .comm-site-blockers{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:9px;width:100%;margin:0 0 12px;padding:9px 11px;min-height:52px;border-color:color-mix(in srgb,#ba7310,transparent 65%);background:color-mix(in srgb,var(--surface),#ba7310 9%);color:var(--text);text-align:left}
+.comm-site-blockers b,.comm-site-blockers small{display:block;white-space:normal;overflow-wrap:anywhere}
+.comm-site-blockers small{font-weight:400;color:var(--muted);padding-top:3px;line-height:1.35}
+.comm-site-blockers>svg:first-child{color:#ba7310}
+.comm-lift-copy>small.comm-lift-blocker{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:var(--text);font-weight:650;line-height:1.4}
+.comm-no-match{text-align:center;padding:0 0 16px}
+.comm-no-match .comm-empty{padding-bottom:8px}
+.comm-access-note{margin:0 0 12px;color:var(--muted);font-size:12px;line-height:1.4}
+.comm-project-delivery{margin-top:14px}
+@media(max-width:760px){
+ .comm-workspace .comm-tabs{grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin-bottom:13px}
+ .comm-workspace .comm-tabs>button{padding:7px 4px;min-height:40px}
+ .comm-workspace .comm-project-heading>.actions{max-width:none}
+ .comm-workspace .comm-object-progress{margin-bottom:11px}
+}
