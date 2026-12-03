@@ -84,8 +84,53 @@ self.addEventListener('pushsubscriptionchange',event=>event.waitUntil((async()=>
 /* Network-only app navigation. Never cache authenticated HTML, API, or uploads.
  * Existing push handling above remains unchanged. */
 const offlinePage='<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#18372b"><title>Лифт Контроль — нет связи</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#eef2ee;font:16px system-ui;color:#18372b}main{max-width:340px;padding:28px}a{display:inline-block;padding:12px 18px;background:#237451;color:white;border-radius:10px;text-decoration:none}</style></head><body><main><h1>Нет связи с сервером</h1><p>Проверьте интернет. Данные не загружены. Офлайн-отправка заявок не поддерживается.</p><a href="/">Повторить подключение</a></main></body></html>';
+/* Android share entry: the posted text stays in this page's short-lived
+ * session storage. No server request or publication is made here. */
+const LC_SHARE_KEY='liftcontrol.chat-share.v1';
+function sharePage(status,message,script='',nonce=''){
+ return new Response('<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Черновик · Лифт Контроль</title><main><h1>Лифт Контроль</h1><p>'+message+'</p><a href="/#chat">Открыть чат</a></main>'+script+'</html>',{
+  status,headers:{
+   'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer',
+   'Content-Security-Policy':"default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"+(nonce?"; script-src 'nonce-"+nonce+"'":"")
+  }
+ });
+}
+async function receiveChatShare(request){
+ const fallback=()=>sharePage(422,'Не удалось принять текст. Скопируйте его и вставьте в чате механиков.');
+ if(request.headers.get('sec-fetch-site')==='cross-site')return fallback();
+ if(!/^application\/x-www-form-urlencoded(?:;|$)/i.test(request.headers.get('content-type')||''))return fallback();
+ const tooLong=()=>sharePage(413,'Текст длиннее 4000 символов. Скопируйте нужную часть и вставьте в чат.');
+ try{
+  // Read a bounded body rather than letting an arbitrary POST buffer to completion.
+  const reader=request.body?.getReader();
+  if(!reader)return fallback();
+  const decoder=new TextDecoder();
+  let size=0,raw='';
+  for(;;){
+   const {done,value}=await reader.read();
+   if(done)break;
+   size+=value.byteLength;
+   if(size>65536){void reader.cancel().catch(()=>{});return tooLong();}
+   raw+=decoder.decode(value,{stream:true});
+  }
+  const items=new URLSearchParams(raw+decoder.decode());
+  const text=(items.get('text')||'').trim(),url=(items.get('url')||'').trim(),title=(items.get('title')||'').trim();
+  const body=[text||title,url&&(text||title).includes(url)?'':url].filter(Boolean).join('\n');
+  if(!body)return fallback();
+  if(body.length>4000)return tooLong();
+  const nonce=crypto.randomUUID();
+  const draft=JSON.stringify(JSON.stringify({body,created:Date.now()})).replace(/</g,'\\u003c');
+  const script='<script nonce="'+nonce+'">try{sessionStorage.setItem('+JSON.stringify(LC_SHARE_KEY)+','+draft+');location.replace("/#chat");}catch{}</script>';
+  return sharePage(200,'Открываем черновик. Если он не появился, скопируйте текст и вставьте в чате.',script,nonce);
+ }catch{return fallback();}
+}
+
 self.addEventListener('fetch',event=>{
  const request=event.request;
+ const target=new URL(request.url);
+ if(request.method==='POST'&&request.mode==='navigate'&&target.origin===self.location.origin&&target.pathname==='/share-to-chat/'){
+  event.respondWith(receiveChatShare(request));return;
+ }
  if(request.method!=='GET'||request.mode!=='navigate')return;
  const url=new URL(request.url);
  if(url.origin!==self.location.origin||!['/','/login/'].includes(url.pathname))return;

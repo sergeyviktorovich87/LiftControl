@@ -1,12 +1,13 @@
 import MessageReceipt from './MessageReceipt';
 import {MAX_FILE_BYTES,MAX_MULTIPART_FILES} from './uploadLimits.js';
 import MediaLibrary from './MediaLibrary';
-import React,{useCallback,useEffect,useRef,useState} from 'react';
-import {ArrowDown,ArrowLeft,Camera,ChevronRight,ClipboardList,Copy,Download,FileText,Menu,MessageSquare,MoreVertical,Paperclip,Pin,Reply,Search,Send,X} from 'lucide-react';
-import {api,download,PREVIEW} from './api';
+import React,{useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
+import {ArrowDown,ArrowLeft,Camera,ChevronRight,Clipboard,ClipboardList,Copy,Download,FileText,Menu,MessageSquare,MoreVertical,Paperclip,Pin,Reply,Search,Send,X} from 'lucide-react';
+import {api,download,PREVIEW,record} from './api';
 import {Dialog,Field} from './components';
 import {prepareImages} from './imageCompression';
 import './chat.css';
+import {appendChatText,CHAT_TEXT_MAX,takeChatShare} from './chatShare';
 
 export default function ChatMedia({user,data,initialReference,onReferenceChange,onOpenReference,initialMessage,onMessageOpened,onRead,commissioning=false,onBack,onOpenMenu,menuButton,drafts,outbox}){
  const draftKey=(commissioning?'commissioning:':'')+user.id+':'+user.organization_id;
@@ -17,6 +18,42 @@ export default function ChatMedia({user,data,initialReference,onReferenceChange,
  const end=useRef(),input=useRef(),textInput=useRef(),viewport=useRef(),messageId=useRef(initialMessage||new URLSearchParams(location.search).get('message')),focused=useRef(false);
  const atBottom=useRef(true),loaded=useRef(false),previousMax=useRef(0),reading=useRef(false),readThrough=useRef(0),operationId=useRef(null);
  const route=commissioning?'commissioning/chat/':'chat/';
+ const [shared,setShared]=useState(null),[pasteMessage,setPasteMessage]=useState('');
+ const bodyRef=useRef(body);bodyRef.current=body;
+ useLayoutEffect(()=>{
+  const field=textInput.current;
+  if(!field)return;
+  field.style.height='auto';
+  field.style.height=Math.min(field.scrollHeight,140)+'px';
+ },[body]);
+
+ const applyBody=value=>{
+  operationId.current=null;bodyRef.current=value;setBody(value);
+  if(drafts){if(value)drafts.set(draftKey,value);else drafts.delete(draftKey);}
+ };
+ useEffect(()=>{
+  if(commissioning||PREVIEW)return;
+  let text;
+  try{text=takeChatShare(sessionStorage);}catch{record('chat_share','chat/','storage_error');return;}
+  if(!text)return;
+  record('chat_share','chat/','received');
+  if(bodyRef.current.trim()){setShared(text);return;}
+  applyBody(text);
+  setPasteMessage('Текст в черновике. Чат: '+user.organization+'.');
+ },[]);
+ const insertText=text=>{
+  try{
+   const next=appendChatText(bodyRef.current,text);
+   if(next===null){setPasteMessage('Скопируйте текст, затем нажмите «Вставить текст».');return false;}
+   applyBody(next);setPasteMessage('Текст вставлен в черновик.');textInput.current?.focus();
+   return true;
+  }catch(e){setPasteMessage(e.message);return false;}
+ };
+ const paste=async()=>{
+  try{record('chat_clipboard',route,insertText(await navigator.clipboard.readText())?'inserted':'rejected');}
+  catch{record('chat_clipboard',route,'unavailable');setPasteMessage('Удерживайте поле сообщения и выберите «Вставить».');textInput.current?.focus();}
+ };
+
  const selectedMessage=()=>messageId.current;
  const changeReference=value=>{setReference(value);onReferenceChange?.(value);};
  const refresh=useCallback(async()=>{try{
@@ -45,13 +82,12 @@ export default function ChatMedia({user,data,initialReference,onReferenceChange,
   if(outbox&&!PREVIEW){
     outbox.add(payload,files);
     drafts.delete(draftKey);
-    setBody('');setFiles([]);setReply(null);changeReference(null);
-    if(textInput.current)textInput.current.style.height='';
+    applyBody('');setPasteMessage('');setFiles([]);setReply(null);changeReference(null);
     requestAnimationFrame(scrollBottom);
     return;
   }
   if(files.length){const form=new FormData();for(const [key,value] of Object.entries(payload))form.append(key,String(value));for(const f of files)form.append(commissioning?'photos':'files',f);payload=form;}
-  await api(route,{method:'POST',body:payload});operationId.current=null;drafts?.delete(draftKey);setBody('');setFiles([]);setReply(null);changeReference(null);if(input.current)input.current.value='';atBottom.current=true;await refresh();requestAnimationFrame(scrollBottom);
+  await api(route,{method:'POST',body:payload});operationId.current=null;drafts?.delete(draftKey);applyBody('');setPasteMessage('');setFiles([]);setReply(null);changeReference(null);if(input.current)input.current.value='';atBottom.current=true;await refresh();requestAnimationFrame(scrollBottom);
  }catch(e){setError(e.message);}finally{setBusy(false);}};
  const pin=async message=>{try{await api('chat/'+message.id+'/pin/',{method:'POST',body:{pinned:!message.pinned}});await refresh();}catch(e){setError(e.message);}};
  const copy=async message=>{try{await navigator.clipboard.writeText(message.body||'');}catch{setError('Не удалось скопировать текст.');}};
@@ -83,12 +119,14 @@ export default function ChatMedia({user,data,initialReference,onReferenceChange,
   </div></div>{below>0&&<button type="button" className="messenger-down" onClick={scrollBottom} aria-label={'Новых сообщений: '+below}><ArrowDown size={20}/><span>{below}</span></button>}</div>
   {error&&<p className="error" role="alert">{error}</p>}
   <form className="messenger-compose" onSubmit={send}>
+   {!commissioning&&shared&&<div className="messenger-share-choice"><div><b>Текст из другого приложения</b><small>Добавить к текущему черновику в чате «{user.organization}»?</small></div><button type="button" onClick={()=>{if(insertText(shared))setShared(null);}}>Добавить</button><button type="button" aria-label="Не добавлять текст" onClick={()=>setShared(null)}><X size={16}/></button></div>}
+   {!commissioning&&pasteMessage&&<p className="messenger-paste-status" role="status">{pasteMessage}</p>}
    {reply&&<div className="messenger-compose-context"><Reply size={18}/><span><b>{reply.author_name}</b><small>{reply.body||'Вложение'}</small></span><button type="button" aria-label="Отменить ответ" onClick={()=>setReply(null)}><X size={17}/></button></div>}
    {reference&&<div className="messenger-compose-context"><FileText size={18}/><span>{reference.title}</span><button type="button" aria-label="Убрать карточку" onClick={()=>changeReference(null)}><X size={17}/></button></div>}
    {files.length>0&&<div className="pending-attachments">{files.map((f,i)=><span key={i}>{f.name}<button type="button" aria-label={'Убрать '+f.name} disabled={busy} onClick={()=>{operationId.current=null;setFiles(prev=>prev.filter((_,index)=>index!==i));}}><X size={14}/></button></span>)}</div>}
    {linkPicker&&!commissioning&&<label className="messenger-link-picker">Прикрепить карточку<select aria-label="Прикрепить заявку или запчасть" value="" disabled={busy} onChange={e=>{const [kind,id]=e.target.value.split(':');const selected=(kind==='ticket'?data?.tickets:data?.parts)?.find(x=>x.id===Number(id));changeReference(selected?{kind,id:selected.id,title:kind==='ticket'?selected.title:selected.part}:null);setLinkPicker(false);}}><option value="">Выберите…</option><optgroup label="Заявки">{(data?.tickets||[]).map(t=><option key={t.id} value={'ticket:'+t.id}>#{t.id} · {t.title}</option>)}</optgroup><optgroup label="Запчасти">{(data?.parts||[]).map(p=><option key={p.id} value={'part:'+p.id}>#{p.id} · {p.part}</option>)}</optgroup></select></label>}
    <div className="messenger-input-row"><label className={'icon-button messenger-attach '+(busy?'disabled':'')} title={commissioning?'Прикрепить фото':'Фото и видео'}><Paperclip size={22}/><input ref={input} type="file" accept={commissioning?'image/jpeg,image/png,image/webp':'image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm'} multiple aria-label={commissioning?'Прикрепить фото':'Прикрепить фото или видео'} onChange={choose} disabled={busy||PREVIEW}/></label>
-   <textarea ref={textInput} rows={1} value={body} maxLength={4000} onChange={e=>{operationId.current=null;setBody(e.target.value);if(drafts){if(e.target.value)drafts.set(draftKey,e.target.value);else drafts.delete(draftKey);}e.target.style.height='auto';e.target.style.height=Math.min(e.target.scrollHeight,140)+'px';}} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();send(e);}}} placeholder="Сообщение…" aria-label="Сообщение" disabled={busy}/>{!commissioning&&<button type="button" className="icon-button" aria-label="Прикрепить карточку" title="Прикрепить карточку" onClick={()=>setLinkPicker(v=>!v)}><FileText size={20}/></button>}{<label className="icon-button messenger-attach messenger-camera" title="Снять фото"><Camera size={22}/><input type="file" aria-label="Снять фото" accept="image/*" capture="environment" onChange={choose} disabled={busy||PREVIEW}/></label>}<button className="messenger-send" aria-label={busy?'Отправка…':'Отправить'} disabled={busy||!body.trim()&&!files.length&&!reference}><Send size={21}/></button></div>
+   <textarea ref={textInput} rows={1} value={body} maxLength={CHAT_TEXT_MAX} onChange={e=>{applyBody(e.target.value);setPasteMessage('');}} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();send(e);}}} placeholder="Сообщение…" aria-label="Сообщение" disabled={busy}/>{!commissioning&&!PREVIEW&&<button type="button" className="icon-button messenger-clipboard" aria-label="Вставить текст" title="Вставить текст" disabled={busy} onClick={paste}><Clipboard size={19}/></button>}{!commissioning&&<button type="button" className="icon-button" aria-label="Прикрепить карточку" title="Прикрепить карточку" onClick={()=>setLinkPicker(v=>!v)}><FileText size={20}/></button>}{<label className="icon-button messenger-attach messenger-camera" title="Снять фото"><Camera size={22}/><input type="file" aria-label="Снять фото" accept="image/*" capture="environment" onChange={choose} disabled={busy||PREVIEW}/></label>}<button className="messenger-send" aria-label={busy?'Отправка…':'Отправить'} disabled={busy||!body.trim()&&!files.length&&!reference}><Send size={21}/></button></div>
   </form>
   {exporting&&<Dialog title="Выгрузить чат" onClose={()=>setExporting(false)}><form onSubmit={async e=>{e.preventDefault();const fields=new FormData(e.currentTarget);setBusy(true);try{download('LiftControl-chat.csv',await api(`chat/export/?from=${fields.get('from')}&to=${fields.get('to')}`,{blob:true}));setExporting(false);}catch(e){setError(e.message);}finally{setBusy(false);}}}><div className="form-grid"><Field label="С"><input type="date" name="from" required/></Field><Field label="По"><input type="date" name="to" required defaultValue={new Date().toLocaleDateString('en-CA',{timeZone:user.timezone})}/></Field></div><footer className="form-actions"><button type="button" onClick={()=>setExporting(false)}>Отмена</button><button className="primary" disabled={busy}>Скачать CSV</button></footer></form></Dialog>}
  </section>;
