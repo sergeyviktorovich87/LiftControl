@@ -17,8 +17,8 @@ def enqueue_due_inspections(now=None):
             continue
         today = local.date()
         candidates = Elevator.objects.filter(
-            organization=company, active=True, assigned_technician__active=True,
-            assigned_technician__organization=company, next_inspection_on__gt=today,
+            organization=company, active=True, deleted_at__isnull=True,
+            building__deleted_at__isnull=True, next_inspection_on__gte=today,
             next_inspection_on__lte=today + timedelta(days=5),
         )
         for elevator_id in candidates.values_list('pk', flat=True).iterator():
@@ -29,10 +29,18 @@ def enqueue_due_inspections(now=None):
                     continue
                 recipients = list(Membership.objects.filter(
                     organization=company, role='MECHANIC', technician_id=elevator.assigned_technician_id,
+                    technician__active=True, technician__organization=company,
                     active=True, user__is_active=True,
                 ).values_list('user_id', flat=True))
                 if not recipients:
-                    continue
+                    # Escalate once on the due date, not every morning of the window.
+                    if elevator.next_inspection_on != today:
+                        continue
+                    recipients = list(Membership.objects.filter(organization=company,
+                        role__in=('ADMIN', 'DIRECTOR', 'DISPATCHER'), active=True,
+                        user__is_active=True).values_list('user_id', flat=True))
+                    if not recipients:
+                        continue
                 reminder, _ = InspectionReminder.objects.get_or_create(
                     elevator=elevator, inspection_on=elevator.next_inspection_on, reminder_on=today,
                 )

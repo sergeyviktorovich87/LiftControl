@@ -6,7 +6,7 @@ export default function useChatOutbox(user,commissioning=false) {
   const [entries,setEntries]=useState([]);
   const [revision,setRevision]=useState(0);
   const scope=user && (commissioning?'commissioning:':'')+user.id+':'+user.organization_id;
-  const first=entries.find(entry=>entry.scope===scope);
+  const first=entries.find(entry=>entry.scope===scope&&entry.status!=='error');
   const add=useCallback((payload,files)=>{
     const bytes=crypto.getRandomValues(new Uint8Array(16));
     bytes[6]=(bytes[6] & 15) | 64;

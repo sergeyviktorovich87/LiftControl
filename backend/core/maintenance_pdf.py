@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
+from django.db.models import OuterRef, Subquery
 from django.utils import timezone
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.exceptions import ValidationError
@@ -24,7 +25,7 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from .access import MemberAccess, org
-from .models import Elevator, Maintenance, Ticket
+from .models import Elevator, Maintenance, Membership, Ticket, TicketEvent
 
 logger = logging.getLogger(__name__)
 _FONT = 'LiftControl-DejaVu'
@@ -167,7 +168,12 @@ def _journal(request, elevator_id):
         dates['completed_at__lt'] = datetime.combine(end + timedelta(days=1), time.min, tzinfo=local_zone)
     scope = dict(dates, organization=organization, elevator=lift)
     maintenance = Maintenance.objects.filter(**scope).select_related('technician').order_by('completed_at', 'pk')
-    tickets = Ticket.objects.filter(**scope, status=Ticket.Status.DONE).select_related('assigned_to').order_by(
+    actor = TicketEvent.objects.filter(ticket_id=OuterRef('pk'), action='completed',
+        organization=organization).order_by('-pk')
+    tickets = Ticket.objects.filter(**scope, status=Ticket.Status.DONE).select_related('assigned_to').annotate(
+        performer_user=Subquery(actor.values('actor_id')[:1]),
+        has_result=Subquery(actor.values('pk')[:1]),
+    ).order_by(
         'completed_at', 'pk',
     )
 
@@ -176,10 +182,23 @@ def _journal(request, elevator_id):
          '\n'.join(filter(None, (item.get_kind_display(), item.notes.strip()))), item.technician)
         for item in maintenance[:MAX_ROWS + 1]
     ]
+    tickets = list(tickets[:MAX_ROWS + 1 - len(work)])
+    members = {m.user_id:m for m in Membership.objects.filter(organization=organization,
+        user_id__in={t.performer_user for t in tickets if t.performer_user}
+    ).select_related('technician', 'user')}
+    def actual_performer(ticket):
+        if not ticket.has_result:
+            return ticket.assigned_to  # Historic imported rows without a result actor.
+        member = members.get(ticket.performer_user)
+        if member and member.technician_id:
+            return member.technician
+        if member:
+            return member.user.get_full_name() or member.user.get_username()
+        return None
     work.extend(
         (ticket.completed_at, 'ticket', ticket.pk,
-         f'Заявка №{ticket.pk}: {ticket.repair.strip() or ticket.title}', ticket.assigned_to)
-        for ticket in tickets[:MAX_ROWS + 1 - len(work)]
+         f'Заявка №{ticket.pk}: {ticket.repair.strip() or ticket.title}', actual_performer(ticket))
+        for ticket in tickets
     )
     if len(work) > MAX_ROWS:
         raise ValidationError('Слишком много записей. Выберите более короткий период.')
@@ -187,7 +206,9 @@ def _journal(request, elevator_id):
     rows = []
     for completed_at, source, source_id, description, technician in sorted(work, key=lambda item: item[:3]):
         performer = 'Не указан'
-        if technician and technician.organization_id == organization.pk:
+        if isinstance(technician, str):
+            performer = technician
+        elif technician and technician.organization_id == organization.pk:
             performer = f'{technician.full_name} / {technician.get_role_display()}'
         rows.append({
             'date': timezone.localtime(completed_at, local_zone).date().isoformat(),

@@ -29,7 +29,8 @@ async function foreground(company){
 function display(tag,id,data,title,body,url,critical){
  const previous=displayJobs.get(tag)||Promise.resolve();
  const job=previous.catch(()=>{}).then(async()=>{
-  if(await cursor(tag)>=id){await receipt(data);return;}
+  const shown=await cursor(tag);
+  if(shown>=id){if(shown===id)await receipt(data);return;}
   const active=await foreground(Number(data.organization_id));
   await self.registration.showNotification(title.slice(0,120),{body:body.slice(0,1000),icon:'/pwa-icon-192.png',tag,silent:active,renotify:critical,requireInteraction:critical,...(active?{}:{vibrate:critical?[600,120,600,120,600]:[250,100,250]}),data:{url,event_id:id}});
   // Commit only AFTER successful display. Storage failures cannot drop a push.
@@ -56,7 +57,7 @@ async function handlePush(data){
  let title='Лифт Контроль',body='Новое уведомление. Откройте приложение для просмотра.',critical=!personal&&data.priority==='ENTRAPMENT'&&['created','reassigned','escalated'].includes(data.kind);
  try{const result=await privateFetch(`/api/${personal?'tasks':'tickets'}/${objectId}/?organization=${company}`);
   if(result.status===404)return;
-  if(result.ok){const current=await result.json();critical=!personal&&current.priority==='ENTRAPMENT'&&['created','reassigned','escalated'].includes(data.kind);if(current.status!==data.status){for(const n of await self.registration.getNotifications({tag}))n.close();return;}title=typeof data.title==='string'?data.title:title;body=typeof data.body==='string'?data.body:body;}
+  if(result.ok){const current=await result.json();critical=!personal&&current.priority==='ENTRAPMENT'&&['created','reassigned','escalated'].includes(data.kind);if(current.status!==data.status||(!personal&&data.priority&&current.priority&&current.priority!==data.priority))return;title=typeof data.title==='string'?data.title:title;body=typeof data.body==='string'?data.body:body;}
  }catch{}
  await display(tag,id,data,title,body,url,critical);
 }
@@ -76,7 +77,7 @@ self.addEventListener('pushsubscriptionchange',event=>event.waitUntil((async()=>
   if(sub?.options?.applicationServerKey&&String(new Uint8Array(sub.options.applicationServerKey))!==String(key)){await sub.unsubscribe();sub=null;}
   if(!sub)sub=await self.registration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:key});
   const current=await privateFetch('/api/me/');if(!current.ok)return;const user=await current.json();if(!user.id||!user.csrf||!user.organization_id)return;
-  await fetch('/api/push/subscription/',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json','X-CSRFToken':user.csrf,'X-Organization-ID':String(user.organization_id)},body:JSON.stringify({...sub.toJSON(),expected_user:user.id})});
+  await fetch('/api/push/subscription/',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json','X-CSRFToken':user.csrf,'X-Organization-ID':String(user.organization_id)},body:JSON.stringify({...sub.toJSON(),previous_endpoint:event.oldSubscription?.endpoint,expected_user:user.id})});
  }catch{}
 })()));
 

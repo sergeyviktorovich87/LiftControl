@@ -84,14 +84,9 @@ def me(request):
 def sign_out(request):
     # Logging out from a shared phone must revoke its background push capability.
     endpoint = request.data.get('push_endpoint', '')
-    if endpoint:
-        from .push_notifications import valid_endpoint
-        if valid_endpoint(endpoint):
-            request.user.push_subscriptions.filter(endpoint=endpoint).delete()
-        else:
-            request.user.push_subscriptions.all().delete()
-    else:
-        request.user.push_subscriptions.all().delete()
+    from .push_notifications import valid_endpoint
+    if isinstance(endpoint, str) and valid_endpoint(endpoint):
+        request.user.push_subscriptions.filter(endpoint=endpoint).delete()
     logout(request)
     return Response({'ok':True})
 
@@ -379,7 +374,7 @@ class TicketViewSet(TenantViewSet):
         from .ticket_flow import cancel_ticket
         self.get_object()
         return Response(self.get_serializer(
-            cancel_ticket(request.user, pk, request.data.get('reason', ''))
+            cancel_ticket(request.user, pk, request.data.get('reason', ''), request.data.get('outcome'))
         ).data)
 
     @action(detail=True, methods=['post'])

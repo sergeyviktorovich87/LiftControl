@@ -140,7 +140,13 @@ def create_ticket(user, validated, *, offline_at=None):
     now = timezone.now()
     routing = DutyShift.objects.select_for_update().filter(organization=org(user), start__lte=now, end__gt=now).order_by('-start','-pk').first()
     if routing and routing.assignment_mode == DutyShift.AssignmentMode.DUTY:
-        assignee = eligible_assignee(user, routing.technician_id)
+        try:
+            assignee = eligible_assignee(user, routing.technician_id)
+        except ValidationError:
+            if validated.get('priority') != Ticket.Priority.ENTRAPMENT:
+                raise
+            # A broken roster must not prevent registration of an emergency.
+            assignee = None
     else:
         assignee = eligible_assignee(user, selected.pk if hasattr(selected, 'pk') else selected) if selected else None
     if assignee is None and validated.get('priority') == Ticket.Priority.ENTRAPMENT:
@@ -160,7 +166,9 @@ def create_ticket(user, validated, *, offline_at=None):
         organization=org(user), created_by=user, status=Ticket.Status.NEW,
         assigned_to=assignee, repair='', **validated,
     )
-    add_event(ticket, user, 'created', after=Ticket.Status.NEW)
+    add_event(ticket, user, 'created', after=Ticket.Status.NEW,
+              reason='Дежурный недоступен. Срочно назначьте исполнителя.'
+              if ticket.priority == Ticket.Priority.ENTRAPMENT and assignee is None else '')
     return ticket
 
 
@@ -222,14 +230,14 @@ def complete_ticket(user, ticket_id, work_description, people_released=False):
     ticket.completed_at = timezone.now()
     ticket.status = Ticket.Status.DONE
     ticket.save(update_fields=['repair','completed_at','status','updated_at'])
-    if elevator and not Ticket.objects.filter(elevator=elevator, stopped_at__isnull=False).exclude(status__in=[Ticket.Status.DONE, Ticket.Status.CANCELED]).exists():
+    if elevator and ticket.stopped_at and not Ticket.objects.filter(elevator=elevator, stopped_at__isnull=False).exclude(status__in=[Ticket.Status.DONE, Ticket.Status.CANCELED]).exists():
         elevator.stopped_at, elevator.stop_reason = None, ''
         elevator.save(update_fields=['stopped_at', 'stop_reason'])
     comment = TicketComment.objects.create(
         organization=ticket.organization, ticket=ticket, author=user,
         kind='RESULT', body=text,
     )
-    enqueue_comment_receipts(comment)
+    enqueue_comment_receipts(comment, push=False)
     add_event(ticket, user, 'completed', before=previous, after=Ticket.Status.DONE)
     return ticket
 
@@ -292,7 +300,7 @@ def defer_repair(user, ticket_id, reason, expected_date=None):
 
 
 @transaction.atomic
-def cancel_ticket(user, ticket_id, reason):
+def cancel_ticket(user, ticket_id, reason, outcome=None):
     ticket = Ticket.objects.select_for_update().get(pk=ticket_id, organization=org(user))
     if ticket.status == Ticket.Status.CANCELED:
         raise ValidationError('Заявка уже отменена.')
@@ -301,6 +309,16 @@ def cancel_ticket(user, ticket_id, reason):
     text = str(reason or '').strip()
     if not 5 <= len(text) <= 1000:
         raise ValidationError({'reason': 'Укажите причину отмены (5–1000 символов).'})
+    if ticket.elevator_id and ticket.stopped_at and ticket.status != Ticket.Status.DONE:
+        from .models import Elevator
+        lift = Elevator.objects.select_for_update().get(pk=ticket.elevator_id)
+        if lift.stopped_at and not Ticket.objects.filter(elevator=lift, stopped_at__isnull=False
+                ).exclude(pk=ticket.pk).exclude(status__in=[Ticket.Status.DONE, Ticket.Status.CANCELED]).exists():
+            raise ValidationError('Это последняя заявка, фиксирующая остановку лифта. Передайте её ответственному или завершите после работ.')
+    if ticket.priority == Ticket.Priority.ENTRAPMENT and ticket.status != Ticket.Status.DONE:
+        if outcome != 'false_alarm':
+            raise ValidationError({'outcome': 'Отменить застревание можно после подтверждения ложного вызова. Если люди освобождены, завершите заявку или переведите её в ремонт.'})
+        text = ('Подтверждён ложный вызов: ' + text)[:1000]
     previous = ticket.status
     ticket.status = Ticket.Status.CANCELED
     ticket.canceled_by = user
@@ -334,8 +352,8 @@ def reassign_ticket(user, ticket_id, assigned_to, reason):
     if not can_assign_ticket(user):
         raise PermissionDenied('Назначение исполнителя доступно диспетчеру, дежурному или руководителю.')
     ticket = Ticket.objects.select_for_update().get(pk=ticket_id, organization=org(user))
-    if ticket.status != Ticket.Status.NEW:
-        raise ValidationError('Переназначить можно только новую заявку.')
+    if ticket.status not in (Ticket.Status.NEW, Ticket.Status.IN_PROGRESS, Ticket.Status.STOPPED, Ticket.Status.LONG_REPAIR):
+        raise ValidationError('Переназначить можно только открытую заявку.')
     text = str(reason or '').strip()
     if not 5 <= len(text) <= 1000:
         raise ValidationError({'reason': 'Укажите причину переназначения (5–1000 символов).'})
@@ -354,21 +372,24 @@ def reassign_ticket(user, ticket_id, assigned_to, reason):
         role='MECHANIC', user__is_active=True,
     ).exists():
         raise ValidationError({'assigned_to': 'Выберите механика с действующим аккаунтом организации.'})
+    if ticket.assigned_to_id == person.pk:
+        return ticket
+    previous = ticket.assigned_to.full_name if ticket.assigned_to_id else 'Не назначен'
     ticket.assigned_to = person
     ticket.save(update_fields=['assigned_to','updated_at'])
     add_event(ticket, user, 'reassigned', before=ticket.status,
-              after=ticket.status, reason=text)
+              after=ticket.status, reason=(f'{previous} → {person.full_name}. {text}')[:1000])
     return ticket
 
 
 
-def enqueue_comment_receipts(comment):
+def enqueue_comment_receipts(comment, *, push=True):
     ticket, user = comment.ticket, comment.author
     from .notification_inbox import _enqueue
     from .notification_preferences import ticket_recipients
     users = ticket_recipients(ticket, 'commented').exclude(user=user).values_list('user_id', flat=True)
     _enqueue(ticket.organization, users, 'ticket_comment', comment.pk, 'comment',
-             f'Комментарий к заявке №{ticket.pk}', 'ticket', ticket.pk, push=True, body=comment.body)
+             f'Комментарий к заявке №{ticket.pk}', 'ticket', ticket.pk, push=push, body=comment.body)
 
 
 def can_identify_lift(user, ticket):

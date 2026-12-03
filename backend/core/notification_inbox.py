@@ -418,7 +418,8 @@ def sound_events(request):
     Bootstrap skips history; advance over muted/read rows too so they never replay.
     """
     from datetime import timedelta
-    from .notification_preferences import allows, category, personal_ticket
+    from .notification_preferences import allows, category, is_duty_alarm, personal_ticket
+    from .self_push import _current_ticket
     from .commissioning_push import inbox_push_allowed, INBOX_PUSH_TARGET_KEYS
     from .models import TicketEvent
     rows = _visible_inbox(request.user, org(request.user)).filter(target_type__in=(*INBOX_PUSH_TARGET_KEYS, 'task'))
@@ -440,13 +441,14 @@ def sound_events(request):
             continue
         if item.target_type == 'ticket' and item.event_type == 'ticket':
             event = TicketEvent.objects.select_related('ticket').filter(pk=item.event_id, organization_id=item.organization_id).first()
-            if not event:
+            if not event or not _current_ticket(event, now):
                 continue
             from .notification_preferences import ticket_recipients
             if not ticket_recipients(event.ticket, event.action).filter(user=request.user).exists():
                 continue
             allowed = allows(item.user_id, item.organization_id, category(event.ticket.priority, event.action),
-                             personal=lambda: personal_ticket(event.ticket, item.user_id), now=now)
+                             personal=lambda: personal_ticket(event.ticket, item.user_id), now=now,
+                             duty_alarm=is_duty_alarm(event.ticket, event.action, item.user_id, now))
         elif item.target_type == 'task':
             allowed = allows(item.user_id, item.organization_id, 'tasks', now=now)
         else:

@@ -52,7 +52,7 @@ test('network failure produces a generic notification without exposing payload c
 test('expired authentication shows only generic content; stale state is suppressed',async()=>{
  const unauthorized=pushWorker(async()=>new Response('{}',{status:403}));await unauthorized.push(pushData);assert.equal(unauthorized.shown.length,1);assert.equal(unauthorized.shown[0].title,'Лифт Контроль');assert(!unauthorized.shown[0].body.includes('Закрытое'));
  const missing=pushWorker(async()=>new Response('{}',{status:404}));await missing.push(pushData);assert.equal(missing.shown.length,0);
- const stale=pushWorker(async()=>new Response(JSON.stringify({status:'DONE'})));await stale.push(pushData);assert.equal(stale.shown.length,0);assert.equal(stale.closed.length,1);
+ const stale=pushWorker(async()=>new Response(JSON.stringify({status:'DONE'})));await stale.push(pushData);assert.equal(stale.shown.length,0);assert.equal(stale.closed.length,0);
 });
 test('dedup cursor is committed after successful display, not before',async()=>{
  const p=pushWorker(async()=>new Response(JSON.stringify({status:'NEW'})),{failShow:1});await assert.rejects(p.push(pushData));assert.equal(p.receipts.length,0);await p.push(pushData);assert.equal(p.shown.length,1);assert.equal(p.calls,2);
@@ -71,4 +71,18 @@ test('subscription rotation re-registers with current account and CSRF while app
  let saved;const publicKey=Buffer.alloc(65,4).toString('base64url');
  const p=pushWorker(async(url,options)=>{if(url==='/api/push/public-key/')return new Response(JSON.stringify({enabled:true,public_key:publicKey}));if(url==='/api/me/')return new Response(JSON.stringify({id:3,organization_id:2,csrf:'csrf-current'}));if(url==='/api/push/subscription/'){saved={body:JSON.parse(options.body),headers:options.headers};return new Response('{}');}throw Error('unexpected path');});
  let done;p.handlers.pushsubscriptionchange({newSubscription:{toJSON:()=>({endpoint:'https://fcm.googleapis.com/fcm/send/new'})},waitUntil:value=>done=value});await done;assert.equal(saved.body.expected_user,3);assert.equal(saved.headers['X-CSRFToken'],'csrf-current');assert.equal(saved.headers['X-Organization-ID'],'2');
+});
+
+test('stale event cannot hide a newer state or claim it was shown',async()=>{
+ const p=pushWorker(async()=>new Response(JSON.stringify({status:'IN_PROGRESS',priority:'NORMAL'})));
+ await p.push({...pushData,event_id:20,status:'IN_PROGRESS',kind:'accepted'});
+ await p.push({...pushData,event_id:19});
+ await p.push({...pushData,event_id:18,status:'IN_PROGRESS',kind:'accepted'});
+ assert.equal(p.shown.length,1);assert.equal(p.closed.length,0);assert.equal(p.receipts.length,1);
+});
+
+test('release followed by repair suppresses old entrapment at the same status',async()=>{
+ const p=pushWorker(async()=>new Response(JSON.stringify({status:'NEW',priority:'NORMAL'})));
+ await p.push({...pushData,priority:'ENTRAPMENT',title:'Люди в кабине'});
+ assert.equal(p.shown.length,0);assert.equal(p.receipts.length,0);
 });

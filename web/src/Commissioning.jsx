@@ -57,7 +57,12 @@ export default function Commissioning({user,initialProject,onProjectOpened,onOpe
  useLiveRefresh(signal=>working.current||route.action?null:refresh(signal),user.organization_id+':'+route.project,true,15000);
  async function run(kind,action,after){
   if(working.current)return false;working.current=true;setBusy(true);setError('');
-  try{const result=await action();await refresh();record('commissioning',kind,'ok');after?.(result);return true;}
+  try{
+   const result=await action();
+   record('commissioning',kind,'ok');after?.(result);
+   try{await refresh();}catch(e){record('commissioning','refresh',e.status||'network');setNotice('Сохранено. Не удалось обновить экран.');}
+   return true;
+  }
   catch(e){setError(e.message||String(e));record('commissioning',kind,e.status||'error');return false;}
   finally{working.current=false;setBusy(false);}
  }

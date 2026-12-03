@@ -31,6 +31,8 @@ def ticket_recipients(ticket, kind):
     # Keep the lift's mechanic informed even when the duty mechanic is the executor.
     if ticket.priority == 'ENTRAPMENT' and ticket.elevator_id and ticket.elevator.assigned_technician_id:
         eligible |= Q(role='MECHANIC', technician_id=ticket.elevator.assigned_technician_id)
+    if ticket.priority == 'ENTRAPMENT' and kind in NEW_TICKET_EVENTS:
+        eligible |= Q(role='MECHANIC')
     if ticket.priority in ('HIGH', 'EMERGENCY', 'ENTRAPMENT') or not responsible:
         now = timezone.now()
         on_duty = DutyShift.objects.filter(
@@ -87,11 +89,13 @@ def personal_commissioning(item):
     return assignments.exists()
 
 
-def preferences_allow(row, group, *, personal=True, now=None):
+def preferences_allow(row, group, *, personal=True, now=None, duty_alarm=False):
     if row is None:
         return True
     if group and not getattr(row, group):
         return False
+    if duty_alarm:
+        return True
     if row.quiet_enabled or row.muted_weekdays:
         local = (now or timezone.now()).astimezone(ZoneInfo(row.organization.timezone))
         if local.weekday() in row.muted_weekdays:
@@ -105,11 +109,28 @@ def preferences_allow(row, group, *, personal=True, now=None):
     return not row.only_mine or (personal() if callable(personal) else personal)
 
 
-def allows(user_id, organization_id, group, *, personal=True, now=None):
+def allows(user_id, organization_id, group, *, personal=True, now=None, duty_alarm=False):
     row = NotificationPreference.objects.select_related('organization').filter(
         user_id=user_id, organization_id=organization_id,
     ).first()
-    return preferences_allow(row, group, personal=personal, now=now)
+    return preferences_allow(row, group, personal=personal, now=now, duty_alarm=duty_alarm)
+
+
+def is_duty_alarm(ticket, kind, user_id, now=None):
+    if category(ticket.priority, kind) != 'entrapment':
+        return False
+    now = now or timezone.now()
+    mechanics = Membership.objects.filter(organization_id=ticket.organization_id, user_id=user_id,
+        active=True, user__is_active=True, role='MECHANIC', technician__active=True).values('technician_id')
+    return DutyShift.objects.filter(organization_id=ticket.organization_id, technician_id__in=mechanics,
+        start__lte=now, end__gt=now).exists()
+
+
+def obsolete_alarm(event):
+    if event.action not in NEW_TICKET_EVENTS:
+        return False
+    # A resolved/escalated incident must not be brought back by a delayed original event.
+    return event.ticket.events.filter(pk__gt=event.pk, action='type_changed', before='ENTRAPMENT').exists()
 
 
 class PreferenceSerializer(serializers.ModelSerializer):

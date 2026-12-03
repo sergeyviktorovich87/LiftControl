@@ -132,7 +132,7 @@ class TicketSerializer(TenantSerializer):
 
     def get_can_assign(self, obj):
         from .ticket_flow import can_assign_ticket
-        return obj.status == Ticket.Status.NEW and can_assign_ticket(self.context['request'].user)
+        return obj.status in (Ticket.Status.NEW, Ticket.Status.IN_PROGRESS, Ticket.Status.STOPPED, Ticket.Status.LONG_REPAIR) and can_assign_ticket(self.context['request'].user)
 
     def get_can_stop(self, obj):
         from .ticket_flow import can_stop_ticket

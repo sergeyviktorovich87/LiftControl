@@ -75,6 +75,13 @@ def register_subscription(user, data):
         existing.p256dh, existing.auth = keys['p256dh'], keys['auth']
         existing.save(update_fields=['p256dh', 'auth'])
         return existing
+    previous = data.get('previous_endpoint', '')
+    if previous != endpoint and valid_endpoint(previous):
+        replaced = PushSubscription.objects.filter(user=user, endpoint=previous).first()
+        if replaced:
+            replaced.endpoint, replaced.p256dh, replaced.auth = endpoint, keys['p256dh'], keys['auth']
+            replaced.save(update_fields=['endpoint','p256dh','auth'])
+            return replaced
     if PushSubscription.objects.filter(user=user).count() >= 5:
         raise ValidationError('На пользователя допускается не более 5 устройств.')
     sub,_=PushSubscription.objects.get_or_create(endpoint=endpoint,defaults={'user':user,'organization':org(user),'p256dh':keys['p256dh'],'auth':keys['auth']})
@@ -95,11 +102,15 @@ def deliver_one(item, config):
     # A former employee must not receive previously queued notifications.
     ticket = item.ticket
     if ticket.status=='CANCELED':return 'SUPERSEDED'
-    from .notification_preferences import allows, category, personal_ticket, ticket_recipients
+    from .notification_preferences import allows, category, is_duty_alarm, obsolete_alarm, personal_ticket, ticket_recipients
+    event = ticket.events.filter(action=item.kind, created_at__lte=item.created_at).order_by('-pk').first()
+    if event is not None and event.actor_id==sub.user_id:return 'DISABLED'
+    if event is not None and obsolete_alarm(event):
+        return 'SUPERSEDED'
     if not ticket_recipients(ticket, item.kind).filter(user_id=sub.user_id).exists():
         return 'DISABLED'
     if not allows(sub.user_id, item.organization_id, category(ticket.priority, item.kind),
-                  personal=lambda: personal_ticket(ticket, sub.user_id)):
+                  personal=lambda: personal_ticket(ticket, sub.user_id), duty_alarm=is_duty_alarm(ticket, item.kind, sub.user_id)):
         return 'DISABLED'
     expected = {'created':'NEW','escalated':ticket.status,'accepted':'IN_PROGRESS','completed':'DONE',
                 'canceled':'CANCELED','stopped':'STOPPED','resumed':'IN_PROGRESS',
@@ -111,8 +122,6 @@ def deliver_one(item, config):
                 action__in=list(expected)+['reassigned']).exists()
             or item.created_at < timezone.now() - timedelta(minutes=30)):
         return 'SUPERSEDED'
-    event = ticket.events.filter(action=item.kind, created_at__lte=item.created_at).order_by('-pk').first()
-    if event is not None and event.actor_id==sub.user_id:return 'DISABLED'
     if event is None:
         return 'SUPERSEDED'
     titles = {

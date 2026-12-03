@@ -36,7 +36,14 @@ def target(item):
 
 def allowed(item,now):
     if item.event_type=='push_test':return True
-    if item.event_type=='ticket_comment' or item.target_type=='ticket_delivery':
+    if item.target_type=='ticket_delivery':
+        from .models import TicketEvent
+        from .notification_preferences import allows
+        event = TicketEvent.objects.filter(pk=item.event_id, ticket_id=item.target_id,
+            organization_id=item.organization_id, ticket__status='NEW').select_related('ticket').first()
+        return bool(event and item.user_id == (event.actor_id or event.ticket.created_by_id)
+                    and allows(item.user_id,item.organization_id,'updates', personal=True, now=now))
+    if item.event_type=='ticket_comment':
         from .notification_preferences import ticket_recipients,allows,personal_ticket
         ticket=Ticket.objects.filter(pk=item.target_id,organization_id=item.organization_id).first()
         return bool(ticket and ticket.status!='CANCELED' and ticket_recipients(ticket,'commented').filter(user_id=item.user_id).exists() and allows(item.user_id,item.organization_id,'updates',personal=lambda:personal_ticket(ticket,item.user_id)))

@@ -92,9 +92,12 @@ class MemberAccess(BasePermission):
             route = request.path.removeprefix('/api/')
             exact = {'me/', 'organizations/', 'organizations/switch/',
                      'organizations/join/', 'logout/',
-                     'mobile/push/', 'mobile/push/self/', 'notification-preferences/'}
+                     'mobile/push/', 'mobile/push/self/', 'notification-preferences/',
+                     'push/public-key/', 'push/subscription/', 'push/status/', 'push/test/'}
             limited_prefixes = ('planning/notifications/', 'vacations/', 'commissioning/', 'notifications/', 'updates/', 'mobile/sessions/')
-            if route not in exact and not route.startswith(limited_prefixes):
+            test_status = route.startswith('push/test/') and route.removeprefix('push/test/').rstrip('/').isdigit()
+            inbox_push = route.startswith('push/inbox/') and route.removeprefix('push/inbox/').rstrip('/').isdigit()
+            if route not in exact and not route.startswith(limited_prefixes) and not (test_status or inbox_push):
                 return False
             if route == 'organizations/' and request.method != 'GET':
                 return False
