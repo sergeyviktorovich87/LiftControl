@@ -5,13 +5,14 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
-from .access import MemberAccess, org
+from .access import MemberAccess, manager, org
 from .models import Elevator, Ticket
+from .home_interventions import intervention_rows
 
 
 def current_lifts(company):
     return Elevator.objects.filter(organization=company, active=True, deleted_at__isnull=True,
-        building__organization=company, building__deleted_at__isnull=True).select_related('building')
+        building__organization=company, building__deleted_at__isnull=True).select_related('building', 'assigned_technician')
 
 
 def recent(company, now):
@@ -31,11 +32,16 @@ def condition(request):
     lifts = {lift.pk:lift for lift in current_lifts(company)}
     from .repair_state import repair_events
     decisions=repair_events().filter(organization=company,ticket_id=OuterRef('pk')).order_by('-pk')
+    can_intervene = manager(request.user)
     work = Ticket.objects.filter(organization=company,elevator_id__in=lifts,
         status__in=['NEW','IN_PROGRESS','STOPPED','LONG_REPAIR']).annotate(
             repair_decision=Exists(decisions),repair_note=Subquery(decisions.values('reason')[:1])
         ).filter(Q(status__in=['STOPPED','LONG_REPAIR']) | Q(repair_decision=True)).exclude(
             priority='ENTRAPMENT').order_by('-updated_at','-pk')
+    if can_intervene:
+        work = work.annotate(repair_started=Subquery(decisions.order_by('created_at', 'pk').values('created_at')[:1])
+        ).select_related('building', 'elevator__building', 'elevator__assigned_technician', 'assigned_to')
+    work = list(work)
     ranks = {'LONG_REPAIR':0,'STOPPED':1,'IN_PROGRESS':2,'NEW':3}
     chosen = {}
     for ticket in work:
@@ -55,8 +61,10 @@ def condition(request):
     attention = [{**lift_data(lifts[row['elevator_id']]), 'count':row['count'], 'latest_at':row['latest_at']}
         for row in recent(company, now).filter(elevator_id__in=lifts).values('elevator_id').annotate(count=Count('pk'), latest_at=Max('created_at'))
         .filter(count__gte=6).order_by('-count','-latest_at','elevator_id')]
-    return Response({'repairs':repairs, 'attention':attention, 'since':now-timedelta(days=7), 'through':now},
-        headers={'Cache-Control':'private, no-store'})
+    payload = {'repairs':repairs, 'attention':attention, 'since':now-timedelta(days=7), 'through':now}
+    if can_intervene:
+        payload['interventions'] = intervention_rows(company, now, lifts, work, chosen)
+    return Response(payload, headers={'Cache-Control':'private, no-store'})
 
 
 @api_view(['GET'])
