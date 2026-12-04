@@ -117,7 +117,9 @@ def compact(image, max_layers=MAX_LAYERS, temp_root=None):
     stores = [docker_root]
     if Path('/var/lib/containerd').is_dir():
         stores.append(Path('/var/lib/containerd'))
-    with tempfile.TemporaryDirectory(prefix='liftcontrol-compact-', dir=temp_root) as folder:
+    # /tmp may be a small tmpfs even when the Docker disk has ample free space.
+    # Keep this private, short-lived export on Docker's checked local filesystem.
+    with tempfile.TemporaryDirectory(prefix='liftcontrol-compact-', dir=temp_root or docker_root) as folder:
         folder = Path(folder)
         require_space([folder, *stores], source['Size'] + RESERVE)
         name = 'liftcontrol-compact-' + uuid.uuid4().hex
