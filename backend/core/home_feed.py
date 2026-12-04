@@ -2,8 +2,7 @@
 from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 from django.db import transaction, connection
-from django.db.models import Case, When, Value, IntegerField, Q, Func, TextField
-from django.db.models.functions import Concat, Coalesce
+from django.db.models import Case, When, Value, IntegerField, Q, Func, TextField, F
 from django.utils import timezone
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.exceptions import PermissionDenied, ValidationError
@@ -86,11 +85,9 @@ def feed(request):
         # consistent with PostgreSQL without loading unpaginated rows in Python.
         if connection.vendor=='sqlite':
             connection.ensure_connection()
-            connection.connection.create_function('lc_casefold',1,lambda value:(value or '').casefold(),deterministic=True)
-            fields=[]
-            for name in ('title','description','building__address','elevator__building__address','elevator__entrance','elevator__inventory_number','elevator__factory_number','assigned_to__full_name'):
-                fields.extend([Coalesce(name,Value(''),output_field=TextField()),Value(' ')])
-            rows=rows.annotate(home_search=Func(Concat(*fields,output_field=TextField()),function='lc_casefold',output_field=TextField()))
+            connection.connection.create_function('lc_casefold_join',-1,lambda *values:' '.join(str(value or '') for value in values).casefold(),deterministic=True)
+            fields=[F(name) for name in ('title','description','building__address','elevator__building__address','elevator__entrance','elevator__inventory_number','elevator__factory_number','assigned_to__full_name')]
+            rows=rows.annotate(home_search=Func(*fields,function='lc_casefold_join',output_field=TextField()))
             match=Q(home_search__contains=search.casefold())
         if search.isascii() and search.isdigit() and len(search)<15:match|=Q(pk=int(search))
         rows=rows.filter(match)
