@@ -1,3 +1,4 @@
+import {lockBodyScroll} from './scrollLock';
 import React,{useEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import {ArrowLeft,ChevronLeft,ChevronRight,Download,ExternalLink,ImageOff} from 'lucide-react';
@@ -17,9 +18,9 @@ function Viewer({view,onClose}){
  const [index,setIndex]=useState(view.index||0),dialog=useRef();
  const navigation=useBackLayer(onClose);
  useEffect(()=>{
-  const root=document.getElementById('root'),wasInert=root?.inert,overflow=document.body.style.overflow;
-  document.body.style.overflow='hidden';if(root)root.inert=true;dialog.current?.querySelector('button')?.focus({preventScroll:true});
-  return()=>{document.body.style.overflow=overflow;if(root)root.inert=wasInert;if(view.focus?.isConnected)view.focus.focus({preventScroll:true});};
+  const root=document.getElementById('root'),wasInert=root?.inert,unlock=lockBodyScroll();
+  if(root)root.inert=true;dialog.current?.querySelector('button')?.focus({preventScroll:true});
+  return()=>{unlock();if(root)root.inert=wasInert;if(view.focus?.isConnected)view.focus.focus({preventScroll:true});};
  },[]);
  const asset=view.items[index],move=delta=>setIndex(old=>(old+delta+view.items.length)%view.items.length);
  const keydown=event=>{

@@ -1,3 +1,4 @@
+import {lockBodyScroll} from './scrollLock';
 import webPackage from '../package.json';
 import LiftCard from './LiftCard';
 import useBackLayer,{backNavigation} from './useBackLayer';
@@ -104,7 +105,7 @@ export default function App(){
    return()=>preference.removeEventListener('change',apply);
  },[theme]);
  useEffect(()=>{const handler=()=>{if(backNavigation.hasLayers()){if(backNavigation.isRestoring()||backNavigation.currentUrl()===location.href)return;backNavigation.clear();}const next=pageFromHash();if(nav.some(n=>n[0]===next)&&(!commissioningPages.includes(next)||user?.can_commissioning)&&(next!=='lift-documents'||user?.can_manage_lift_documents)&&(!user?.commissioning_only||[...commissioningPages,'notifications','settings','vacations'].includes(next))){setPage(next);setSearch('');setMenu(false);setModal(null);}};window.addEventListener('hashchange',handler);return()=>window.removeEventListener('hashchange',handler);},[user?.commissioning_only,user?.can_commissioning,user?.can_manage_lift_documents]);
- useEffect(()=>{if(!menu)return;const prev=document.activeElement;sidebar.current?.querySelector('.active')?.focus();const overflow=document.body.style.overflow;document.body.style.overflow='hidden';return()=>{document.body.style.overflow=overflow;prev?.focus();};},[menu]);
+ useEffect(()=>{if(!menu)return;const prev=document.activeElement;sidebar.current?.querySelector('.active')?.focus();const unlock=lockBodyScroll();return()=>{unlock();prev?.focus();};},[menu]);
  useEffect(()=>{let start=null;const begin=e=>{if(innerWidth>860||e.touches.length!==1||modal)return;const t=e.touches[0];if(t.clientX<=28||menu&&e.target.closest('.sidebar'))start={x:t.clientX,y:t.clientY};};const move=e=>{if(!start||e.touches.length!==1)return;const t=e.touches[0],dx=t.clientX-start.x,dy=t.clientY-start.y;if(Math.abs(dy)>35&&Math.abs(dy)>Math.abs(dx)){start=null;return;}if(Math.abs(dx)>20&&Math.abs(dx)>Math.abs(dy)*1.6){if(e.cancelable)e.preventDefault();if(!menu&&dx>65){setMenu(true);start=null;}else if(menu&&dx< -65){setMenu(false);start=null;}}};const end=()=>start=null;document.addEventListener('touchstart',begin,{passive:true});document.addEventListener('touchmove',move,{passive:false});document.addEventListener('touchend',end);document.addEventListener('touchcancel',end);return()=>{document.removeEventListener('touchstart',begin);document.removeEventListener('touchmove',move);document.removeEventListener('touchend',end);document.removeEventListener('touchcancel',end);};},[menu,modal]);
  useLiveRefresh(async signal=>{
    const names=user.commissioning_only?[]:Object.keys(initialData);

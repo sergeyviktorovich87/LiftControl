@@ -110,6 +110,7 @@ async def verify(company, sessions, ticket):
                     await page.goto(f'{ORIGIN}/?organization={company}#settings/organizations')
                     await expect(page.get_by_role('heading',name='Организации',exact=True)).to_be_visible()
                     await expect(card).to_have_count(0)
+                    assert await page.evaluate("document.body.style.overflow !== 'hidden'")
                 assert not errors,errors
                 print(f'PASS {engine_name} {width}: card, PDF/folder, photo, nested ticket/lift, dirty draft, preserved search',flush=True)
                 await context.close()
