@@ -113,6 +113,7 @@ async def verify(company, sessions, ticket):
                     # A fragment change may overlap a pending document load.
                     # Keep the scroll assertion, retrying against the live DOM.
                     await expect(page.locator('body')).not_to_have_css('overflow','hidden')
+                    await expect(page).to_have_url(f'{ORIGIN}/?organization={company}#settings/organizations')
                 assert not errors,errors
                 print(f'PASS {engine_name} {width}: card, PDF/folder, photo, nested ticket/lift, dirty draft, preserved search',flush=True)
                 await context.close()
@@ -141,6 +142,7 @@ async def verify(company, sessions, ticket):
             await expect(page.get_by_role('heading',name='Организации',exact=True)).to_be_visible()
             await expect(page.get_by_role('dialog')).to_have_count(0)
             await expect(page.locator('body')).not_to_have_css('overflow','hidden')
+            await expect(page).to_have_url(f'{ORIGIN}/?organization={company}#settings/organizations')
             await browser.close()
 
 
