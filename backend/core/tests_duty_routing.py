@@ -1,5 +1,6 @@
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone as utc
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 from django.utils import timezone
 from . import tests_field_ops as fixture
 from .models import DutyShift, Ticket, Membership, Building, AuditEvent
@@ -22,6 +23,14 @@ class DutyRoutingTests(fixture.TestCase):
         return self.client.post(f'/api/duty/{shift.pk}/assignment/',{'assignment_mode':mode,
             'expected_updated_at':stamp or shift.updated_at.isoformat()},format='json')
 
+    def roster(self,shift):
+        zone=ZoneInfo(self.org.timezone)
+        response=self.client.get('/api/duty/roster/',{
+            'from':shift.start.astimezone(zone).date().isoformat(),
+            'to':shift.end.astimezone(zone).date().isoformat()})
+        self.assertEqual(response.status_code,200,response.data)
+        return response.data
+
     def test_every_priority_explicit_other_assignment_and_unknown_lift_follow_duty(self):
         self.lift.assigned_technician=self.tech;self.lift.save()
         shift=self.shift(assignment_mode='DUTY')
@@ -32,8 +41,17 @@ class DutyRoutingTests(fixture.TestCase):
         result=self.create(elevator=None)
         self.assertEqual(result.status_code,201,result.data);self.assertEqual(result.data['assigned_to'],self.second.pk)
         self.assertEqual(self.client.get('/api/me/').data['duty_shift']['assignment_mode'],'DUTY')
-        rows=self.client.get('/api/duty/roster/',{'from':shift.start.date().isoformat(),'to':shift.end.date().isoformat()}).data
+        rows=self.roster(shift)
         self.assertEqual(next(s for day in rows for s in day['shifts'] if s['id']==shift.pk)['assignment_mode'],'DUTY')
+
+    def test_roster_uses_company_calendar_when_utc_date_differs(self):
+        self.org.timezone='Asia/Chita';self.org.save(update_fields=['timezone'])
+        instant=datetime(2026,12,4,22,30,tzinfo=utc.utc)
+        shift=self.shift(start=instant-timedelta(hours=1),end=instant+timedelta(hours=1),assignment_mode='DUTY')
+        self.assertNotEqual(shift.start.date(),shift.start.astimezone(ZoneInfo(self.org.timezone)).date())
+        rows=self.roster(shift)
+        row=next(day for day in rows if str(day['date'])=='2026-12-05')
+        self.assertEqual(next(s for s in row['shifts'] if s['id']==shift.pk)['assignment_mode'],'DUTY')
 
     def test_regular_mode_end_boundary_and_existing_tickets_are_unchanged(self):
         self.lift.assigned_technician=self.tech;self.lift.save()
