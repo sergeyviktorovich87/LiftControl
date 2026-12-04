@@ -39,6 +39,7 @@ async def field_check(page,name,company,output):
     assert pdf.ok and pdf.headers['content-type']=='application/pdf'
     assert not await page.evaluate('document.documentElement.scrollWidth > innerWidth')
     await card.get_by_role('button', name='Закрыть', exact=True).click()
+    await card.get_by_role('button', name='Закрыть', exact=True).click()
     if name.startswith('owner'):
         await page.get_by_role('button',name=re.compile('Действия дома:')).first.click()
         await page.get_by_role('menuitem', name='Изменить дом', exact=True).click()
@@ -50,6 +51,7 @@ async def field_check(page,name,company,output):
         options=await card.locator('datalist option').evaluate_all('(options) => options.map(option => option.value)')
         assert options and all('Игнатьевское' in option for option in options)
         await expect(card.get_by_label('Учётного номера нет', exact=True)).to_be_visible()
+        page.once('dialog',lambda dialog: dialog.accept())
         await card.get_by_role('button', name='Закрыть', exact=True).click()
     await page.goto(f'http://127.0.0.1:18081/?organization={company}#home')
     await page.get_by_role('heading',name='Главная',exact=True).wait_for()

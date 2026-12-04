@@ -11,6 +11,7 @@ on:
       - '.github/workflows/backend-tests.yml'
   pull_request:
     paths:
+      - 'web/**'
       - 'backend/**'
       - 'mobile/**'
       - 'deploy/api/**'
@@ -105,7 +106,7 @@ jobs:
       - name: Verify safe media copy and archive restore
         run: python -m unittest discover -s tests -p test_media_deployment.py
       - name: Verify PWA worker routing and offline safety
-        run: node --test web/tests/pwa-worker.test.cjs
+        run: node --test web/tests/*.test.mjs web/tests/*.test.cjs
       - name: Build existing React dashboard
         working-directory: web
         run: |
@@ -120,8 +121,9 @@ jobs:
       - name: Check desktop and phone flows in Chromium
         run: |
           python -m pip install playwright==1.62.0
-          python -m playwright install --with-deps chromium
+          python -m playwright install --with-deps chromium webkit
           python web/tests/browser_smoke.py
+          LIFTCONTROL_TEST_WEBKIT=1 python web/tests/lift_navigation_browser.py
       - name: Retain bounded UI previews in the job log
         if: always()
         run: |

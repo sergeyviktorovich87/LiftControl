@@ -24,7 +24,7 @@ function dateLabel(date) {
 
 function fileRows(rows, remove, busy) {
   return rows.map(row => <div className="list-row" key={row.id}>
-    <a href={row.url} target="_blank" rel="noreferrer"><FileText size={16}/> {row.title}</a>
+    <a data-file-kind="pdf" href={row.url} target="_blank" rel="noreferrer"><FileText size={16}/> {row.title}</a>
     {remove&&<button type="button" disabled={busy} onClick={()=>remove(row)} aria-label={'Удалить '+row.title}>
       <Trash2 size={16}/>
     </button>}

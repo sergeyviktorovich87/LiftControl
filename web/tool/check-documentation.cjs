@@ -56,7 +56,7 @@ const assert=require('node:assert/strict');
  await page.getByRole('textbox',{name:'Поиск лифтов'}).fill('50 лет Октября');
  await page.locator('.lift-tile').first().click();
  const card=page.getByRole('dialog');
- await card.getByRole('button',{name:'Документация',exact:true}).click();
+ await card.getByRole('button',{name:'Документы',exact:false}).click();await page.getByRole('button',{name:/Паспорт и инструкции/}).click();
  const embedded=card.locator('.doc-embedded');
  await embedded.locator('.doc-filename').filter({hasText:'Электросхемы'}).click();
  await embedded.locator('.doc-filename').filter({hasText:/^Тестовая вложенная папкаmonarch$/}).waitFor();
