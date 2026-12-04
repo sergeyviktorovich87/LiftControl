@@ -34,6 +34,14 @@ class Organization(models.Model):
         return self.name
 
 
+class HomePreference(models.Model):
+    organization = models.OneToOneField(Organization, on_delete=models.CASCADE, related_name='home_preference')
+    refresh_seconds = models.PositiveSmallIntegerField(default=30)
+    attention_count = models.PositiveSmallIntegerField(default=6)
+    attention_days = models.PositiveSmallIntegerField(default=7)
+    updated_at = models.DateTimeField(auto_now=True)
+
+
 
 class Building(models.Model):
     deleted_at = models.DateTimeField(null=True, blank=True, db_default=None, db_index=True)
@@ -175,6 +183,7 @@ class Ticket(models.Model):
 
     class Meta:
         ordering = ['-created_at']
+        indexes = [models.Index(fields=['organization','created_at'],name='ticket_org_created_idx')]
         verbose_name = 'Заявка'
         verbose_name_plural = 'Заявки'
 

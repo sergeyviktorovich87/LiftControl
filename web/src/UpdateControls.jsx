@@ -1,6 +1,6 @@
 import React,{useEffect,useState} from 'react';
 import {api,PREVIEW} from './api';
-const labels={idle:'Проверка ещё не выполнена',checking:'Проверяем GitHub…',available:'Доступна новая версия',current:'Установлена последняя версия',installing:'Устанавливаем обновление…',installed:'Обновление установлено',deferred:'Отложено: есть заявка о застревании',migration_approval:'Изменение базы: требуется подтверждение через терминал',blocked:'Предыдущая установка не удалась. Проверьте журнал сервера.',failed:'Ошибка обновления. Проверьте журнал сервера.',changed:'Релиз изменился. Проверьте обновления заново.'};
+const labels={idle:'Проверка ещё не выполнена',checking:'Проверяем GitHub…',available:'Доступна новая версия',current:'Установлена последняя версия',installing:'Устанавливаем обновление…',installed:'Обновление установлено',deferred:'Предыдущая установка была отложена. Проверьте обновления заново.',migration_approval:'Изменение базы: требуется подтверждение через терминал',blocked:'Предыдущая установка не удалась. Проверьте журнал сервера.',failed:'Ошибка обновления. Проверьте журнал сервера.',changed:'Релиз изменился. Проверьте обновления заново.'};
 export default function UpdateControls({user}){
  const [value,setValue]=useState(null),[legacy,setLegacy]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[sent,setSent]=useState(0);
  const owner=user.is_superuser&&!PREVIEW;

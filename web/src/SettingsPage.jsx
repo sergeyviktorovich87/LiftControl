@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {UserRound,Bell,Palette,Building2,Users,Smartphone,Activity,ChevronRight,ArrowLeft,Download,Copy,LogOut,ShieldCheck} from 'lucide-react';
+import {UserRound,Bell,Palette,Building2,Users,Smartphone,Activity,ChevronRight,ArrowLeft,Download,Copy,LogOut,ShieldCheck,House} from 'lucide-react';
 import {PREVIEW,diagnosticEvents,download,record} from './api';
 import {roles} from './demo';
 import {version} from '../package.json';
@@ -10,11 +10,13 @@ import SoundControls from './SoundControls';
 import PwaControls from './PwaControls';
 import UpdateControls from './UpdateControls';
 import './settings.css';
+import HomePreferences from './HomePreferences';
 
 const sections=[
  {id:'profile',title:'Профиль',description:'Ваша учётная запись и выход',icon:UserRound},
  {id:'notifications',title:'Уведомления',description:'Включение, звуки и тихие часы',icon:Bell},
  {id:'appearance',title:'Оформление',description:'Тема и внешний вид',icon:Palette},
+ {id:'home',title:'Главная страница',description:'Обновление ленты и частые заявки',icon:House,homeAdmin:true},
  {id:'organizations',title:'Организации',description:'Выбор компании и приглашения',icon:Building2},
  {id:'team',title:'Сотрудники и доступ',description:'Добавление сотрудников и права',icon:Users,manager:true},
  {id:'application',title:'Приложение и обновления',description:'PWA и обновление из GitHub',icon:Smartphone},
@@ -22,7 +24,7 @@ const sections=[
 ];
 function route(){return location.hash.startsWith('#settings/')?location.hash.slice('#settings/'.length).split('/')[0]:'';}
 export default function SettingsPage({user,data,onChanged,theme,onTheme,themes,onNotice,onLogout,onPreviewRole}){
- const visible=sections.filter(section=>!section.manager||user.can_manage_access);
+ const visible=sections.filter(section=>(!section.manager||user.can_manage_access)&&(!section.homeAdmin||user.can_configure_home===true));
  const resolve=id=>visible.some(section=>section.id===id)?id:'profile';
  const [active,setActive]=useState(()=>resolve(route())),[detail,setDetail]=useState(()=>!!route());
  const heading=useRef(),navigation=useRef(),initial=useRef(true);
@@ -31,7 +33,7 @@ export default function SettingsPage({user,data,onChanged,theme,onTheme,themes,o
   change();
   window.addEventListener('hashchange',change);window.addEventListener('popstate',change);
   return()=>{window.removeEventListener('hashchange',change);window.removeEventListener('popstate',change);};
- },[user.can_manage_access]);
+ },[user.can_manage_access,user.can_configure_home]);
  useEffect(()=>{
   if(initial.current){initial.current=false;return;}
   if(detail)heading.current?.focus({preventScroll:true});
@@ -63,6 +65,7 @@ export default function SettingsPage({user,data,onChanged,theme,onTheme,themes,o
       <div className="setting-row"><div className="settings-account-exit"><div><h2>{PREVIEW?'Предпросмотр':'Вход в систему'}</h2><p>{PREVIEW?'Вы работаете с демонстрационными данными.':'Выход завершит текущий сеанс на этом устройстве.'}</p></div>{!PREVIEW&&<button className="danger" onClick={onLogout}><LogOut size={17}/>Выйти</button>}</div></div>
      </>)}
      {panel('notifications',<><PushControls user={user}/><SoundControls user={user}/><NotificationPreferences key={user.organization_id} user={user}/></>)}
+     {user.can_configure_home===true&&panel('home',<HomePreferences key={user.organization_id} user={user}/>)}
      {panel('appearance',<div className="setting-row"><div><h2>Тема оформления</h2><p>Выбор сохраняется на этом устройстве и действует во всех разделах панели.</p><label className="field settings-theme-field">Тема оформления<select aria-label="Тема оформления" value={theme} onChange={e=>onTheme(e.target.value)}>{Object.entries(themes).map(([id,title])=><option key={id} value={id}>{title}</option>)}</select></label><div className="settings-theme-preview" aria-hidden="true"><div/><span><b>Так выглядит ваша тема</b><small>Карточки, поля и кнопки используют единое оформление</small></span><span className="settings-theme-pill">Пример</span></div></div></div>)}
      {panel('organizations',<OrganizationControls section="organizations" user={user} data={data} onChanged={onChanged}/>)}
      {user.can_manage_access&&panel('team',<><OrganizationControls section="team" user={user} data={data} onChanged={onChanged}/>{!PREVIEW&&user.is_superuser&&<div className="setting-row"><div><h2>Расширенное управление доступом</h2><p>Служебное управление учётными записями владельцем сервера.</p><a className="button" href="/admin/auth/user/"><ShieldCheck size={17}/>Управление доступом</a></div></div>}</>)}

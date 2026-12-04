@@ -26,6 +26,7 @@ async def verify(company, manager, mechanic, overdue, stopped):
             failures = []
             page.on('pageerror', lambda error:failures.append(str(error)))
             await page.goto(f'{ORIGIN}/?organization={company}#home')
+            await page.locator('.daily-interventions summary').click()
             section = page.get_by_role('region',name='Нужно вмешаться')
             await expect(section).to_be_visible()
             await expect(page.get_by_role('button',name='Открытые застревания',exact=False)).to_be_visible()
@@ -55,7 +56,7 @@ async def verify(company, manager, mechanic, overdue, stopped):
         await context.add_cookies([{'name':'sessionid','value':mechanic,'url':ORIGIN,'httpOnly':True}])
         page = await context.new_page()
         await page.goto(f'{ORIGIN}/?organization={company}#home')
-        await expect(page.get_by_role('heading',name='Состояние лифтов')).to_be_visible()
+        await expect(page.get_by_role('complementary',name='Состояние лифтов')).to_be_visible()
         assert await page.get_by_role('region',name='Нужно вмешаться').count()==0
         print('Обычный механик: прежняя главная без блока руководителя.')
         await browser.close()
