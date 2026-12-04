@@ -124,6 +124,21 @@ async def verify(company, sessions, ticket):
             await expect(page.get_by_role('dialog',name='Паспорт лифта',exact=True)).to_be_visible()
             assert await page.get_by_role('button',name='Удалить лифт',exact=True).count()==0
             assert await page.get_by_role('button',name='Изменить сведения',exact=False).count()==0
+            await page.evaluate('history.back()')
+            await page.get_by_role('dialog',name='Карточка лифта',exact=True).get_by_role('button',name='Закрыть',exact=True).click()
+            await expect(page.get_by_role('dialog')).to_have_count(0)
+            await page.goto(f'{ORIGIN}/?organization={company}#tasks')
+            await page.get_by_role('button',name='Задание NAV '+engine_name,exact=False).click()
+            await page.get_by_role('button',name='Принять задание',exact=True).click()
+            await page.get_by_role('button',name='Завершить с отчётом',exact=True).click()
+            await page.get_by_label('Что выполнено',exact=True).fill('Выполнено NAV')
+            await page.get_by_role('button',name='Завершить',exact=True).click()
+            await expect(page.locator('.task-action')).to_have_count(0)
+            await expect(page.get_by_text('Выполнено NAV',exact=True).first).to_be_visible()
+            await page.goto(f'{ORIGIN}/?organization={company}#settings/organizations')
+            await expect(page.get_by_role('heading',name='Организации',exact=True)).to_be_visible()
+            assert await page.get_by_role('dialog').count()==0
+            assert await page.evaluate("document.body.style.overflow !== 'hidden'")
             await browser.close()
 
 
@@ -140,7 +155,7 @@ def main():
         from django.test import Client
         from PIL import Image
         from reportlab.pdfgen.canvas import Canvas
-        from core.models import Organization,Building,Elevator,Technician,Membership,Ticket,DocumentFolder,Document,MediaAsset,MediaLink
+        from core.models import Organization,Building,Elevator,Technician,Membership,Ticket,DocumentFolder,Document,MediaAsset,MediaLink,PersonalTask
         call_command('migrate',verbosity=0)
         company=Organization.objects.create(name='Навигация — тест',timezone='Asia/Chita')
         manager=get_user_model().objects.create_user('nav-manager')
@@ -148,6 +163,8 @@ def main():
         person=Technician.objects.create(organization=company,full_name='Тестовый механик',phone='+7 900 000-00-00')
         Membership.objects.create(user=manager,organization=company,role='ADMIN')
         Membership.objects.create(user=mechanic,organization=company,role='MECHANIC',technician=person)
+        for engine in ['chromium','webkit']:
+            PersonalTask.objects.create(organization=company,created_by=manager,assigned_to=person,title='Задание NAV '+engine)
         building=Building.objects.create(organization=company,address='Учебная улица, 10')
         lift=Elevator.objects.create(organization=company,building=building,entrance='2',inventory_number='NAV-LIFT',assigned_technician=person)
         ticket=Ticket.objects.create(organization=company,building=building,elevator=lift,title='Проверка NAV',assigned_to=person)

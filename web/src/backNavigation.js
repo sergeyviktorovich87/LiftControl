@@ -2,12 +2,22 @@
 // never ticket details, filenames, employee names or authentication data.
 export function createBackNavigation(win, report = () => {}) {
   const layers = new Map();
-  let active = [], popping = false, locked = false, forced = false, restoring = false, lastUrl = win.location.href;
+  let active = [], popping = false, locked = false, forced = false, restoring = false, lastUrl = win.location.href, knownLength = win.history.length || 0;
   const ids = state => Array.isArray(state?.lcLayers) ? state.lcLayers : [];
   const write = () => win.history.replaceState({...win.history.state, lcLayers: [...active]}, '', win.location.href);
   const pop = event => {
     locked = false;
     restoring = false;
+    // Browsers also emit popstate when a new fragment URL is opened. That is
+    // a new route, not a Back operation; let the application's hash router
+    // close the previous screen. A rejected Back must never try to go forward
+    // from the newest history entry.
+    const sourceUrl = layers.get(active.at(-1))?.href || lastUrl;
+    if (active.length && win.location.href !== sourceUrl && win.history.length > knownLength) {
+      knownLength = win.history.length;
+      return;
+    }
+    knownLength = win.history.length || knownLength;
     const target = ids(event.state);
     const removed = active.filter(id => !target.includes(id));
     if (!forced && removed.some(id => layers.get(id)?.canLeave?.() === false)) {
@@ -43,7 +53,7 @@ export function createBackNavigation(win, report = () => {}) {
         layers.set(id, {onBack, canLeave, disposing: false, href: win.location.href});
         active.push(id);
         win.history[reuseCurrent ? 'replaceState' : 'pushState']({...win.history.state, lcLayers: [...active]}, '', win.location.href);
-        lastUrl = win.location.href;
+        lastUrl = win.location.href; knownLength = win.history.length || knownLength;
         report('open', 'ok');
       }
       return () => {
@@ -73,10 +83,10 @@ export function createBackNavigation(win, report = () => {}) {
     },
     hasLayers: () => active.length > 0,
     isRestoring: () => restoring,
-    currentUrl: () => lastUrl,
+    currentUrl: () => layers.get(active.at(-1))?.href || lastUrl,
     isTop: id => active.at(-1) === id,
     isPopping: () => popping,
-    clear() { layers.clear(); active = []; locked = false; forced = false; restoring = false; lastUrl = win.location.href; write(); },
+    clear() { layers.clear(); active = []; locked = false; forced = false; restoring = false; lastUrl = win.location.href; knownLength = win.history.length || knownLength; write(); },
     destroy() { win.removeEventListener('popstate', pop, true); },
   };
 }
