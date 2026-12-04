@@ -8,10 +8,19 @@ from pathlib import Path
 import subprocess
 import tempfile
 import tarfile
+import sys
 
 
 def run(*args, **kwargs):
-    return subprocess.run(args, check=True, **kwargs)
+    try:
+        return subprocess.run(args, check=True, **kwargs)
+    except subprocess.CalledProcessError as error:
+        # Captured helper diagnostics must remain visible on a failed CI run.
+        if error.stdout:
+            print(error.stdout, file=sys.stderr)
+        if error.stderr:
+            print(error.stderr, file=sys.stderr)
+        raise
 
 
 def inspect(image):
