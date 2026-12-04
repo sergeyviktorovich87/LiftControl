@@ -1,3 +1,7 @@
+import {lockBodyScroll} from './scrollLock';
+import webPackage from '../package.json';
+import LiftCard from './LiftCard';
+import useBackLayer,{backNavigation} from './useBackLayer';
 import MediaViewer from './MediaViewer';
 import TicketsList from './TicketsList';
 import Objects from './Objects';
@@ -16,9 +20,9 @@ import {useLiveRefresh} from './liveRefresh';
 import MediaLibrary from './MediaLibrary';
 import Commissioning from './Commissioning';
 import Notifications from './Notifications';
-import LiftDocuments,{entranceLabel,LiftInspections} from './LiftDocuments';
+import LiftDocuments from './LiftDocuments';
 import React,{useCallback,useEffect,useMemo,useRef,useState} from 'react';
-import {ArrowUp,LayoutDashboard,CalendarDays,Building2,Users,ClipboardList,Wrench,BookOpen,Package,MessageSquare,BarChart3,Bell,Settings,Menu,Search,Plus,ChevronRight,ChevronDown,RefreshCw,Download,Send,LogOut,ShieldCheck,Copy} from 'lucide-react';
+import {ArrowLeft,ArrowUp,LayoutDashboard,CalendarDays,Building2,Users,ClipboardList,Wrench,BookOpen,Package,MessageSquare,BarChart3,Bell,Settings,Menu,Search,Plus,ChevronRight,ChevronDown,RefreshCw,Download,Send,LogOut,ShieldCheck,Copy} from 'lucide-react';
 import {api,PREVIEW,diagnosticEvents,record,download,csv} from './api';
 import {roles,previewRole} from './demo';
 import {Badge,Dialog,Editor,Field} from './components';
@@ -30,7 +34,6 @@ import ArchiveDialog from './ArchiveDialog';
 import Tasks from './Tasks';
 import ChatMedia from './ChatMedia';
 import useChatOutbox from './useChatOutbox';
-import MaintenanceJournal from './MaintenanceJournal';
 const nav=[['home','Главная',LayoutDashboard],['duty','Графики дежурств',CalendarDays],['vacations','Отпуска',CalendarDays],['objects','Объекты',Building2],['technicians','Механики',Users],['tickets','Заявки',ClipboardList],['tasks','Личные задания',ClipboardList],['commissioning','Пусконаладка',Wrench],['commissioning-chat','Чат наладчиков',MessageSquare],['notifications','Уведомления',Bell],['documents','Документация',BookOpen],['lift-documents','Документы',BookOpen],['parts','Запчасти',Package],['media','Медиаматериалы',BookOpen],['chat','Чат',MessageSquare],['reports','Отчёты и аналитика',BarChart3],['settings','Настройки',Settings]];
 const commissioningPages=['commissioning','commissioning-chat'];
 function UnreadBadge({count}){
@@ -49,8 +52,14 @@ const fmt=d=>d?new Date(d.length===10?d+'T12:00:00Z':d).toLocaleDateString('ru-R
 function Heading({kicker,title,description,children}){return <div className="page-heading"><div><span className="eyebrow">{kicker}</span><h1>{title}</h1><p>{description}</p></div><div className="actions">{children}</div></div>;}
 const themes={light:'Светлая',dark:'Тёмная',auto:'Как в системе',blue:'Синяя',graphite:'Графитовая',green:'Зелёная',purple:'Фиолетовая'};
 function initialTheme(){try{const value=localStorage.getItem('liftcontrol-theme');return Object.hasOwn(themes,value)?value:'light';}catch{return 'light';}}
+function MenuBackLayer({onClose}){useBackLayer(onClose);return null;}
 export default function App(){
- const [user,setUser]=useState(null),[data,setData]=useState(initialData),[page,setPage]=useState(nav.some(n=>n[0]===pageFromHash())?pageFromHash():'home'),[menu,setMenu]=useState(false),[theme,setTheme]=useState(initialTheme),[search,setSearch]=useState(''),[error,setError]=useState(''),[loading,setLoading]=useState(true),[modal,setModal]=useState(null),[notice,setNotice]=useState('');
+ const [user,setUser]=useState(null),[data,setData]=useState(initialData),[page,setPage]=useState(nav.some(n=>n[0]===pageFromHash())?pageFromHash():'home'),[menu,setMenu]=useState(false),[theme,setTheme]=useState(initialTheme),[search,setSearch]=useState(''),[error,setError]=useState(''),[loading,setLoading]=useState(true),[modals,setModals]=useState([]),[notice,setNotice]=useState('');
+ const modal=modals.at(-1);
+ const setModal=useCallback(value=>setModals(old=>{const next=typeof value==='function'?value(old.at(-1)):value;return next?[{...next,viewKey:crypto.randomUUID()}]:[];}),[]);
+ const closeModal=key=>{
+  setModals(old=>{const index=old.findIndex(row=>row.viewKey===key);return index<0?old:old.slice(0,index);});
+ };
  usePushSubscription(user);
  useNotificationSignal(user);
  const [taskCreateRequested,setTaskCreateRequested]=useState(false);
@@ -95,8 +104,8 @@ export default function App(){
    if(theme==='auto')preference.addEventListener('change',apply);
    return()=>preference.removeEventListener('change',apply);
  },[theme]);
- useEffect(()=>{const handler=()=>{const next=pageFromHash();if(nav.some(n=>n[0]===next)&&(!commissioningPages.includes(next)||user?.can_commissioning)&&(next!=='lift-documents'||user?.can_manage_lift_documents)&&(!user?.commissioning_only||[...commissioningPages,'notifications','settings','vacations'].includes(next))){setPage(next);setSearch('');setMenu(false);setModal(null);}};window.addEventListener('hashchange',handler);return()=>window.removeEventListener('hashchange',handler);},[user?.commissioning_only,user?.can_commissioning,user?.can_manage_lift_documents]);
- useEffect(()=>{if(!menu)return;const prev=document.activeElement;sidebar.current?.querySelector('.active')?.focus();const overflow=document.body.style.overflow;document.body.style.overflow='hidden';return()=>{document.body.style.overflow=overflow;prev?.focus();};},[menu]);
+ useEffect(()=>{const handler=()=>{if(backNavigation.hasLayers()){if(backNavigation.isRestoring()||backNavigation.currentUrl()===location.href)return;backNavigation.clear();}const next=pageFromHash();if(nav.some(n=>n[0]===next)&&(!commissioningPages.includes(next)||user?.can_commissioning)&&(next!=='lift-documents'||user?.can_manage_lift_documents)&&(!user?.commissioning_only||[...commissioningPages,'notifications','settings','vacations'].includes(next))){setPage(next);setSearch('');setMenu(false);setModal(null);}};window.addEventListener('hashchange',handler);return()=>window.removeEventListener('hashchange',handler);},[user?.commissioning_only,user?.can_commissioning,user?.can_manage_lift_documents]);
+ useEffect(()=>{if(!menu)return;const prev=document.activeElement;sidebar.current?.querySelector('.active')?.focus();const unlock=lockBodyScroll();return()=>{unlock();prev?.focus();};},[menu]);
  useEffect(()=>{let start=null;const begin=e=>{if(innerWidth>860||e.touches.length!==1||modal)return;const t=e.touches[0];if(t.clientX<=28||menu&&e.target.closest('.sidebar'))start={x:t.clientX,y:t.clientY};};const move=e=>{if(!start||e.touches.length!==1)return;const t=e.touches[0],dx=t.clientX-start.x,dy=t.clientY-start.y;if(Math.abs(dy)>35&&Math.abs(dy)>Math.abs(dx)){start=null;return;}if(Math.abs(dx)>20&&Math.abs(dx)>Math.abs(dy)*1.6){if(e.cancelable)e.preventDefault();if(!menu&&dx>65){setMenu(true);start=null;}else if(menu&&dx< -65){setMenu(false);start=null;}}};const end=()=>start=null;document.addEventListener('touchstart',begin,{passive:true});document.addEventListener('touchmove',move,{passive:false});document.addEventListener('touchend',end);document.addEventListener('touchcancel',end);return()=>{document.removeEventListener('touchstart',begin);document.removeEventListener('touchmove',move);document.removeEventListener('touchend',end);document.removeEventListener('touchcancel',end);};},[menu,modal]);
  useLiveRefresh(async signal=>{
    const names=user.commissioning_only?[]:Object.keys(initialData);
@@ -147,18 +156,15 @@ export default function App(){
    if(ticket){openedTicket.current=id;setPage('tickets');setModal({type:'tickets',item:ticket});}
  },[data.tickets,loading]);
  useEffect(()=>{if(!notice)return;const timer=setTimeout(()=>setNotice(''),6500);return()=>clearTimeout(timer);},[notice]);
- const go=p=>{if(pageFromHash()!==p)history.pushState(null,'','#'+p);setPage(p);setMenu(false);setSearch('');setModal(null);window.scrollTo({top:0});};
- const discuss=(kind,row)=>{setChatQuote({kind,id:row.id,title:kind==='ticket'?row.title:row.part});go('chat');};
- useEffect(()=>{
-   const back=()=>setModal(current=>current?.fromChat||current?.fromMechanics?null:current);
-   window.addEventListener('popstate',back);
-   return ()=>window.removeEventListener('popstate',back);
- },[]);
- const closeChatCard=()=>{
-   if(modal?.fromChat&&history.state?.chatCard||modal?.fromMechanics&&history.state?.mechanicCard)history.back();
-   setModal(null);
+ const go=p=>{backNavigation.clear();if(pageFromHash()!==p)history.pushState({lcPage:true},'','#'+p);setPage(p);setMenu(false);setSearch('');setModal(null);window.scrollTo({top:0});};
+ const pageBack=()=>{
+  if(backNavigation.back())return;
+  if(history.state?.lcPage||history.state?.commissioning||history.state?.mechanicsAssign)history.back();
+  else if(location.hash.includes('/')){history.replaceState(null,'','#'+page);window.dispatchEvent(new HashChangeEvent('hashchange'));}
+  else {const fallback=user?.commissioning_only?'commissioning':'home';history.replaceState(null,'','#'+fallback);setPage(fallback);setSearch('');setMenu(false);}
  };
- const openReference=ref=>{const kind=ref?.kind;const row=(kind==='ticket'?data.tickets:data.parts).find(v=>v.id===ref?.id);if(!row){setNotice('Карточка сейчас недоступна.');return;}history.pushState({chatCard:true},'',location.href);setModal({type:kind==='ticket'?'tickets':'parts',item:row,fromChat:true});};
+ const discuss=(kind,row)=>{setChatQuote({kind,id:row.id,title:kind==='ticket'?row.title:row.part});go('chat');};
+ const openReference=ref=>{const kind=ref?.kind;const row=(kind==='ticket'?data.tickets:data.parts).find(v=>v.id===ref?.id);if(!row){setNotice('Карточка сейчас недоступна.');return;}open(kind==='ticket'?'tickets':'parts',row);};
  const logoutNow=async()=>{try{
    let sub=null;
    try{
@@ -171,15 +177,15 @@ export default function App(){
    if(sub)await sub.unsubscribe().catch(()=>{});
    location.href='/login/';
  }catch(e){setError(e.message);}};
- const open=(type,item={})=>setModal(current=>({type,item,...(current?.fromMechanics?{fromMechanics:true}:{})}));
+ const open=(type,item={})=>setModals(old=>[...old,{type,item,viewKey:crypto.randomUUID()}]);
  const refreshAssignments=async()=>{const [technicians,elevators]=await Promise.all([api('technicians/'),api('elevators/')]);setData(current=>({...current,technicians,elevators}));};const q=search.toLocaleLowerCase('ru').trim();const matches=(...texts)=>!q||texts.some(t=>String(t||'').toLocaleLowerCase('ru').includes(q));
 
  const employee=id=>data.technicians.find(t=>t.id===Number(id))?.full_name||'Не назначен';const elevator=id=>data.elevators.find(e=>e.id===Number(id));
  const heading=nav.find(n=>n[0]===page)?.[1]||'Главная';
  if(!user&&loading)return <div className="boot"><ArrowUp/><h1>Лифт Контроль</h1><p>Загрузка рабочего пространства…</p></div>;
  if(!user)return <div className="boot"><h1>Вход в Лифт Контроль</h1><p className="error">{error||'Нет доступа к организации.'}</p><a className="button primary" href="/login/">Войти</a><button onClick={load}>Повторить</button><section className="panel settings-panel"><OrganizationControls/></section></div>;
- return <><MediaViewer key={countScope}/><div className={'shade '+(menu?'open':'')} onClick={()=>setMenu(false)}/><aside ref={sidebar} className={'sidebar '+(menu?'open':'')} aria-label="Боковое меню" onKeyDown={e=>{if(e.key==='Escape')setMenu(false);}}><a className="brand" href="#home"><span className="brand-icon"><ArrowUp size={28}/></span><span><b>Лифт Контроль</b><small>СИСТЕМА УПРАВЛЕНИЯ</small></span></a><div className="organization"><Building2 size={24}/><div><b>{user.organization}</b><small>Благовещенск</small>{user.organizations?.length>1&&<select aria-label="Организация" value={user.organization_id} onChange={e=>switchOrganization(e.target.value).catch(err=>setError(err.message))}>{user.organizations.map(o=><option value={o.id} key={o.id}>{o.name}</option>)}</select>}</div></div><button className="side-profile" onClick={()=>{go('settings');location.hash='settings/profile';}}><span className="avatar">{user.name.slice(0,1)}</span><span><b>{user.name}</b><small>{user.role==='MECHANIC'&&user.on_duty?'Дежурный механик':(roles[user.role]||user.role)}</small>{PREVIEW&&<em>Демонстрационный профиль</em>}</span><ChevronRight size={16}/></button><span className="nav-caption">УПРАВЛЕНИЕ</span><nav>{nav.filter(n=>!['settings','commissioning-chat'].includes(n[0])&&(n[0]!=='lift-documents'||user.can_manage_lift_documents)&&(n[0]!=='vacations'||user.vacation_api)&&(n[0]==='commissioning'?user.can_commissioning:(n[0]==='notifications'||n[0]==='vacations'||!user.commissioning_only))).map(([id,label,Icon])=><button className={page===id||(id==='commissioning'&&page==='commissioning-chat')?'active':''} key={id} onClick={()=>go(id)}><Icon size={20}/><span>{label}</span><UnreadBadge count={sectionCount(id)}/></button>)}</nav><div className="side-bottom"><button className={page==='settings'?'active':''} onClick={()=>go('settings')}><Settings size={20}/>Настройки</button><small>{PREVIEW?'Предпросмотр интерфейса':'Лифт Контроль Web'} · 0.13.47</small></div></aside>
- <div className={fullPageChat?'shell chat-shell':'shell'} inert={menu&&innerWidth<=860?true:undefined}>{!fullPageChat&&<header className="topbar"><button ref={menuButton} className="icon-button hamburger" aria-label="Открыть боковое меню" aria-expanded={menu} onClick={()=>setMenu(true)}><Menu size={23}/></button>{!user.commissioning_only?<TopbarDuty user={user} onOpen={()=>go('duty')}/>:<span className="topbar-spacer"/>}{!PREVIEW&&<button className="icon-button quick-chat unread-shortcut" aria-label="Центр уведомлений" title="Центр уведомлений" onClick={()=>go('notifications')}><Bell size={23}/><UnreadBadge count={counts.unread}/></button>}{(!inCommissioning||user.can_commissioning&&user.notification_counts_api===1)&&<button className="icon-button quick-chat unread-shortcut" aria-label={inCommissioning?'Открыть чат наладчиков':'Открыть чат'} title={inCommissioning?'Чат наладчиков':'Чат'} onClick={()=>go(inCommissioning?'commissioning-chat':'chat')}><MessageSquare size={23}/><UnreadBadge count={inCommissioning?counts.commissioning_chat:sectionCount('chat')}/></button>}</header>}<main>{!fullPageChat&&staleSections.length>0&&<p className="notice" role="status">Не удалось обновить: {staleSections.map(key=>sectionTitles[key]).join(', ')}.</p>}
+ return <>{menu&&<MenuBackLayer onClose={()=>setMenu(false)}/>}<MediaViewer key={countScope}/><div className={'shade '+(menu?'open':'')} onClick={()=>setMenu(false)}/><aside ref={sidebar} className={'sidebar '+(menu?'open':'')} aria-label="Боковое меню" onKeyDown={e=>{if(e.key==='Escape')setMenu(false);}}><a className="brand" href="#home" onClick={event=>{event.preventDefault();go('home');}}><span className="brand-icon"><ArrowUp size={28}/></span><span><b>Лифт Контроль</b><small>СИСТЕМА УПРАВЛЕНИЯ</small></span></a><div className="organization"><Building2 size={24}/><div><b>{user.organization}</b><small>Благовещенск</small>{user.organizations?.length>1&&<select aria-label="Организация" value={user.organization_id} onChange={e=>switchOrganization(e.target.value).catch(err=>setError(err.message))}>{user.organizations.map(o=><option value={o.id} key={o.id}>{o.name}</option>)}</select>}</div></div><button className="side-profile" onClick={()=>{go('settings');location.hash='settings/profile';}}><span className="avatar">{user.name.slice(0,1)}</span><span><b>{user.name}</b><small>{user.role==='MECHANIC'&&user.on_duty?'Дежурный механик':(roles[user.role]||user.role)}</small>{PREVIEW&&<em>Демонстрационный профиль</em>}</span><ChevronRight size={16}/></button><span className="nav-caption">УПРАВЛЕНИЕ</span><nav>{nav.filter(n=>!['settings','commissioning-chat'].includes(n[0])&&(n[0]!=='lift-documents'||user.can_manage_lift_documents)&&(n[0]!=='vacations'||user.vacation_api)&&(n[0]==='commissioning'?user.can_commissioning:(n[0]==='notifications'||n[0]==='vacations'||!user.commissioning_only))).map(([id,label,Icon])=><button className={page===id||(id==='commissioning'&&page==='commissioning-chat')?'active':''} key={id} onClick={()=>go(id)}><Icon size={20}/><span>{label}</span><UnreadBadge count={sectionCount(id)}/></button>)}</nav><div className="side-bottom"><button className={page==='settings'?'active':''} onClick={()=>go('settings')}><Settings size={20}/>Настройки</button><small>{PREVIEW?'Предпросмотр интерфейса':'Лифт Контроль Web'} · {webPackage.version}</small></div></aside>
+ <div className={fullPageChat?'shell chat-shell':'shell'} inert={menu&&innerWidth<=860?true:undefined}>{!fullPageChat&&<header className="topbar">{page!=='home'&&<button type="button" className="page-back-button" onClick={pageBack} aria-label="Назад к предыдущему разделу"><ArrowLeft size={21}/><span>Назад</span></button>}<button ref={menuButton} className="icon-button hamburger" aria-label="Открыть боковое меню" aria-expanded={menu} onClick={()=>setMenu(true)}><Menu size={23}/></button>{!user.commissioning_only?<TopbarDuty user={user} onOpen={()=>go('duty')}/>:<span className="topbar-spacer"/>}{!PREVIEW&&<button className="icon-button quick-chat unread-shortcut" aria-label="Центр уведомлений" title="Центр уведомлений" onClick={()=>go('notifications')}><Bell size={23}/><UnreadBadge count={counts.unread}/></button>}{(!inCommissioning||user.can_commissioning&&user.notification_counts_api===1)&&<button className="icon-button quick-chat unread-shortcut" aria-label={inCommissioning?'Открыть чат наладчиков':'Открыть чат'} title={inCommissioning?'Чат наладчиков':'Чат'} onClick={()=>go(inCommissioning?'commissioning-chat':'chat')}><MessageSquare size={23}/><UnreadBadge count={inCommissioning?counts.commissioning_chat:sectionCount('chat')}/></button>}</header>}<main>{!fullPageChat&&staleSections.length>0&&<p className="notice" role="status">Не удалось обновить: {staleSections.map(key=>sectionTitles[key]).join(', ')}.</p>}
  {error&&<div className="error" role="alert">{error} <button onClick={load}>Повторить</button> <a href="/login/">Войти</a></div>}
  {!PREVIEW&&['home','tickets'].includes(page)&&<DutyStatus key={"duty-status:"+user.organization_id} user={user} data={data} onChanged={load} compact allowSwapRequest={false}/>}
  {page==='home'&&<HomeTickets key={countScope} user={{...user,can_create_ticket:PREVIEW||user.can_create_ticket}} data={data} onOpen={t=>open('tickets',t)} onCreate={()=>open('tickets')} onRefresh={load} refreshing={loading} onAll={()=>go('tickets')} onLift={id=>{const lift=elevator(id);if(lift)open('lift',lift);}}/>}
@@ -188,12 +194,12 @@ export default function App(){
  {page==='duty'&&<Duty key={user.organization_id} data={data} user={user} onChanged={load}/>}
  {page==='tickets'&&<TicketsList key={user.organization_id} {...{data,user,search,setSearch}} canCreate={PREVIEW||user.can_create_ticket} onCreate={()=>open('tickets')} onOpen={item=>open('tickets',item)}/>}
  {page==='parts'&&<PartsList key={countScope} user={user} data={data} onCreate={()=>open('parts')} onOpen={part=>open('parts',part)} onRefresh={load} refreshing={loading}/>}
- {page==='chat'&&!user.commissioning_only&&<ChatMedia key={countScope} user={user} onOpenMenu={()=>setMenu(true)} menuButton={menuButton} drafts={chatDrafts.current} outbox={outbox} onRead={countsChanged} data={data} initialMessage={notificationTarget?.type==='chat'?notificationTarget.id:null} onMessageOpened={()=>setNotificationTarget(null)} initialReference={chatQuote} onReferenceChange={setChatQuote} onOpenReference={openReference}/>}
+ {page==='chat'&&!user.commissioning_only&&<ChatMedia key={countScope} user={user} onBack={pageBack} onOpenMenu={()=>setMenu(true)} menuButton={menuButton} drafts={chatDrafts.current} outbox={outbox} onRead={countsChanged} data={data} initialMessage={notificationTarget?.type==='chat'?notificationTarget.id:null} onMessageOpened={()=>setNotificationTarget(null)} initialReference={chatQuote} onReferenceChange={setChatQuote} onOpenReference={openReference}/>}
  {page==='tasks'&&<Tasks data={data} user={user} initialTask={notificationTarget?.type==='task'?notificationTarget.id:null} onTaskOpened={()=>setNotificationTarget(null)} onChanged={load} createRequested={taskCreateRequested} onCreateHandled={()=>setTaskCreateRequested(false)}/>}
- {page==='technicians'&&user.mechanics_api===1&&<Mechanics key={user.organization_id} user={user} data={data} onAdd={()=>{go('settings');location.hash='settings/team/add';}} onEdit={t=>open('technicians',t)} onArchive={t=>open('archive-technicians',t)} onOpenLift={lift=>{history.pushState({mechanicCard:true},'',location.href);setModal({type:'lift',item:lift,fromMechanics:true});}} onChanged={refreshAssignments}/>}
+ {page==='technicians'&&user.mechanics_api===1&&<Mechanics key={user.organization_id} user={user} data={data} onAdd={()=>{go('settings');location.hash='settings/team/add';}} onEdit={t=>open('technicians',t)} onArchive={t=>open('archive-technicians',t)} onOpenLift={lift=>open('lift',lift)} onChanged={refreshAssignments}/>}
  {page==='technicians'&&user.mechanics_api!==1&&<><Heading kicker="КОМАНДА" title="Механики" description="Сотрудники и закреплённые лифты"><label><input type="checkbox" checked={showArchived} onChange={e=>setShowArchived(e.target.checked)}/>Показывать архив</label>{user.can_manage_access&&<button onClick={()=>{go('settings');location.hash='settings/team/add';}}><Plus size={17}/>Добавить сотрудника</button>}</Heading><StaffDirectory technicians={data.technicians.filter(t=>(showArchived||t.active)&&matches(t.full_name))} elevators={data.elevators} canManage={user.can_manage_access} onEdit={t=>open('technicians',t)} onArchive={t=>open('archive-technicians',t)}/></>}
  {page==='commissioning'&&user.can_commissioning&&<Commissioning key={user.organization_id} user={user} onOpenChat={user.notification_counts_api===1?()=>go('commissioning-chat'):null} chatCount={counts.commissioning_chat} initialProject={notificationTarget?.type==='commissioning'?notificationTarget.id:null} onProjectOpened={()=>setNotificationTarget(null)}/>}
- {page==='commissioning-chat'&&user.can_commissioning&&<ChatMedia key={'commissioning-'+user.organization_id} user={user} commissioning onOpenMenu={()=>setMenu(true)} menuButton={menuButton} drafts={chatDrafts.current} outbox={commissioningOutbox} onRead={countsChanged} onBack={()=>go('commissioning')} initialMessage={notificationTarget?.type==='commissioning_chat'?notificationTarget.id:null} onMessageOpened={()=>setNotificationTarget(null)}/>}
+ {page==='commissioning-chat'&&user.can_commissioning&&<ChatMedia key={'commissioning-'+user.organization_id} user={user} commissioning onOpenMenu={()=>setMenu(true)} menuButton={menuButton} drafts={chatDrafts.current} outbox={commissioningOutbox} onRead={countsChanged} onBack={pageBack} initialMessage={notificationTarget?.type==='commissioning_chat'?notificationTarget.id:null} onMessageOpened={()=>setNotificationTarget(null)}/>}
   {page==='notifications'&&<Notifications key={user.organization_id} user={user} initialEntrapment={counts.entrapment>0} onRead={countsChanged} onOpen={async(type,id)=>{
    if(type==='ticket'||type==='ticket_delivery'){
      go('tickets');setModal({type:'tickets',item:data.tickets.find(t=>t.id===id)||{id}});
@@ -221,110 +227,31 @@ export default function App(){
  {page==='media'&&<MediaLibrary key={user.organization_id} user={user} onTicket={id=>open('tickets',data.tickets.find(t=>t.id===id)||{id})}/>}
  {page==='reports'&&<><Heading kicker="АНАЛИТИКА" title="Отчёты" description="Показатели по загруженным данным организации"><button onClick={()=>csv('LiftControl-tickets.csv',[['Заявка','Адрес','Лифт','Статус','Выполненные работы'],...data.tickets.map(t=>[t.id,t.address,(t.elevator_label||t.elevator_factory_number||'Лифт не уточнён'),t.status,t.repair])])}><Download size={17}/>Выгрузить заявки</button></Heading><div className="metrics">{[['Лифтов на обслуживании',data.elevators.filter(e=>e.active).length],['Механиков',data.technicians.filter(t=>t.active).length],['Всего заявок',data.tickets.length],['Выполнено',data.tickets.filter(t=>t.status==='DONE').length],['Работ ТО выполнено',data.maintenance.filter(t=>t.completed_at).length],['Запчастей ожидается',data.parts.filter(t=>['NEW','APPROVED','ORDERED'].includes(t.status)).length]].map(([n,v])=><div key={n}><small>{n}</small><strong>{v}</strong></div>)}</div><p className="notice">Журнал отдельного лифта доступен в его карточке. Для печати выберите нужный период.</p></>}
  {page==='settings'&&<SettingsPage key={user.organization_id} user={user} data={data} onChanged={load} theme={theme} onTheme={setTheme} themes={themes} onNotice={setNotice} onLogout={logoutNow} onPreviewRole={value=>setUser(previewRole(value))}/>}
- <footer className="page-footer">{PREVIEW?'Макет интерфейса · демоданные · изменения до перезагрузки':'Лифт Контроль · '+user.organization} <span>Web 0.13.47</span></footer></main></div>
- {['delete-building','delete-elevator'].includes(modal?.type)
-   ? <DeleteObject type={modal.type} item={modal.item} onClose={()=>setModal(null)} onSaved={()=>load(true)}/>
+ <footer className="page-footer">{PREVIEW?'Макет интерфейса · демоданные · изменения до перезагрузки':'Лифт Контроль · '+user.organization} <span>Web {webPackage.version}</span></footer></main></div>
+ {modals.map((modal,index)=><div key={modal.viewKey} hidden={index!==modals.length-1}>{['delete-building','delete-elevator'].includes(modal?.type)
+   ? <DeleteObject type={modal.type} item={modal.item} onClose={()=>closeModal(modal.viewKey)} onSaved={()=>load(true)}/>
    : modal?.type==='object-tickets'
-   ? <ObjectTickets scope={modal.item} data={data} user={user} onClose={()=>setModal(null)} onOpen={item=>open('tickets',item)}/>
+   ? <ObjectTickets scope={modal.item} data={data} user={user} onClose={()=>closeModal(modal.viewKey)} onOpen={item=>open('tickets',item)}/>
    : modal&&modal.type==='lift'
-   ? <LiftCard key={modal.item.id+':'+(modal.initialTab||'passport')} initialTab={modal.initialTab} lift={modal.item} data={data} user={user} onClose={closeChatCard} onEdit={open}/>
+   ? <LiftCard backLabel={index?'Предыдущая карточка':heading} key={modal.item.id+':'+(modal.initialTab||'overview')} initialTab={modal.initialTab} lift={data.elevators.find(row=>row.id===modal.item.id)||modal.item} data={data} user={user} onClose={()=>closeModal(modal.viewKey)} onEdit={open}/>
    : modal&&modal.type==='tickets'&&!PREVIEW
      ? <TicketWorkflow key={'ticket-'+(modal.item?.id||'new')} item={modal.item} data={data} user={user}
-         onClose={closeChatCard} onSaved={load} onDiscuss={()=>discuss('ticket',modal.item)} onOpenLift={id=>{const lift=elevator(id);if(lift)open('lift',lift);else api('elevators/'+id+'/').then(row=>open('lift',row)).catch(e=>setError(e.message));}}/>
-     : modal?.type.startsWith('archive-')?<ArchiveDialog type={modal.type.slice(8)} item={modal.item} data={data} onClose={closeChatCard} onSaved={load}/>
+         onClose={()=>closeModal(modal.viewKey)} onSaved={load} onDiscuss={()=>discuss('ticket',modal.item)} onOpenLift={id=>{const lift=elevator(id);if(lift)open('lift',lift);else api('elevators/'+id+'/').then(row=>open('lift',row)).catch(e=>setError(e.message));}}/>
+     : modal?.type.startsWith('archive-')?<ArchiveDialog type={modal.type.slice(8)} item={modal.item} data={data} onClose={()=>closeModal(modal.viewKey)} onSaved={load}/>
      : modal&&<Editor key={modal.type+'-'+(modal.item?.id||'new')} type={modal.type} item={modal.item}
-         data={data} user={user} onClose={closeChatCard} onSaved={()=>load(['buildings','elevators'].includes(modal.type))} onDiscuss={row=>discuss('part',row)}/>}
+         data={data} user={user} onClose={()=>closeModal(modal.viewKey)} onSaved={()=>load(['buildings','elevators'].includes(modal.type))} onDiscuss={row=>discuss('part',row)}/>}</div>)}
  {notice&&<button className="toast" onClick={()=>setNotice('')}>{notice}</button>}
- </>;
-}
-const maintenanceNames={TO1:'ТО-1',TO2:'ТО-2',REPAIR:'Ремонт',INSPECTION:'Осмотр'};
-
-function MaintenancePlan({lift, rows, onEdit}) {
- return <>
-   {lift.active && <div className="actions"><button onClick={()=>onEdit('maintenance',{elevator:lift.id,technician:lift.assigned_technician})}><Plus size={16}/>Запланировать работу</button></div>}
-   {rows.map(row=><button className="list-row" key={row.id} onClick={()=>onEdit('maintenance',row)}>
-     <span><b>{maintenanceNames[row.kind] || row.kind} · {fmt(row.planned_date)}</b><small>{row.technician_name || 'Исполнитель не назначен'}</small></span>
-     <ChevronRight size={16}/>
-   </button>)}
-   {!rows.length && <p className="empty">Запланированных работ нет.</p>}
  </>;
 }
 function DeleteObject({type,item,onClose,onSaved}){
  const [busy,setBusy]=useState(false),[reason,setReason]=useState(''),[confirm,setConfirm]=useState(false),[error,setError]=useState('');
  const building=type==='delete-building',title=building?'Удалить дом':'Удалить лифт';
  const remove=async e=>{e.preventDefault();if(busy)return;setBusy(true);setError('');try{await api((building?'buildings/':'elevators/')+item.id+'/',{method:'DELETE',body:{reason:reason.trim(),confirm}});await onSaved();onClose();}catch(e){setError(e.message);setBusy(false);}};
- return <Dialog title={title} onClose={()=>{if(!busy)onClose();}}><form className="object-delete-form" onSubmit={remove}><b>{item.address}{!building&&' · '+(item.factory_number||item.inventory_number||item.id)}</b><p>{building?'Дом и все его лифты, включая архивные, исчезнут из раздела «Объекты».':'Лифт исчезнет из раздела «Объекты», в том числе из архива.'} Заявки, документы, фотографии и история сохранятся. Открытые заявки останутся открытыми.</p><Field label="Причина удаления"><textarea required minLength={5} maxLength={1000} value={reason} disabled={busy} onChange={e=>setReason(e.target.value)}/></Field><label><input type="checkbox" checked={confirm} disabled={busy} onChange={e=>setConfirm(e.target.checked)}/>{building?'Подтверждаю удаление дома и всех его лифтов':'Подтверждаю удаление лифта'}</label>{error&&<p className="error" role="alert">{error}</p>}<footer className="form-actions"><button type="button" disabled={busy} onClick={onClose}>Отмена</button><button className="danger" disabled={busy||!confirm||reason.trim().length<5}>{busy?'Удаление…':title}</button></footer></form></Dialog>;
+ return <Dialog title={title} beforeClose={()=>!busy} onClose={()=>{if(!busy)onClose();}}><form className="object-delete-form" onSubmit={remove}><b>{item.address}{!building&&' · '+(item.factory_number||item.inventory_number||item.id)}</b><p>{building?'Дом и все его лифты, включая архивные, исчезнут из раздела «Объекты».':'Лифт исчезнет из раздела «Объекты», в том числе из архива.'} Заявки, документы, фотографии и история сохранятся. Открытые заявки останутся открытыми.</p><Field label="Причина удаления"><textarea required minLength={5} maxLength={1000} value={reason} disabled={busy} onChange={e=>setReason(e.target.value)}/></Field><label><input type="checkbox" checked={confirm} disabled={busy} onChange={e=>setConfirm(e.target.checked)}/>{building?'Подтверждаю удаление дома и всех его лифтов':'Подтверждаю удаление лифта'}</label>{error&&<p className="error" role="alert">{error}</p>}<footer className="form-actions"><button type="button" disabled={busy} onClick={onClose}>Отмена</button><button className="danger" disabled={busy||!confirm||reason.trim().length<5}>{busy?'Удаление…':title}</button></footer></form></Dialog>;
 }
 function ObjectTickets({scope,data,user,onClose,onOpen}){
  const rows=data.tickets.filter(t=>!['DONE','CANCELED'].includes(t.status)&&(scope.elevator?t.elevator===scope.elevator:t.building===scope.building||data.elevators.some(l=>l.id===t.elevator&&l.building===scope.building))&&(!scope.unidentified||!t.elevator));
  return <Dialog title="Заявки объекта" onClose={onClose}><div className="object-ticket-list">{user.can_create_ticket&&<button className="primary" onClick={()=>onOpen({building:scope.building||data.elevators.find(l=>l.id===scope.elevator)?.building,elevator:scope.elevator})}><Plus size={17}/>Новая заявка</button>}{rows.map(t=><button key={t.id} onClick={()=>onOpen(t)}><span><b>#{t.id} · {t.title}</b><small>{t.address}</small></span><Badge value={t.priority==='ENTRAPMENT'?'ENTRAPMENT':t.status}/></button>)}{!rows.length&&<p>Открытых заявок нет.</p>}</div></Dialog>;
-}
-function LiftCard({lift,data,user,onClose,onEdit,initialTab='passport'}){
- const [tab,setTab]=useState(initialTab),[docs,setDocs]=useState([]),[error,setError]=useState('');
- useEffect(()=>{api('elevators/'+lift.id+'/documents/').then(setDocs).catch(e=>setError(e.message));},[lift.id]);
- const maintenance=data.maintenance.filter(row=>row.elevator===lift.id);
- const openJournalSource=row=>{
-   const type=row.source==='ticket'?'tickets':'maintenance';
-   const item=(type==='tickets'?data.tickets:maintenance).find(entry=>entry.id===row.source_id);
-   if(item){onEdit(type,item);return;}
-   api(type+'/'+row.source_id+'/').then(entry=>onEdit(type,entry)).catch(e=>setError(e.message));
- };
- const tabs=[
-   ['passport','Паспорт'],
-   ['tickets','Заявки'],
-   ['plan','План ТО'],
-   ['journal','Журнал ТО'],
-   ['documents','Документация'],
-   ['lift-files','Документы'],
-   ['inspections','Освидетельствование'],
-   ['media','Фото и видео'],
- ];
- const passport=[
-   ['Учётный номер',inventoryLabel(lift)],
-   ['Заводской номер',lift.factory_number],
-   ['Производитель',lift.manufacturer],
-   ['Модель',lift.model],
-   ['Остановок',lift.floors],
-   ['Этажность здания',lift.building_floors],
-   ['Грузоподъёмность',lift.capacity_kg],
-   ['Механик',data.technicians.find(t=>t.id===lift.assigned_technician)?.full_name],
-   ...(lift.documentation_tags?[['Теги документации',lift.documentation_tags]]:[]),
- ];
- return <Dialog title={'Лифт '+(lift.factory_number||lift.inventory_number||lift.id)} onClose={onClose} wide>
-   <p className="subtitle">{lift.address}</p>
-   <div className="tabs" aria-label="Разделы карточки лифта">
-     {tabs.map(([id,label])=><button className={tab===id?'selected':''} key={id}
-       aria-pressed={tab===id} onClick={()=>setTab(id)}>{label}</button>)}
-   </div>
-   {error&&<p className="error">{error}</p>}{lift.deleted_at&&<p className="notice">Лифт удалён из объектов. Доступна сохранённая история.</p>}
-   {tab==='passport'&&<>
-     {lift.stopped_at&&<div className="notice"><Badge value="STOPPED"/><p>{lift.stop_reason}</p></div>}
-     <h2 className="lift-entrance">{entranceLabel(lift)}</h2>
-     <div className="detail-grid">{passport.map(([label,value])=><div key={label}>
-       <small>{label}</small><b>{value||'—'}</b>
-     </div>)}</div>
-     {lift.notes&&<p className="notice">{lift.notes}</p>}
-     <div className="actions">
-       {user.can_manage&&!lift.deleted_at&&<button onClick={()=>onEdit('elevators',lift)}>Изменить сведения</button>}
-       {!lift.deleted_at&&lift.active&&(PREVIEW||user.can_create_ticket)&&<button onClick={()=>onEdit('tickets',{elevator:lift.id})}><Plus size={16}/>Создать заявку</button>}
-       {!lift.deleted_at&&<button onClick={()=>onEdit('parts',{elevator:lift.id})}><Package size={16}/>Нужна запчасть</button>}
-       {user.can_manage_access&&lift.active&&!lift.deleted_at&&<button onClick={()=>onEdit('archive-elevators',lift)}>Переместить в архив</button>}
-       {user.can_manage_access&&!lift.deleted_at&&<button className="danger" onClick={()=>onEdit('delete-elevator',lift)}>Удалить лифт</button>}
-     </div>
-   </>}
-   {tab==='tickets'&&data.tickets.filter(t=>t.elevator===lift.id).map(t=>
-     <button className="list-row" key={t.id} onClick={()=>onEdit('tickets',t)}>
-       <b>#{t.id} · {t.title}</b><Badge value={t.status}/>
-       {t.priority==='ENTRAPMENT'&&<Badge value="ENTRAPMENT">Застревание</Badge>}
-     </button>)}
-   {tab==='plan'&&<MaintenancePlan lift={lift} rows={maintenance.filter(row=>!row.completed_at)} onEdit={onEdit}/>}
-   {tab==='inspections'&&<LiftInspections lift={lift}/>}
-   {tab==='journal'&&<MaintenanceJournal lift={lift} onOpenSource={openJournalSource}/>}
-   {tab==='media'&&<MediaLibrary key={lift.id} user={user} elevator={lift.id}
-     onTicket={id=>onEdit('tickets',data.tickets.find(t=>t.id===id)||{id})}/>}
-   {tab==='lift-files'&&<Documentation key={'legal-'+lift.id} user={user} data={data} lift={lift} legal/>}
-   {tab==='documents'&&<Documentation key={lift.id} user={user} data={data} lift={lift}/>}
- </Dialog>;
 }
 function Chat({user}){
  const [messages,setMessages]=useState([]),[text,setText]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[exporting,setExporting]=useState(false);const today=new Date().toLocaleDateString('en-CA',{timeZone:user.timezone});const end=useRef();

@@ -1,3 +1,4 @@
+import {backNavigation} from './useBackLayer';
 import React,{useEffect,useRef,useState} from 'react';
 import {Camera,Paperclip,X,TriangleAlert,Check} from 'lucide-react';
 import {Dialog,Field,AddressPicker} from './components';
@@ -34,7 +35,7 @@ export default function TicketCreate({item={},data,user,onClose,onSaved}){
    record('tickets','create','ok');op.current=null;await onSaved();onClose();
   }catch(e){record('tickets','create',e.status||'error');setError((created.current?`Заявка №${created.current.id} уже создана. Повтор завершит загрузку без новой заявки. `:'')+(e.message||'Не удалось сохранить заявку.'));}finally{working.current=false;setBusy(false);setStage('');}
  };
- return <div className="ticket-create"><Dialog wide title="Новая заявка" onClose={close}><form className="ticket-create-form" onSubmit={submit}>
+ return <div className="ticket-create"><Dialog wide title="Новая заявка" beforeClose={()=>!working.current} onClose={close}><form className="ticket-create-form" onSubmit={submit}>
   <p className="ticket-intro">Укажите адрес и что случилось</p>
   {!user.can_create_ticket&&<p className="notice">Создание доступно диспетчеру или дежурному механику.</p>}
   <fieldset disabled={busy||locked||!user.can_create_ticket}>
@@ -53,6 +54,6 @@ export default function TicketCreate({item={},data,user,onClose,onSaved}){
    <details className="ticket-form-section"><summary>Исполнитель и другие настройки</summary><Field label="Исполнитель"><select disabled={dutyRouting} value={dutyRouting?'':form.assigned_to} onChange={e=>set('assigned_to',e.target.value)}><option value="">{dutyRouting?'Все новые заявки — '+user.duty_shift.technician_name:form.priority==='ENTRAPMENT'?'Автоматически — текущий дежурный механик':'Автоматически — механик лифта'}</option>{eligible.map(t=><option key={t.id} value={t.id}>{t.full_name}</option>)}</select></Field><Field label="Приоритет"><select value={form.priority} onChange={e=>set('priority',e.target.value)}>{[['NORMAL','Обычный'],['HIGH','Высокий'],['ENTRAPMENT','Застревание'],['EMERGENCY','Аварийный'],['LOW','Низкий']].map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></Field><Field label="Краткое название — необязательно"><input maxLength={200} value={form.title} onChange={e=>set('title',e.target.value)}/></Field></details>
   </fieldset>
   {error&&<p className="error" role="alert">{error}</p>}{stage&&<p role="status">{stage}</p>}
-  <footer className="ticket-create-footer"><small>* Обязательные поля</small><button type="button" disabled={busy} onClick={close}>Отмена</button><button className="primary" disabled={busy||!user.can_create_ticket}>{busy?'Сохранение…':locked?'Повторить сохранение':'Создать заявку'}</button></footer>
+  <footer className="ticket-create-footer"><small>* Обязательные поля</small><button type="button" disabled={busy} onClick={()=>backNavigation.back()}>Отмена</button><button className="primary" disabled={busy||!user.can_create_ticket}>{busy?'Сохранение…':locked?'Повторить сохранение':'Создать заявку'}</button></footer>
  </form></Dialog></div>;
 }

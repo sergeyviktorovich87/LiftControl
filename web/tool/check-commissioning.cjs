@@ -102,7 +102,7 @@ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42
   }else{
    await page.setViewportSize({width:412,height:915});if(await workspace.getByRole('button',{name:'К списку лифтов',exact:true}).isVisible())await workspace.getByRole('button',{name:'К списку лифтов',exact:true}).click();await workspace.locator('.comm-lift-row').filter({hasText:'Лифт №2'}).click();
    await workspace.locator('.comm-lift-detail').getByRole('heading',{name:'Лифт №2',exact:true}).waitFor();assert.equal(await workspace.getByRole('button',{name:'Добавить отчёт',exact:true}).count(),0,'Other worker lift is read-only');
-   await workspace.getByRole('button',{name:'К списку лифтов',exact:true}).click();await workspace.getByRole('button',{name:'Добавить отчёт',exact:true}).click();
+   await workspace.getByRole('button',{name:'К списку лифтов',exact:true}).click();await workspace.locator('.comm-lift-row').filter({hasText:'Лифт №1'}).click();await workspace.getByRole('button',{name:'Добавить отчёт',exact:true}).click();
    let dialog=page.getByRole('dialog',{name:'Новый отчёт',exact:true});await dialog.waitFor();
    await dialog.getByLabel('Готовность, процентов',{exact:true}).fill('80');await dialog.getByLabel('Что сделано',{exact:true}).fill('Отрегулированы двери, проверена точность остановок.');
    await dialog.getByLabel('Фотографии отчёта',{exact:true}).setInputFiles({name:'report.png',mimeType:'image/png',buffer:png});
@@ -127,7 +127,7 @@ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42
   if(!admin){
    await page.goto(origin+'/#commissioning/project/3');
    await workspace.getByRole('heading',{name:'Объект другого наладчика',exact:true}).waitFor();
-   await workspace.getByText('Только просмотр: на этом объекте вам не назначены лифты. Отчёты и готовность доступны полностью.',{exact:true}).waitFor();
+   await workspace.getByText('Только просмотр: вам не назначены лифты на этом объекте.',{exact:true}).waitFor();
    assert.equal(await workspace.locator('.comm-lift-row').count(),4);
    assert.equal(await workspace.getByRole('button',{name:'Запросить лифт',exact:true}).count(),0);
    assert.equal(await workspace.getByRole('button',{name:'Добавить отчёт',exact:true}).count(),0);

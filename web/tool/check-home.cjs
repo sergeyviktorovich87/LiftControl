@@ -42,6 +42,7 @@ const origin=process.env.HOME_TEST_ORIGIN||'http://127.0.0.1:5173';
   assert.equal(await home.locator('.metrics').count(),0,'Business statistics must leave home');
   assert.equal(await home.getByRole('button',{name:'Новая заявка',exact:true}).count(),manager||mechanic?1:0,'Keep server creation permission');
   assert.equal(await filters.getByRole('button',{name:'Мои',exact:true}).count(),manager?0:1,'No personal filter for administrator/director');
+  if(off){assert.equal(await home.locator('.home-ticket').count(),0,'Off-duty mechanic starts in own empty queue');assert.equal(await filters.getByRole('button',{name:'Мои',exact:true}).getAttribute('aria-pressed'),'true');await filters.getByRole('button',{name:'Все',exact:true}).click();}
   assert.equal(await home.locator('.home-ticket').count(),5,'Keep the primary queue compact');
   assert((await home.locator('.home-ticket').first().textContent()).includes('Люди в кабине'),'Entrapment must lead the queue');
   assert.equal(await home.getByText('Завершённая заявка',{exact:true}).count(),0);
@@ -66,7 +67,7 @@ const origin=process.env.HOME_TEST_ORIGIN||'http://127.0.0.1:5173';
   if(!manager){
    await filters.getByRole('button',{name:'Мои',exact:true}).click();
    if(mechanic){assert((await home.locator('.home-ticket').first().textContent()).includes('Люди в кабине'));assert.equal(await home.getByText('Не закрываются двери',{exact:true}).count(),0);}
-   else {await home.getByRole('heading',{name:'Заявки не найдены'}).waitFor();}
+   else {await home.getByRole('heading',{name:'У вас нет открытых заявок'}).waitFor();}
   }
   await filters.getByRole('button',{name:'Все',exact:true}).click();
   if(mechanic){

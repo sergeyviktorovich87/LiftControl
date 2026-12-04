@@ -25,7 +25,7 @@ export default function CommissioningForms({kind,project,user,onClose,onSubmit,b
    else if(kind==='archive')await post(`commissioning/${project.id}/archive/`,{reason:values.reason.trim()});
   });
  };
- return <Dialog title={titles[kind]} onClose={()=>{if(!busy)onClose();}}><form className="comm-form" onSubmit={submit}>
+ return <Dialog confirmChanges={!locked} routeManaged={!!history.state?.commissioning} beforeClose={()=>!busy} title={titles[kind]} onClose={()=>{if(!busy)onClose();}}><form className="comm-form" onSubmit={submit}>
   <fieldset disabled={busy||locked}>
    {kind==='project'&&<>{input('name','Название')}{input('address','Адрес','text',true,300)}</>}
    {kind==='lift'&&<>{input('label','Лифт / обозначение')}{input('factory_number','Заводской номер','text',false)}</>}

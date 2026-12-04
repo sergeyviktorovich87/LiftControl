@@ -1,3 +1,5 @@
+import {backNavigation} from './useBackLayer';
+import {openDocument as showDocument} from './MediaViewer';
 import ElevatorFolderPicker from './ElevatorFolderPicker';
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -62,6 +64,8 @@ export default function Documentation({ user, data, lift = null, legal = false }
     [context, setContext] = useState(null),
     [expanded, setExpanded] = useState(new Set()),
     [loaded, setLoaded] = useState(false);
+  const folderLayers = useRef([]),busyRef=useRef(busy);busyRef.current=busy;
+  useEffect(()=>()=>{folderLayers.current.forEach(dispose=>dispose());},[]);
   const uploadRef = useRef(),
     host = useRef();
   const refresh = useCallback(async () => {
@@ -208,6 +212,9 @@ export default function Documentation({ user, data, lift = null, legal = false }
   ].filter(row => selection.includes(row.key));
   const navigate = (next, force = false) => {
     if (busy && !force) return;
+    if (next.folder===place.folder&&!!next.trash===!!place.trash) return;
+    const previous={...place},previousQuery=query,previousSelection=selection;
+    folderLayers.current.push(backNavigation.register(crypto.randomUUID(),()=>{setPlace(previous);setQuery(previousQuery);setSelection(previousSelection);setContext(null);},()=>!busyRef.current));
     setPlace(next);
     setSelection([]);
     setQuery("");
@@ -260,7 +267,7 @@ export default function Documentation({ user, data, lift = null, legal = false }
     else setDialog({ kind: action });
   };
   const openDocument = (d) => {
-    if (d.url) window.open(d.url, "_blank", "noopener,noreferrer");
+    if (d.url) showDocument(d.url,d.title);
   };
   const showContext = (event, row) => {
     event.preventDefault();
@@ -547,13 +554,7 @@ export default function Documentation({ user, data, lift = null, legal = false }
             <button
               aria-label="На уровень выше"
               disabled={busy || !active}
-              onClick={() =>
-                navigate(
-                  active?.parent_id && (!lift || allowed.has(active.parent_id))
-                    ? { folder: active.parent_id }
-                    : {},
-                )
-              }
+              onClick={() => backNavigation.back()}
             >
               <ArrowLeft size={17} />
             </button>

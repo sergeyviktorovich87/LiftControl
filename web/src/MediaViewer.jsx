@@ -1,56 +1,66 @@
+import {lockBodyScroll} from './scrollLock';
 import React,{useEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
-import {ArrowLeft,ChevronLeft,ChevronRight,Download,ImageOff} from 'lucide-react';
+import {ArrowLeft,ChevronLeft,ChevronRight,Download,ExternalLink,ImageOff} from 'lucide-react';
 import {record} from './api';
+import useBackLayer from './useBackLayer';
 import './media-viewer.css';
-function Stage({asset}){
- const [state,setState]=useState('loading');
- return <div className="photo-stage">{state==='loading'&&<p role="status">Загрузка фото…</p>}{state==='error'?<div className="photo-error" role="alert"><ImageOff size={32}/><p>Не удалось открыть фото</p><small>Проверьте подключение и доступ к файлу.</small><button type="button" onClick={()=>setState('loading')}>Повторить</button></div>:<img src={asset.url} alt={asset.name} onLoad={()=>setState('ready')} onError={()=>{setState('error');record('media','viewer','load-error');}}/>}</div>;
+function safeFileUrl(value){try{const url=new URL(value,location.href);return url.origin===location.origin&&url.pathname.startsWith('/api/')?url.href:null;}catch{return null;}}
+export function openDocument(url,name='Документ PDF'){
+ const safe=safeFileUrl(url);if(!safe)return false;
+ window.dispatchEvent(new CustomEvent('liftcontrol-open-file',{detail:{url:safe,name,kind:'pdf',focus:document.activeElement}}));return true;
 }
-export default function MediaViewer(){
- const [view,setView]=useState(null),[index,setIndex]=useState(0);
- const current=useRef(null),sessions=useRef(new Map()),dialog=useRef(null),closing=useRef(false);
- const apply=value=>{current.current=value;setView(value);setIndex(value?.index||0);closing.current=false;};
+function Stage({asset}){
+ const [state,setState]=useState('loading'),[attempt,setAttempt]=useState(0);
+ return <div className="photo-stage">{state==='loading'&&<p role="status">Загрузка фото…</p>}{state==='error'?<div className="photo-error" role="alert"><ImageOff size={32}/><p>Не удалось открыть фото</p><small>Проверьте подключение и доступ к файлу.</small><button type="button" onClick={()=>{setAttempt(value=>value+1);setState('loading');}}>Повторить</button></div>:<img key={attempt} src={asset.url} alt={asset.name} onLoad={()=>setState('ready')} onError={()=>{setState('error');record('media','viewer','load-error');}}/>}</div>;
+}
+function Viewer({view,onClose}){
+ const [index,setIndex]=useState(view.index||0),dialog=useRef();
+ const navigation=useBackLayer(onClose);
  useEffect(()=>{
-  const click=event=>{
-   if(event.defaultPrevented||event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey||current.current)return;
-   const anchor=event.target.closest?.('a');if(!anchor||anchor.hasAttribute('download')||anchor.closest('.photo-viewer')||!anchor.querySelector('img')||anchor.querySelector('.ticket-play'))return;
-   const url=new URL(anchor.href,location.href);if(url.origin!==location.origin||!url.pathname.startsWith('/api/'))return;
-   const gallery=anchor.closest('.ticket-gallery,.chat-attachments,.comm-photos,.media-grid,.nameplate-grid,.messenger-photo-library,.nameplate-photos')||anchor.parentElement;
-   const anchors=[...gallery.querySelectorAll('a')].filter(a=>{const u=new URL(a.href,location.href);return a.querySelector('img')&&!a.querySelector('.ticket-play')&&u.origin===location.origin&&u.pathname.startsWith('/api/');});
-   const items=anchors.map(a=>({url:a.href,preview:a.querySelector('img').src,name:a.querySelector('img').alt||a.title||'Фото'}));
-   if(!items.length)return;
-   event.preventDefault();event.stopPropagation();
-   const token=crypto.randomUUID(),value={token,items,index:Math.max(0,anchors.indexOf(anchor)),focus:anchor};sessions.current.set(token,value);
-   history.pushState({...history.state,lcPhoto:token},'',location.href);apply(value);
-  };
-  const pop=event=>{
-   const saved=sessions.current.get(event.state?.lcPhoto);
-   if(current.current||saved){event.stopImmediatePropagation();apply(saved||null);}
-  };
-  document.addEventListener('click',click,true);window.addEventListener('popstate',pop,true);
-  return()=>{document.removeEventListener('click',click,true);window.removeEventListener('popstate',pop,true);if(sessions.current.has(history.state?.lcPhoto)){const state={...history.state};delete state.lcPhoto;history.replaceState(state,'',location.href);}sessions.current.clear();};
+  const root=document.getElementById('root'),wasInert=root?.inert,unlock=lockBodyScroll();
+  if(root)root.inert=true;dialog.current?.querySelector('button')?.focus({preventScroll:true});
+  return()=>{unlock();if(root)root.inert=wasInert;if(view.focus?.isConnected)view.focus.focus({preventScroll:true});};
  },[]);
- useEffect(()=>{
-  if(!view)return;
-  const root=document.getElementById('root'),wasInert=root?.inert;const overflow=document.body.style.overflow;document.body.style.overflow='hidden';if(root)root.inert=true;dialog.current?.querySelector('button')?.focus({preventScroll:true});
-  return()=>{document.body.style.overflow=overflow;if(root)root.inert=wasInert;view.focus?.focus({preventScroll:true});};
- },[view]);
- if(!view)return null;
- const asset=view.items[index],close=()=>{if(closing.current)return;closing.current=true;if(history.state?.lcPhoto===view.token)history.back();else apply(null);};
- const move=delta=>{const next=(index+delta+view.items.length)%view.items.length;setIndex(next);view.index=next;};
+ const asset=view.items[index],move=delta=>setIndex(old=>(old+delta+view.items.length)%view.items.length);
  const keydown=event=>{
-  if(event.key==='Escape'){event.preventDefault();event.stopPropagation();close();}
-  if(event.key==='ArrowLeft'||event.key==='ArrowRight'){event.preventDefault();event.stopPropagation();move(event.key==='ArrowLeft'?-1:1);}
+  if(event.key==='Escape'){event.preventDefault();event.stopPropagation();navigation.back();}
+  if(view.kind==='image'&&(event.key==='ArrowLeft'||event.key==='ArrowRight')){event.preventDefault();move(event.key==='ArrowLeft'?-1:1);}
   if(event.key==='Tab'){
-   const buttons=[...dialog.current.querySelectorAll('button,a')].filter(e=>!e.disabled&&e.getClientRects().length),first=buttons[0],last=buttons.at(-1);
+   const controls=[...dialog.current.querySelectorAll('button,a,iframe,video')].filter(element=>!element.disabled&&element.getClientRects().length),first=controls[0],last=controls.at(-1);
    if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}
    event.stopPropagation();
   }
  };
- return createPortal(<section className="photo-viewer" ref={dialog} role="dialog" aria-modal="true" aria-label="Просмотр фото" onKeyDown={keydown}>
-  <header><button type="button" className="photo-back" onClick={close}><ArrowLeft size={23}/>Назад</button><div><b>Просмотр фото</b><small>{index+1} из {view.items.length}</small></div><a href={asset.url} download aria-label="Скачать фото"><Download size={22}/></a></header>
-  <div className="photo-content"><Stage key={asset.url} asset={asset}/>{view.items.length>1&&<><button type="button" className="photo-prev" aria-label="Предыдущее фото" onClick={()=>move(-1)}><ChevronLeft size={28}/></button><button type="button" className="photo-next" aria-label="Следующее фото" onClick={()=>move(1)}><ChevronRight size={28}/></button></>}</div>
-  <footer><p>{asset.name}</p>{view.items.length>1&&<div className="photo-thumbnails">{view.items.map((item,i)=><button type="button" key={item.url+':'+i} aria-label={'Фото '+(i+1)} aria-pressed={i===index} onClick={()=>{setIndex(i);view.index=i;}}><img src={item.preview} alt=""/></button>)}</div>}</footer>
+ return createPortal(<section className="photo-viewer" ref={dialog} role="dialog" aria-modal="true" aria-label={view.kind==='pdf'?'Просмотр PDF':view.kind==='video'?'Просмотр видео':'Просмотр фото'} onKeyDown={keydown}>
+  <header><button type="button" className="photo-back" onClick={navigation.back}><ArrowLeft size={23}/>Назад</button><div><b>{view.kind==='pdf'?'Документ PDF':view.kind==='video'?'Видео':'Фото и видео'}</b><small>{index+1} из {view.items.length}</small></div><a href={asset.url} download aria-label="Скачать файл"><Download size={22}/></a></header>
+  {view.kind==='pdf'&&<p className="file-viewer-fallback">Если PDF не отображается, <a href={asset.url} target="_blank" rel="noopener noreferrer">открыть отдельно <ExternalLink size={14}/></a></p>}
+  <div className="photo-content">{view.kind==='pdf'?<iframe className="file-viewer-frame" src={asset.url} title={asset.name}/>:view.kind==='video'?<video className="file-viewer-video" src={asset.url} controls playsInline/>:<Stage key={asset.url} asset={asset}/>}{view.items.length>1&&<><button type="button" className="photo-prev" aria-label="Предыдущее фото" onClick={()=>move(-1)}><ChevronLeft size={28}/></button><button type="button" className="photo-next" aria-label="Следующее фото" onClick={()=>move(1)}><ChevronRight size={28}/></button></>}</div>
+  <footer><p>{asset.name}</p>{view.items.length>1&&<div className="photo-thumbnails">{view.items.map((item,i)=><button type="button" key={item.url+':'+i} aria-label={'Фото '+(i+1)} aria-pressed={i===index} onClick={()=>setIndex(i)}><img src={item.preview} alt=""/></button>)}</div>}</footer>
  </section>,document.body);
+}
+export default function MediaViewer(){
+ const [view,setView]=useState(null),current=useRef(null);
+ current.current=view;
+ useEffect(()=>{
+  const open=value=>{if(!current.current)setView({...value,token:crypto.randomUUID()});};
+  const file=event=>{const detail=event.detail;if(safeFileUrl(detail?.url))open({kind:detail.kind==='video'?'video':'pdf',items:[detail],focus:detail.focus});};
+  const click=event=>{
+   if(event.defaultPrevented||event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey||current.current)return;
+   const anchor=event.target.closest?.('a');if(!anchor||anchor.hasAttribute('download')||anchor.closest('.photo-viewer'))return;
+   const url=safeFileUrl(anchor.href);if(!url)return;
+   if(anchor.dataset.fileKind==='pdf'){
+    event.preventDefault();event.stopPropagation();open({kind:'pdf',items:[{url,name:anchor.textContent.trim()||'Документ PDF'}],focus:anchor});return;
+   }
+   if(!anchor.querySelector('img')||anchor.querySelector('.ticket-play'))return;
+   const gallery=anchor.closest('.ticket-gallery,.chat-attachments,.comm-photos,.media-grid,.nameplate-grid,.messenger-photo-library,.nameplate-photos')||anchor.parentElement;
+   const anchors=[...gallery.querySelectorAll('a')].filter(a=>a.querySelector('img')&&!a.querySelector('.ticket-play')&&safeFileUrl(a.href));
+   const items=anchors.map(a=>({url:a.href,preview:a.querySelector('img').src,name:a.querySelector('img').alt||a.title||'Фото'}));
+   if(!items.length)return;
+   event.preventDefault();event.stopPropagation();open({kind:'image',items,index:Math.max(0,anchors.indexOf(anchor)),focus:anchor});
+  };
+  document.addEventListener('click',click,true);window.addEventListener('liftcontrol-open-file',file);
+  return()=>{document.removeEventListener('click',click,true);window.removeEventListener('liftcontrol-open-file',file);};
+ },[]);
+ return view?<Viewer key={view.token} view={view} onClose={()=>setView(null)}/>:null;
 }
