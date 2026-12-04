@@ -62,10 +62,10 @@ def archive_config(source, diff_id):
     return json.dumps(config, ensure_ascii=False, separators=(',', ':')).encode()
 
 
-def write_archive(output, rootfs, config):
+def write_archive(output, rootfs, config, tag):
     """Stream a Docker save/load archive, keeping only one rootfs copy on disk."""
     config_name = hashlib.sha256(config).hexdigest() + '.json'
-    manifest = json.dumps([{'Config': config_name, 'RepoTags': [], 'Layers': ['layer.tar']}]).encode()
+    manifest = json.dumps([{'Config': config_name, 'RepoTags': [tag], 'Layers': ['layer.tar']}]).encode()
     with tarfile.open(fileobj=output, mode='w|') as archive:
         for name, content in [(config_name, config), ('manifest.json', manifest)]:
             row = tarfile.TarInfo(name)
@@ -79,12 +79,12 @@ def write_archive(output, rootfs, config):
             archive.addfile(row, contents)
 
 
-def load_rootfs(rootfs, config):
+def load_rootfs(rootfs, config, tag):
     process = subprocess.Popen(['docker', 'image', 'load'], stdin=subprocess.PIPE,
                                stdout=sys.stderr, stderr=sys.stderr)
     try:
         with process.stdin:
-            write_archive(process.stdin, rootfs, config)
+            write_archive(process.stdin, rootfs, config, tag)
     except BaseException:
         process.terminate()
         process.wait()
@@ -141,13 +141,21 @@ def compact(image, max_layers=MAX_LAYERS, temp_root=None):
             for chunk in iter(lambda: contents.read(1024 * 1024), b''):
                 digest.update(chunk)
         config = archive_config(source, digest.hexdigest())
-        result_id = 'sha256:' + hashlib.sha256(config).hexdigest()
-        load_rootfs(rootfs, config)
-        result = inspect_image(result_id)
-        if (len(result['RootFS']['Layers']) != 1 or result['Architecture'] != source['Architecture']
-                or result['Os'] != source['Os']
-                or normalized_config(result['Config']) != normalized_config(source['Config'])):
-            raise RuntimeError('IMAGE_COMPACTION_CONFIG_MISMATCH')
+        # containerd's image ID need not equal the config digest. Resolve a
+        # unique local tag after load instead of assuming classic Docker IDs.
+        tag = 'liftcontrol-api:compact-' + uuid.uuid4().hex
+        try:
+            load_rootfs(rootfs, config, tag)
+            result = inspect_image(tag)
+            result_id = result['Id']
+            if (not re.fullmatch(r'sha256:[a-f0-9]{64}', result_id)
+                    or result['RootFS']['Layers'] != ['sha256:' + digest.hexdigest()]
+                    or result['Architecture'] != source['Architecture'] or result['Os'] != source['Os']
+                    or normalized_config(result['Config']) != normalized_config(source['Config'])):
+                raise RuntimeError('IMAGE_COMPACTION_CONFIG_MISMATCH')
+        except BaseException:
+            docker('image', 'rm', tag, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+            raise
     print('IMAGE_COMPACTED layers=%d->1 source=%s result=%s' % (layers, source_id, result_id),
           file=sys.stderr, flush=True)
     return result_id

@@ -40,14 +40,15 @@ class ImageCompactionTests(unittest.TestCase):
             kwargs['stdout'].write(b'root filesystem')
         return SimpleNamespace(stdout=json.dumps(str(self.root)), returncode=0)
 
-    def fake_load(self, rootfs, config):
+    def fake_load(self, rootfs, config, tag):
         self.loaded = json.loads(config)
         self.assertEqual(rootfs.read_bytes(), b'root filesystem')
 
     def fake_inspect(self, image):
         if self.loaded is None:
             return self.source
-        return {**self.source, 'RootFS': {'Layers': self.loaded['rootfs']['diff_ids']},
+        return {**self.source, 'Id': 'sha256:'+'b'*64,
+                'RootFS': {'Layers': self.loaded['rootfs']['diff_ids']},
                 'Config': self.loaded['config']}
 
     def run_compact(self, **kwargs):
@@ -61,6 +62,7 @@ class ImageCompactionTests(unittest.TestCase):
     def test_deep_image_preserves_configuration_and_never_uses_running_container(self):
         result, space = self.run_compact()
         self.assertRegex(result, r'^sha256:[a-f0-9]{64}$')
+        self.assertNotEqual(result, self.source['Id'])
         self.assertEqual(self.loaded['config'], self.source['Config'])
         self.assertEqual(len(self.loaded['rootfs']['diff_ids']), 1)
         self.assertEqual(space.call_count, 2)
@@ -85,10 +87,10 @@ class ImageCompactionTests(unittest.TestCase):
         rootfs.write_bytes(b'fixture rootfs tar')
         config = compact.archive_config(self.source, 'b'*64)
         stream = io.BytesIO()
-        compact.write_archive(stream, rootfs, config)
+        compact.write_archive(stream, rootfs, config, 'liftcontrol-api:test-flat')
         with tarfile.open(fileobj=io.BytesIO(stream.getvalue())) as archive:
             manifest = json.load(archive.extractfile('manifest.json'))[0]
-            self.assertEqual(manifest['RepoTags'], [])
+            self.assertEqual(manifest['RepoTags'], ['liftcontrol-api:test-flat'])
             self.assertEqual(manifest['Layers'], ['layer.tar'])
             self.assertEqual(archive.extractfile(manifest['Config']).read(), config)
             self.assertEqual(archive.extractfile('layer.tar').read(), rootfs.read_bytes())

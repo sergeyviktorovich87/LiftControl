@@ -41,6 +41,7 @@ stamp=$(date -u +%Y%m%d-%H%M%S)
 backup="/opt/liftcontrol/backups/before-offline-$stamp"
 mkdir -p "$backup"
 previous_image=$(docker inspect "$container" --format '{{.Image}}')
+previous_image=$(docker image inspect "$previous_image" --format '{{.Id}}')
 previous_tag="liftcontrol-api:before-offline-$stamp"
 docker tag "$previous_image" "$previous_tag"
 printf 'services:\n  api:\n    image: %s\n' "$previous_tag" > "$backup/compose.rollback.yaml"
@@ -65,7 +66,7 @@ build_base=''
 recover() {
   result=$?
   if [[ -n "$build_base" && "$build_base" != "$previous_image" ]]; then
-    # This untagged preparation image is ours; retain every installed/rollback
+    # This preparation image is ours; retain every installed/rollback
     # image and never prune Docker's shared cache or volumes.
     docker image rm "$build_base" >/dev/null 2>&1 || true
   fi
@@ -114,8 +115,8 @@ build_base=$(python3 "$release_dir/compact-image.py" "$previous_image")
 [[ "$build_base" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo 'Неверный подготовленный образ.'; exit 1; }
 build_base_tag="$previous_tag"
 if [[ "$build_base" != "$previous_image" ]]; then
-  build_base_tag="liftcontrol-api:build-base-$stamp"
-  docker tag "$build_base" "$build_base_tag"
+  build_base_tag=$(docker image inspect "$build_base" --format '{{index .RepoTags 0}}')
+  [[ "$build_base_tag" =~ ^(docker.io/library/)?liftcontrol-api:compact-[a-f0-9]{32}$ ]] || { echo 'Неверная метка подготовленного образа.'; exit 1; }
 fi
 docker build --pull=false --network none --build-arg "BASE_IMAGE=$build_base_tag" --build-arg "BUILD_COMMIT=$source_commit" -t liftcontrol-api:0.6 "$release_dir"
 docker run --rm --read-only --network none --cap-drop ALL --security-opt no-new-privileges \
