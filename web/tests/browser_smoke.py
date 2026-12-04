@@ -137,6 +137,7 @@ async def field_check(page,name,company,output):
         await page.get_by_role('button',name='Завершить с отчётом',exact=True).click()
         await page.get_by_label('Что выполнено',exact=True).fill('Работа выполнена в браузере')
         await page.get_by_role('button',name='Завершить',exact=True).click()
+        await expect(page.locator('.task-action')).to_have_count(0)
         await expect(page.get_by_text('Работа выполнена в браузере',exact=True).first).to_be_visible()
 
 async def check(sessions,company,everest,output):
