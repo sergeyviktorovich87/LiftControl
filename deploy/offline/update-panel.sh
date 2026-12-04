@@ -5,7 +5,7 @@ umask 077
 [[ $EUID -eq 0 ]] || { echo 'Запустите: sudo bash update-panel.sh'; exit 1; }
 release_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 cd "$release_dir"
-for file in Dockerfile PATCH.sha256 SOURCE_COMMIT.txt VERSION.txt payload/requirements.txt compose.updates.yaml compose.media.yaml compose.uploads.yaml compose.fcm-updates.yaml compose.inspections.yaml copy-media.py backup-media.py; do
+for file in Dockerfile PATCH.sha256 SOURCE_COMMIT.txt VERSION.txt payload/requirements.txt compose.updates.yaml compose.media.yaml compose.uploads.yaml compose.fcm-updates.yaml compose.inspections.yaml copy-media.py backup-media.py compact-image.py; do
   test -s "$file" || { echo "Отсутствует $file"; exit 1; }
 done
 sha256sum --check --strict PATCH.sha256
@@ -41,6 +41,7 @@ stamp=$(date -u +%Y%m%d-%H%M%S)
 backup="/opt/liftcontrol/backups/before-offline-$stamp"
 mkdir -p "$backup"
 previous_image=$(docker inspect "$container" --format '{{.Image}}')
+previous_image=$(docker image inspect "$previous_image" --format '{{.Id}}')
 previous_tag="liftcontrol-api:before-offline-$stamp"
 docker tag "$previous_image" "$previous_tag"
 printf 'services:\n  api:\n    image: %s\n' "$previous_tag" > "$backup/compose.rollback.yaml"
@@ -61,8 +62,14 @@ created_updates=0
 created_media=0
 created_uploads=0
 updated_fcm=0
+build_base=''
 recover() {
   result=$?
+  if [[ -n "$build_base" && "$build_base" != "$previous_image" ]]; then
+    # This preparation image is ours; retain every installed/rollback
+    # image and never prune Docker's shared cache or volumes.
+    docker image rm "$build_base" >/dev/null 2>&1 || true
+  fi
   if [[ $result -ne 0 ]]; then
     docker tag "$previous_image" liftcontrol-api:0.6 || true
     if [[ $created_updates -eq 1 ]]; then rm -f /opt/liftcontrol/compose.updates.yaml; fi
@@ -101,7 +108,17 @@ a=json.load(sys.stdin)["services"]["api"]
 assert a.get("environment",{}).get("LIFTCONTROL_UPDATES_DIR")=="/updates", "Неверный каталог обновлений"
 assert any(v.get("type")=="bind" and v.get("source")=="/opt/liftcontrol/updates" and v.get("target")=="/updates" and v.get("read_only") is True for v in a.get("volumes",[])), "Нужен каталог обновлений только для чтения"
 '
-docker build --pull=false --network none --build-arg "BASE_IMAGE=$previous_tag" --build-arg "BUILD_COMMIT=$source_commit" -t liftcontrol-api:0.6 "$release_dir"
+# Repeated offline patches must not inherit an unbounded overlay chain. Prepare
+# a flat base from the immutable old IMAGE while the installed API keeps running.
+# The original previous_tag is preserved for rollback and media migration.
+build_base=$(python3 "$release_dir/compact-image.py" "$previous_image")
+[[ "$build_base" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo 'Неверный подготовленный образ.'; exit 1; }
+build_base_tag="$previous_tag"
+if [[ "$build_base" != "$previous_image" ]]; then
+  build_base_tag=$(docker image inspect "$build_base" --format '{{index .RepoTags 0}}')
+  [[ "$build_base_tag" =~ ^(docker.io/library/)?liftcontrol-api:compact-[a-f0-9]{32}$ ]] || { echo 'Неверная метка подготовленного образа.'; exit 1; }
+fi
+docker build --pull=false --network none --build-arg "BASE_IMAGE=$build_base_tag" --build-arg "BUILD_COMMIT=$source_commit" -t liftcontrol-api:0.6 "$release_dir"
 docker run --rm --read-only --network none --cap-drop ALL --security-opt no-new-privileges \
   -e DJANGO_DEBUG=True --entrypoint python liftcontrol-api:0.6 manage.py check
 # A critical lift call must not be interrupted by an unattended restart.
