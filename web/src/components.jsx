@@ -13,7 +13,7 @@ export function Field({label,children,...props}){
  return <label className="field"><span id={labelId}>{label}</span>{labelled}</label>;
 }
 const controlValue = element => element.type==='file' ? [...(element.files||[])].map(file=>file.name+':'+file.size).join('|') : ['checkbox','radio'].includes(element.type) ? element.checked : element.value;
-export function Dialog({title,children,onClose,wide=false,backLabel='Назад',hidden=false,className='',beforeClose,confirmChanges=true}){
+export function Dialog({title,children,onClose,wide=false,backLabel='Назад',hidden=false,className='',routeManaged=false,beforeClose,confirmChanges=true}){
  const ref=useRef(),baseline=useRef(new Map()),touched=useRef(new Set()),latest=useRef({beforeClose});latest.current={beforeClose};
  const remember=element=>{if(element.matches?.('input,select,textarea')&&element.closest('[role="dialog"]')===ref.current&&!baseline.current.has(element))baseline.current.set(element,controlValue(element));};
  const canLeave=()=>{
@@ -21,7 +21,7 @@ export function Dialog({title,children,onClose,wide=false,backLabel='Назад'
    const dirty=confirmChanges&&[...baseline.current].some(([element,value])=>touched.current.has(element)&&element.isConnected&&element.closest('[role="dialog"]')===ref.current&&element.closest('form')&&controlValue(element)!==value);
    return !dirty||window.confirm('Есть несохранённые изменения. Выйти без сохранения?');
  };
- const navigation=useBackLayer(onClose,canLeave);
+ const navigation=useBackLayer(routeManaged?()=>{}:onClose,canLeave,{reuseCurrent:routeManaged});
  useEffect(()=>{const prev=document.activeElement;const overflow=document.body.style.overflow;document.body.style.overflow='hidden';ref.current?.querySelectorAll('input,select,textarea').forEach(remember);ref.current?.querySelector('button')?.focus({preventScroll:true});return()=>{document.body.style.overflow=overflow;if(prev?.isConnected)prev.focus({preventScroll:true});};},[]);
  return <div hidden={hidden} className={'overlay '+className} onMouseDown={e=>{if(e.target===e.currentTarget&&navigation.isTop())navigation.back();}}><section ref={ref} className={'dialog '+(wide?'wide':'')} role="dialog" aria-modal="true" aria-label={title} onFocusCapture={e=>remember(e.target)} onChangeCapture={e=>touched.current.add(e.target)} onInputCapture={e=>touched.current.add(e.target)} onKeyDown={e=>{if(!navigation.isTop()&&[...document.querySelectorAll('[role=dialog]')].filter(element=>element.getClientRects().length).at(-1)!==ref.current)return;if(e.key==='Escape'){e.preventDefault();e.stopPropagation();navigation.back();}if(e.key==='Tab'){const els=[...ref.current.querySelectorAll('button,input,select,textarea,a')].filter(x=>!x.disabled&&x.getClientRects().length);const first=els[0],last=els.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}}}}><header><button type="button" className="dialog-back" onClick={navigation.back} aria-label={'Назад: '+backLabel}><ArrowLeft size={21}/><span>{backLabel}</span></button><h2>{title}</h2><button type="button" className="icon-button" onClick={navigation.back} aria-label="Закрыть"><X size={22}/></button></header><div className="dialog-content">{children}</div></section></div>;
 }

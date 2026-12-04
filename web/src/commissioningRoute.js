@@ -1,3 +1,4 @@
+import {backNavigation} from './useBackLayer';
 import {useEffect,useState} from 'react';
 const tabs=new Set(['lifts','work','expenses','nameplates','history']);
 export function commissioningRoute(){
@@ -14,6 +15,6 @@ export function useCommissioningRoute(){
  const [route,setRoute]=useState(commissioningRoute);
  useEffect(()=>{const update=()=>setRoute(commissioningRoute());window.addEventListener('hashchange',update);window.addEventListener('popstate',update);return()=>{window.removeEventListener('hashchange',update);window.removeEventListener('popstate',update);};},[]);
  const go=(path='',replace=false)=>{history[replace?'replaceState':'pushState']({commissioning:true},'','#commissioning'+path);setRoute(commissioningRoute());};
- const close=fallback=>{if(history.state?.commissioning)history.back();else go(fallback,true);};
+ const close=fallback=>{if(backNavigation.back({force:true}))return;if(history.state?.commissioning)history.back();else go(fallback,true);};
  return [route,go,close];
 }

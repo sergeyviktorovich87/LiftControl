@@ -59,7 +59,7 @@ const origin=process.env.LIFT_FOLDERS_ORIGIN||'http://127.0.0.1:5173';
  assert(writes.some(w=>w.upload&&w.folder===3&&w.category==='INSPECTION'));
  await page.setViewportSize({width:1440,height:1000});await page.screenshot({path:'/tmp/lift-legal-folders-desktop.png',fullPage:true});
  role='MECHANIC';await page.goto(origin+'/#objects');await page.getByRole('textbox',{name:'Поиск лифтов',exact:true}).fill('TEST-1');await page.getByRole('button').filter({hasText:'TEST-1'}).click();
- const card=page.getByRole('dialog');await card.waitFor();await card.locator('.tabs').getByRole('button',{name:'Документы',exact:true}).click();
+ const card=page.getByRole('dialog');await card.waitFor();await card.getByRole('button',{name:'Документы',exact:false}).click();await page.getByRole('button',{name:/Акты, договоры и приказы/}).click();
  const attached=card.locator('.legal-explorer');await attached.locator('.doc-filename').filter({hasText:'Ленина, 12'}).click();
  await attached.locator('.doc-filename').filter({hasText:'Дополнительные акты'}).click();await attached.locator('.doc-filename').filter({hasText:'Новый акт.pdf'}).waitFor();
  assert.equal(await attached.getByRole('button',{name:'Новая папка',exact:true}).count(),0);assert.equal(await attached.getByRole('button',{name:'Удалить',exact:true}).count(),0);

@@ -38,3 +38,13 @@ test('forward into a disposed transient view cannot create an invisible navigati
 test('switching organization or page discards old callbacks without logging content',()=>{
  const {nav,win}=setup();let closed=0;nav.register('card',()=>closed++);nav.clear();win.history.back();assert.equal(closed,0);
 });
+test('a route-backed form uses its existing entry and a saved form can bypass discard guard',()=>{
+ const {nav,win,position}=setup();win.history.pushState({commissioning:true});
+ let closed=0;nav.register('route-form',()=>closed++,()=>false,{reuseCurrent:true});
+ assert.equal(position(),1);nav.back({force:true});assert.equal(position(),0);assert.equal(closed,1);
+});
+test('unmount after a route replacement does not navigate away from the saved result',async()=>{
+ const {nav,win,position}=setup();win.history.pushState({commissioning:true});
+ const dispose=nav.register('route-form',()=>{},null,{reuseCurrent:true});
+ win.location.href='https://example.test/#commissioning/project/1';dispose();await Promise.resolve();assert.equal(position(),1);
+});

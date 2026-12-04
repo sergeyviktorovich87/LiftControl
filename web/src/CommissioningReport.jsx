@@ -10,7 +10,7 @@ export default function CommissioningReport({project,lift,draft,onDraft,onSave,o
  const [localError,setLocalError]=useState('');
  const add=files=>{const photos=[...(draft.photos||[]),...files];if(photos.length>MAX_MULTIPART_FILES||photos.some(file=>file.size>MAX_FILE_BYTES)){setLocalError('До 5 фотографий по 100 МБ.');return;}setLocalError('');onDraft({...draft,photos});};
  const changed=Number(draft.progress)!==draft.baseProgress;
- return <Dialog title="Новый отчёт" onClose={onClose}>
+ return <Dialog confirmChanges={false} routeManaged={!!history.state?.commissioning} beforeClose={()=>!busy} title="Новый отчёт" onClose={onClose}>
  <form className="comm-report-form" onSubmit={event=>{event.preventDefault();if(changed&&draft.description.trim())onSave();}}>
   <p className="muted">{project.name} · {lift.label}</p>
   <Field label="Готовность лифта"><div className="comm-report-progress"><input aria-label="Готовность, процентов" type="number" min="0" max="100" step="1" required value={draft.progress} disabled={busy} onChange={e=>onDraft({...draft,progress:e.target.value})}/><b>%</b><small>Сейчас сохранено: {draft.baseProgress}%</small></div></Field>

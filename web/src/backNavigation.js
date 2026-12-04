@@ -2,7 +2,7 @@
 // never ticket details, filenames, employee names or authentication data.
 export function createBackNavigation(win, report = () => {}) {
   const layers = new Map();
-  let active = [], popping = false, locked = false, forced = false;
+  let active = [], popping = false, locked = false, forced = false, lastUrl = win.location.href;
   const ids = state => Array.isArray(state?.lcLayers) ? state.lcLayers : [];
   const write = () => win.history.replaceState({...win.history.state, lcLayers: [...active]}, '', win.location.href);
   const pop = event => {
@@ -17,6 +17,8 @@ export function createBackNavigation(win, report = () => {}) {
       return;
     }
     forced = false;
+    if (removed.length && win.location.href === lastUrl) event.stopImmediatePropagation();
+    lastUrl = win.location.href;
     active = active.filter(id => target.includes(id));
     popping = true;
     try {
@@ -32,13 +34,14 @@ export function createBackNavigation(win, report = () => {}) {
   };
   win.addEventListener('popstate', pop, true);
   return {
-    register(id, onBack, canLeave) {
+    register(id, onBack, canLeave, {reuseCurrent = false} = {}) {
       if (layers.has(id)) {
         Object.assign(layers.get(id), {onBack, canLeave, disposing: false});
       } else {
-        layers.set(id, {onBack, canLeave, disposing: false});
+        layers.set(id, {onBack, canLeave, disposing: false, href: win.location.href});
         active.push(id);
-        win.history.pushState({...win.history.state, lcLayers: [...active]}, '', win.location.href);
+        win.history[reuseCurrent ? 'replaceState' : 'pushState']({...win.history.state, lcLayers: [...active]}, '', win.location.href);
+        lastUrl = win.location.href;
         report('open', 'ok');
       }
       return () => {
@@ -50,11 +53,12 @@ export function createBackNavigation(win, report = () => {}) {
           if (!layers.get(id)?.disposing) return;
           let count = 0;
           while (active.length && layers.get(active.at(-1))?.disposing) {
-            layers.delete(active.pop());
-            count++;
+            const closingId=active.pop();
+            if(layers.get(closingId)?.href===win.location.href)count++;
+            layers.delete(closingId);
           }
           if (count && !popping) { locked = true; win.history.go(-count); }
-          else if (layers.get(id)?.disposing) { layers.delete(id); active = active.filter(key => key !== id); write(); }
+          else { if (layers.get(id)?.disposing) { layers.delete(id); active = active.filter(key => key !== id); } write(); }
         });
       };
     },
