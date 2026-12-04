@@ -104,6 +104,12 @@ async def verify(company, sessions, ticket):
                 await expect(card).to_have_count(0)
                 await expect(page.get_by_label('Поиск лифтов',exact=True)).to_have_value('NAV-LIFT')
                 assert not await page.evaluate('document.documentElement.scrollWidth>innerWidth')
+                if width==390:
+                    await page.locator('.object-lift-name').first.click()
+                    await expect(card).to_be_visible()
+                    await page.goto(f'{ORIGIN}/?organization={company}#settings/organizations')
+                    await expect(page.get_by_role('heading',name='Организации',exact=True)).to_be_visible()
+                    await expect(card).to_have_count(0)
                 assert not errors,errors
                 print(f'PASS {engine_name} {width}: card, PDF/folder, photo, nested ticket/lift, dirty draft, preserved search',flush=True)
                 await context.close()

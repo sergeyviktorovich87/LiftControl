@@ -2,16 +2,18 @@
 // never ticket details, filenames, employee names or authentication data.
 export function createBackNavigation(win, report = () => {}) {
   const layers = new Map();
-  let active = [], popping = false, locked = false, forced = false, lastUrl = win.location.href;
+  let active = [], popping = false, locked = false, forced = false, restoring = false, lastUrl = win.location.href;
   const ids = state => Array.isArray(state?.lcLayers) ? state.lcLayers : [];
   const write = () => win.history.replaceState({...win.history.state, lcLayers: [...active]}, '', win.location.href);
   const pop = event => {
     locked = false;
+    restoring = false;
     const target = ids(event.state);
     const removed = active.filter(id => !target.includes(id));
     if (!forced && removed.some(id => layers.get(id)?.canLeave?.() === false)) {
       event.stopImmediatePropagation();
       locked = true;
+      restoring = true;
       win.history.go(Math.max(1, removed.length));
       report('back', 'canceled');
       return;
@@ -70,9 +72,11 @@ export function createBackNavigation(win, report = () => {}) {
       return true;
     },
     hasLayers: () => active.length > 0,
+    isRestoring: () => restoring,
+    currentUrl: () => lastUrl,
     isTop: id => active.at(-1) === id,
     isPopping: () => popping,
-    clear() { layers.clear(); active = []; locked = false; forced = false; write(); },
+    clear() { layers.clear(); active = []; locked = false; forced = false; restoring = false; lastUrl = win.location.href; write(); },
     destroy() { win.removeEventListener('popstate', pop, true); },
   };
 }
