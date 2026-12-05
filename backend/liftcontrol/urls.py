@@ -8,6 +8,7 @@ from django.views.decorators.cache import never_cache
 from django.views.generic import TemplateView
 from django.urls import include, path
 from core.employee_password import password_setup_page
+from core.branding import manifest
 
 # Administrative configuration is reserved to superusers. Operational roles use the app.
 admin.site.has_permission = lambda request: request.user.is_active and request.user.is_superuser
@@ -34,7 +35,7 @@ def pwa_asset(request, filename, content_type):
 
 
 urlpatterns = [
-    path('manifest.webmanifest', pwa_asset, {'filename': 'manifest.webmanifest', 'content_type': 'application/manifest+json'}, name='pwa-manifest'),
+    path('manifest.webmanifest', manifest, name='pwa-manifest'),
     path('pwa-icon-192.png', pwa_asset, {'filename': 'pwa-icon-192.png', 'content_type': 'image/png'}, name='pwa-icon-192'),
     path('pwa-icon-512.png', pwa_asset, {'filename': 'pwa-icon-512.png', 'content_type': 'image/png'}, name='pwa-icon-512'),
     path('sw.js', service_worker, name='service-worker'),

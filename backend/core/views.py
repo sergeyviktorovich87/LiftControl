@@ -755,7 +755,7 @@ class ChatViewSet(mixins.ListModelMixin,mixins.RetrieveModelMixin,mixins.CreateM
             writer.writerow([timezone.localtime(msg.created_at).isoformat(),safe((msg.author.get_full_name() or msg.author.username) if msg.author else 'Удалённый пользователь'),safe(msg.body)])
         audit(request.user,'chat.export')
         response = HttpResponse('\ufeff'+output.getvalue(),content_type='text/csv; charset=utf-8')
-        response['Content-Disposition']='attachment; filename="LiftControl-chat.csv"'
+        response['Content-Disposition']='attachment; filename="chat.csv"'
         response['Cache-Control']='private, no-store'
         return response
 

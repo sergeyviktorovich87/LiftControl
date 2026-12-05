@@ -164,5 +164,5 @@ def export(request):
         output=io.StringIO();writer=csv.writer(output,delimiter=';')
         writer.writerows([["'"+v if isinstance(v,str) and (v.lstrip().startswith(('=','+','-','@')) or v.startswith(('\t','\r','\n'))) else v for v in row] for row in table])
         response=HttpResponse('\ufeff'+output.getvalue(),content_type='text/csv; charset=utf-8');suffix='csv'
-    response['Content-Disposition']=f'attachment; filename="LiftControl-vacations.{suffix}"';response['Cache-Control']='private, no-store'
+    response['Content-Disposition']=f'attachment; filename="vacations.{suffix}"';response['Cache-Control']='private, no-store'
     return response

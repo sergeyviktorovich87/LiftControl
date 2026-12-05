@@ -8,10 +8,11 @@ class PwaTests(SimpleTestCase):
         response = self.client.get('/manifest.webmanifest')
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response['Content-Type'], 'application/manifest+json')
-        manifest = json.loads(b''.join(response.streaming_content))
+        manifest = response.json()
         self.assertEqual(manifest['start_url'], '/')
         self.assertEqual(manifest['scope'], '/')
         self.assertEqual(manifest['display'], 'standalone')
+        self.assertEqual(manifest['name'], 'Рабочая панель')
         for icon in manifest['icons']:
             result = self.client.get(icon['src'])
             self.assertEqual(result.status_code, 200)

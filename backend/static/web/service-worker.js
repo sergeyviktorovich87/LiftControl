@@ -43,21 +43,21 @@ async function handlePush(data){
  if(!Number.isSafeInteger(company)||company<1||!Number.isSafeInteger(id)||id<1)return;
  if(data.target==='planning'||data.target==='inbox'){
   const inbox=Number(data.inbox_id);if(!Number.isSafeInteger(inbox)||inbox<1)return;
-  let title='Лифт Контроль',body='Новое уведомление. Откройте приложение для просмотра.',url=`/?organization=${company}#notifications`;
+  let title='Рабочая панель',body='Новое уведомление. Откройте приложение для просмотра.',url=`/?organization=${company}#notifications`;
   try{const response=await privateFetch(`/api/${data.target==='planning'?'planning/notifications':'push/inbox'}/${inbox}/?organization=${company}`);
    if(response.status===404)return;
    // Expired browser sessions can also return 403. Keep the notification
    // generic on 401/403: never disclose the encrypted business body here.
-   if(response.ok){const item=await response.json();if(item.read||item.id!==inbox||!safeURL(item.url)||Number(new URL(item.url,self.location.origin).searchParams.get('organization'))!==company)return;title=String(item.title||title);body=String(item.body||body);url=item.url;}
+   if(response.ok){const item=await response.json();if(item.read||item.id!==inbox||!safeURL(item.url)||Number(new URL(item.url,self.location.origin).searchParams.get('organization'))!==company)return;title=(item.organization_name?String(item.organization_name)+' · ':'')+String(item.title||title);body=String(item.body||body);url=item.url;}
   }catch{}
   await display(`org-${company}-${data.target}-${inbox}`,id,data,title,body,url,false);return;
  }
  const url=ticketURL(data);if(!url)return;
  const personal=data.target==='task',objectId=Number(personal?data.task_id:data.ticket_id),tag=`org-${company}-${personal?'task':'ticket'}-${objectId}`;
- let title='Лифт Контроль',body='Новое уведомление. Откройте приложение для просмотра.',critical=!personal&&data.priority==='ENTRAPMENT'&&['created','reassigned','escalated'].includes(data.kind);
+ let title='Рабочая панель',body='Новое уведомление. Откройте приложение для просмотра.',critical=!personal&&data.priority==='ENTRAPMENT'&&['created','reassigned','escalated'].includes(data.kind);
  try{const result=await privateFetch(`/api/${personal?'tasks':'tickets'}/${objectId}/?organization=${company}`);
   if(result.status===404)return;
-  if(result.ok){const current=await result.json();critical=!personal&&current.priority==='ENTRAPMENT'&&['created','reassigned','escalated'].includes(data.kind);if(current.status!==data.status||(!personal&&data.priority&&current.priority&&current.priority!==data.priority))return;title=typeof data.title==='string'?data.title:title;body=typeof data.body==='string'?data.body:body;}
+  if(result.ok){const current=await result.json();critical=!personal&&current.priority==='ENTRAPMENT'&&['created','reassigned','escalated'].includes(data.kind);if(current.status!==data.status||(!personal&&data.priority&&current.priority&&current.priority!==data.priority))return;title=(typeof data.organization_name==='string'?data.organization_name+' · ':'')+(typeof data.title==='string'?data.title:title);body=typeof data.body==='string'?data.body:body;}
  }catch{}
  await display(tag,id,data,title,body,url,critical);
 }
@@ -83,12 +83,12 @@ self.addEventListener('pushsubscriptionchange',event=>event.waitUntil((async()=>
 
 /* Network-only app navigation. Never cache authenticated HTML, API, or uploads.
  * Existing push handling above remains unchanged. */
-const offlinePage='<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#18372b"><title>Лифт Контроль — нет связи</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#eef2ee;font:16px system-ui;color:#18372b}main{max-width:340px;padding:28px}a{display:inline-block;padding:12px 18px;background:#237451;color:white;border-radius:10px;text-decoration:none}</style></head><body><main><h1>Нет связи с сервером</h1><p>Проверьте интернет. Данные не загружены. Офлайн-отправка заявок не поддерживается.</p><a href="/">Повторить подключение</a></main></body></html>';
+const offlinePage='<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#18372b"><title>Рабочая панель — нет связи</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#eef2ee;font:16px system-ui;color:#18372b}main{max-width:340px;padding:28px}a{display:inline-block;padding:12px 18px;background:#237451;color:white;border-radius:10px;text-decoration:none}</style></head><body><main><h1>Нет связи с сервером</h1><p>Проверьте интернет. Данные не загружены. Офлайн-отправка заявок не поддерживается.</p><a href="/">Повторить подключение</a></main></body></html>';
 /* Android share entry: the posted text stays in this page's short-lived
  * session storage. No server request or publication is made here. */
 const LC_SHARE_KEY='liftcontrol.chat-share.v1';
 function sharePage(status,message,script='',nonce=''){
- return new Response('<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Черновик · Лифт Контроль</title><main><h1>Лифт Контроль</h1><p>'+message+'</p><a href="/#chat">Открыть чат</a></main>'+script+'</html>',{
+ return new Response('<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Черновик · Рабочая панель</title><main><h1>Рабочая панель</h1><p>'+message+'</p><a href="/#chat">Открыть чат</a></main>'+script+'</html>',{
   status,headers:{
    'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer',
    'Content-Security-Policy':"default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"+(nonce?"; script-src 'nonce-"+nonce+"'":"")

@@ -56,13 +56,13 @@ def allowed(item,now):
 @permission_classes([MemberAccess])
 def content(request,pk):
     item=get_object_or_404(_visible_inbox(request.user,org(request.user)),pk=pk,target_type__in=['vacation','duty'])
-    return Response({'id':item.pk,'title':item.title,'body':item.body,'url':target(item),'read':bool(item.read_at)},headers={'Cache-Control':'private, no-store'})
+    return Response({'id':item.pk,'title':item.title,'body':item.body,'organization_name':item.organization.name,'url':target(item),'read':bool(item.read_at)},headers={'Cache-Control':'private, no-store'})
 
 @api_view(['GET'])
 @permission_classes([MemberAccess])
 def inbox_content(request,pk):
     item=get_object_or_404(_visible_inbox(request.user,org(request.user)),pk=pk)
-    return Response({'id':item.pk,'title':item.title,'body':inbox_text(item),'url':target(item),'read':bool(item.read_at)},headers={'Cache-Control':'private, no-store'})
+    return Response({'id':item.pk,'title':item.title,'body':inbox_text(item),'organization_name':item.organization.name,'url':target(item),'read':bool(item.read_at)},headers={'Cache-Control':'private, no-store'})
 
 def deliver(row,config):
     item=row.notification;sub=row.subscription;user=sub.user;user._organization_id=item.organization_id;now=timezone.now()

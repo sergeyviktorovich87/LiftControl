@@ -44,7 +44,7 @@ export default function MaintenanceJournal({lift, onOpenSource}) {
     setExporting(true);
     setExportError('');
     try {
-      download('LiftControl-TO-' + lift.id + '.pdf', await api(base + 'pdf/' + query, {blob: true}));
+      download('TO-' + lift.id + '.pdf', await api(base + 'pdf/' + query, {blob: true}));
     } catch (error) {
       setExportError(error.message);
     } finally {

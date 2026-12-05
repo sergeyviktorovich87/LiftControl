@@ -30,11 +30,13 @@ jobs:
         run: |
           export SETTINGS_CHROME_EXECUTABLE="$(command -v google-chrome || command -v chromium)"
           node web/tool/check-settings.cjs
+          node web/tool/check-appearance.cjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: settings-ui-diagnostics
           path: |
             /tmp/liftcontrol-settings-*.png
+            /tmp/organization-appearance-*.png
             /tmp/settings-vite.log
           if-no-files-found: ignore
