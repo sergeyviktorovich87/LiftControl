@@ -272,7 +272,7 @@ async def check(sessions,company,everest,output):
                     await page.get_by_role('button',name='ООО «Эверест» · Механик',exact=True).click()
                     await page.get_by_role('heading',name='Главная',exact=True).wait_for()
                     assert await page.get_by_role('button',name='Новая заявка',exact=True).count()==0
-                    await page.get_by_role('heading',name='Активных заявок нет',exact=True).wait_for()
+                    await page.get_by_role('heading',name='Заявок за сегодня нет',exact=True).wait_for()
                 print(name+': browser integration passed, no horizontal overflow')
             except Exception:
                 await page.screenshot(path=str(output/f'failed-{name}.png'),full_page=True)

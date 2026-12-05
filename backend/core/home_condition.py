@@ -15,9 +15,9 @@ def current_lifts(company):
         building__organization=company, building__deleted_at__isnull=True).select_related('building', 'assigned_technician')
 
 
-def recent(company, now):
+def recent(company, now, days=7):
     return Ticket.objects.filter(organization=company, elevator__in=current_lifts(company),
-        created_at__gte=now-timedelta(days=7), created_at__lte=now).exclude(status='CANCELED')
+        created_at__gte=now-timedelta(days=days), created_at__lte=now).exclude(status='CANCELED')
 
 
 def lift_data(lift):
@@ -29,6 +29,8 @@ def lift_data(lift):
 @permission_classes([MemberAccess])
 def condition(request):
     company, now = org(request.user), timezone.now()
+    from .home_feed import preferences
+    config=preferences(company)
     lifts = {lift.pk:lift for lift in current_lifts(company)}
     from .repair_state import repair_events
     decisions=repair_events().filter(organization=company,ticket_id=OuterRef('pk')).order_by('-pk')
@@ -59,9 +61,9 @@ def condition(request):
             'reason':(ticket.long_repair_reason or ticket.stop_reason or ticket.repair_note or current_ticket_title(ticket)) if ticket else lift.stop_reason,
             'since':(ticket.stopped_at or ticket.accepted_at or ticket.created_at) if ticket else lift.stopped_at})
     attention = [{**lift_data(lifts[row['elevator_id']]), 'count':row['count'], 'latest_at':row['latest_at']}
-        for row in recent(company, now).filter(elevator_id__in=lifts).values('elevator_id').annotate(count=Count('pk'), latest_at=Max('created_at'))
-        .filter(count__gte=6).order_by('-count','-latest_at','elevator_id')]
-    payload = {'repairs':repairs, 'attention':attention, 'since':now-timedelta(days=7), 'through':now}
+        for row in recent(company, now, config['attention_days']).filter(elevator_id__in=lifts).values('elevator_id').annotate(count=Count('pk'), latest_at=Max('created_at'))
+        .filter(count__gte=config['attention_count']).order_by('-count','-latest_at','elevator_id')]
+    payload = {'repairs':repairs, 'attention':attention, 'since':now-timedelta(days=config['attention_days']), 'through':now,'preferences':config}
     if can_intervene:
         payload['interventions'] = intervention_rows(company, now, lifts, work, chosen)
     return Response(payload, headers={'Cache-Control':'private, no-store'})
@@ -71,8 +73,10 @@ def condition(request):
 @permission_classes([MemberAccess])
 def attention_tickets(request, pk):
     company, now = org(request.user), timezone.now()
+    from .home_feed import preferences
+    config=preferences(company)
     lift = get_object_or_404(current_lifts(company), pk=pk)
     from .serializers import TicketSerializer
-    rows = recent(company, now).filter(elevator=lift).order_by('-created_at','-pk')
-    return Response({'lift':lift_data(lift), 'since':now-timedelta(days=7), 'tickets':TicketSerializer(rows,many=True,context={'request':request}).data},
+    rows = recent(company, now, config['attention_days']).filter(elevator=lift).order_by('-created_at','-pk')
+    return Response({'lift':lift_data(lift), 'since':now-timedelta(days=config['attention_days']), 'preferences':config, 'tickets':TicketSerializer(rows,many=True,context={'request':request}).data},
         headers={'Cache-Control':'private, no-store'})

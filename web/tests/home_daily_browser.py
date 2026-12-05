@@ -1,0 +1,152 @@
+"""Daily home, old work, responsive blocks and admin-only organization settings."""
+import asyncio
+from datetime import timedelta
+import os
+import re
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+from urllib.request import urlopen
+
+ROOT=Path(__file__).resolve().parents[2]
+sys.path.insert(0,str(ROOT/'backend'))
+ORIGIN='http://127.0.0.1:18092'
+
+
+async def verify(company,sessions):
+    from playwright.async_api import async_playwright,expect
+    async with async_playwright() as p:
+        engines=[('chromium',p.chromium,{'executable_path':os.environ['LIFTCONTROL_CHROMIUM_PATH']} if os.getenv('LIFTCONTROL_CHROMIUM_PATH') else {})]
+        if os.getenv('LIFTCONTROL_TEST_WEBKIT')=='1':engines.append(('webkit',p.webkit,{}))
+        for engine_name,engine,options in engines:
+            browser=await engine.launch(headless=True,**options)
+            for width in ([320,390,1440] if engine_name=='chromium' else [390]):
+                context=await browser.new_context(viewport={'width':width,'height':920})
+                await context.add_cookies([{'name':'sessionid','value':sessions[0],'url':ORIGIN}])
+                page=await context.new_page();errors=[]
+                page.on('pageerror',lambda error:errors.append(str(error)))
+                await page.goto(f'{ORIGIN}/?organization={company}#home')
+                await expect(page.get_by_role('heading',name='Заявки за сегодня',exact=True)).to_be_visible()
+                await expect(page.locator('.daily-ticket')).to_have_count(10)
+                await expect(page.get_by_role('button',name='Все',exact=True)).to_have_attribute('aria-pressed','true')
+                attention=page.get_by_role('region',name='Требуют внимания',exact=True)
+                if width<=1050:await attention.locator('.daily-condition-heading').click()
+                await attention.locator('.home-condition-row').first.click()
+                history=page.get_by_role('dialog',name=re.compile('Заявки за '))
+                await expect(history.locator('.home-attention-ticket').first).to_be_visible()
+                await history.get_by_role('button',name='Закрыть',exact=True).click()
+                await page.get_by_role('button',name='Выполненные',exact=True).click()
+                await expect(page.locator('.daily-ticket')).to_have_count(1)
+                await expect(page.locator('.daily-ticket')).to_contain_text('Выполненная сегодня')
+                await page.get_by_role('button',name='Все',exact=True).click()
+                await page.get_by_role('navigation',name='Страницы заявок').get_by_role('button',name='Далее').click()
+                await expect(page.get_by_role('navigation',name='Страницы заявок')).to_contain_text('2 / 2')
+                await page.get_by_role('button',name='Не закрыты с прошлых дней',exact=False).click()
+                await expect(page.locator('.daily-ticket')).to_have_count(2)
+                await expect(page.locator('.daily-ticket').filter(has_text='Ночное застревание')).to_be_visible()
+                repair=page.get_by_role('region',name='В ремонте',exact=True)
+                if width<=1050:await repair.locator('.daily-condition-heading').click()
+                await expect(repair).to_contain_text('Ждём плату')
+                assert await page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+                if width==1440:await page.get_by_role('button',name='Вернуться к заявкам за сегодня',exact=True).click()
+                elif width==320:
+                    await page.get_by_role('button',name='Открыть боковое меню',exact=True).click()
+                    await page.locator('.sidebar nav').get_by_role('button',name='Главная',exact=True).click()
+                else:await page.evaluate('history.back()')
+                await expect(page.locator('.daily-ticket')).to_have_count(10)
+                await page.evaluate('scrollTo(0,0)')
+                await page.screenshot(path=f'/tmp/lift-home-daily-{engine_name}-{width}.png',full_page=True)
+                assert not errors,errors
+                await context.close()
+            for index,role in enumerate(('ADMIN','MECHANIC','DIRECTOR')):
+                context=await browser.new_context(viewport={'width':390,'height':920})
+                await context.add_cookies([{'name':'sessionid','value':sessions[index],'url':ORIGIN}])
+                page=await context.new_page();settings_events=[];settings_requests=[]
+                page.on('request',lambda request:settings_requests.append(request.url))
+                page.on('pageerror',lambda error:settings_events.append(('pageerror',str(error))))
+                page.on('console',lambda message:settings_events.append(('console',message.type,message.text)) if message.type=='error' else None)
+                page.on('requestfailed',lambda request:settings_events.append(('failed',request.url,request.failure)))
+                async def settings_response(response):
+                    if '/api/home/settings/' in response.url:
+                        try:
+                            settings_events.append(('headers',response.status))
+                            settings_events.append(('response',response.status,await response.text()))
+                        except Exception as error:settings_events.append(('response-error',str(error)))
+                page.on('response',settings_response)
+                await page.goto(f'{ORIGIN}/?organization={company}#settings')
+                await expect(page.get_by_role('heading',name='Настройки',exact=True)).to_be_visible()
+                # Opening the settings menu must not mount hidden forms or fetch
+                # staff, notification preferences, or update catalogues.
+                assert not any(any(endpoint in url for endpoint in ('/api/home/settings/','/api/notification-preferences/','/api/organizations/members/','/api/organizations/invites/','/api/updates/')) for url in settings_requests),settings_requests
+                button=page.get_by_role('button',name='Главная страница',exact=False)
+                if role=='ADMIN':
+                    await button.click()
+                    await expect(page).to_have_url(f'{ORIGIN}/?organization={company}#settings/home')
+                    try:await expect(page.locator('.home-preferences')).to_be_visible()
+                    except Exception:
+                        print(engine_name,role,'settings diagnostics',settings_events,flush=True)
+                        try:await page.screenshot(path=f'/tmp/lift-home-daily-settings-failure-{engine_name}.png',full_page=True,timeout=3000)
+                        except Exception:pass
+                        raise
+                    interval=page.get_by_role('spinbutton',name='Обновлять ленту каждые',exact=True)
+                    await interval.fill('60')
+                    await page.get_by_label('Количество заявок по одному лифту',exact=True).fill('10')
+                    await page.get_by_label('За период, дней',exact=True).fill('2')
+                    await page.get_by_role('button',name='Сохранить настройки',exact=True).click()
+                    await expect(page.get_by_text('Настройки сохранены для всей организации.',exact=True)).to_be_visible()
+                    await page.reload()
+                    await expect(interval).to_have_value('60')
+                    await expect(page.get_by_label('Количество заявок по одному лифту',exact=True)).to_have_value('10')
+                    await page.screenshot(path=f'/tmp/lift-home-daily-settings-{engine_name}.png',full_page=True)
+                else:
+                    await expect(button).to_have_count(0)
+                    response=await page.request.get(ORIGIN+'/api/home/settings/',headers={'X-Organization-ID':str(company)})
+                    assert response.status==403
+                    await page.goto(f'{ORIGIN}/?organization={company}#settings/home')
+                    await expect(page.get_by_role('button',name='Сохранить настройки',exact=True)).to_have_count(0)
+                await context.close()
+            await browser.close()
+            print(f'PASS {engine_name}: daily completed list, pagination, old entrapment/repair, 320–1440, persistent administrator-only preferences',flush=True)
+
+
+def main():
+    with tempfile.TemporaryDirectory(prefix='liftcontrol-home-daily-') as folder:
+        os.environ.update(DJANGO_DEBUG='True',DB_ENGINE='sqlite',DJANGO_SQLITE_PATH=str(Path(folder)/'test.sqlite3'),DJANGO_MEDIA_ROOT=str(Path(folder)/'media'),DJANGO_SETTINGS_MODULE='liftcontrol.settings',DJANGO_ALLOWED_HOSTS='localhost,127.0.0.1')
+        import django
+        django.setup()
+        from django.contrib.auth import get_user_model
+        from django.core.management import call_command
+        from django.test import Client
+        from django.utils import timezone
+        from core.models import Organization,Building,Elevator,Technician,Membership,Ticket,HomePreference
+        call_command('migrate',verbosity=0)
+        company=Organization.objects.create(name='Главная — проверка',timezone='Asia/Chita')
+        person=Technician.objects.create(organization=company,full_name='Проверочный механик')
+        building=Building.objects.create(organization=company,address='Учебная улица, 10')
+        lift=Elevator.objects.create(organization=company,building=building,entrance='2',inventory_number='HOME-2')
+        for index in range(12):Ticket.objects.create(organization=company,building=building,elevator=lift,title='Выполненная сегодня' if index==0 else f'Сегодня {index}',status='DONE' if index==0 else 'NEW')
+        for title,priority,status in [('Ночное застревание','ENTRAPMENT','NEW'),('Старый ремонт','NORMAL','LONG_REPAIR')]:
+            ticket=Ticket.objects.create(organization=company,building=building,elevator=lift,title=title,priority=priority,status=status,long_repair_reason='Ждём плату' if status=='LONG_REPAIR' else '')
+            Ticket.objects.filter(pk=ticket.pk).update(created_at=timezone.now()-timedelta(days=2))
+        sessions=[]
+        for role in ('ADMIN','MECHANIC','DIRECTOR'):
+            user=get_user_model().objects.create_user('home-'+role)
+            Membership.objects.create(organization=company,user=user,role=role,technician=person if role=='MECHANIC' else None)
+            client=Client();client.force_login(user);sessions.append(client.cookies['sessionid'].value)
+        with (Path(folder)/'server.log').open('w+') as log:
+            process=subprocess.Popen([sys.executable,'manage.py','runserver','127.0.0.1:18092','--noreload'],cwd=ROOT/'backend',stdout=log,stderr=subprocess.STDOUT)
+            try:
+                for _ in range(50):
+                    if process.poll() is not None:raise RuntimeError('Server failed')
+                    try:urlopen(ORIGIN+'/api/health/',timeout=1).close();break
+                    except OSError:time.sleep(.2)
+                else:raise RuntimeError('Server timeout')
+                asyncio.run(verify(company.pk,sessions))
+            except Exception:
+                log.seek(0);print(log.read(),file=sys.stderr);raise
+            finally:process.terminate();process.wait(timeout=10)
+
+
+if __name__=='__main__':main()

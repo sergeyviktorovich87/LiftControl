@@ -58,7 +58,10 @@ urlpatterns += [path('media/',media_api.catalogue),path('media/stats/',media_api
 
 
 from . import commissioning, notification_inbox, message_receipts, notification_content, receipt_details, home_condition
+from . import home_feed
 urlpatterns += [
+    path('home/feed/', home_feed.feed),
+    path('home/settings/', home_feed.settings),
     path('notifications/receipts/', message_receipts.acknowledge),
     path('notifications/receipts/details/', receipt_details.details),
     path('home/condition/', home_condition.condition),

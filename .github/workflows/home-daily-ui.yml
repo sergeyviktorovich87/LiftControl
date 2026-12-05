@@ -1,0 +1,37 @@
+name: Daily home and admin settings browsers
+on:
+  push:
+    paths: ['web/**', 'backend/core/home*', 'backend/core/views.py', 'backend/core/models.py', 'backend/core/migrations/**', '.github/workflows/home-daily-ui.yml']
+  pull_request:
+    paths: ['web/**', 'backend/core/home*', 'backend/core/views.py', 'backend/core/models.py', 'backend/core/migrations/**', '.github/workflows/home-daily-ui.yml']
+permissions:
+  contents: read
+jobs:
+  home:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build the actual home page
+        run: |
+          python -m pip install -r backend/requirements.txt playwright==1.62.0
+          npm ci --prefix web --no-audit --no-fund
+          npm --prefix web run build -- --base=/static/web/
+          cp -a web/dist/assets backend/static/web/
+          cp web/dist/index.html backend/templates/index.html
+      - name: Verify daily feed and administrator settings in Chromium and WebKit
+        run: |
+          python -m playwright install --with-deps chromium webkit
+          LIFTCONTROL_TEST_WEBKIT=1 python web/tests/home_daily_browser.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: daily-home-browser-previews
+          path: /tmp/lift-home-daily-*.png
+          if-no-files-found: ignore

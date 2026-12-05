@@ -95,7 +95,7 @@ export default function App(){
    return()=>{abort.abort();clearInterval(timer);document.removeEventListener('visibilitychange',loadCounts);window.removeEventListener('liftcontrol-notifications-changed',loadCounts);};
  },[countScope,countRevision,user?.notification_counts_api]);
  const [staleSections,setStaleSections]=useState([]);const [showArchived,setShowArchived]=useState(false);const menuButton=useRef(),sidebar=useRef(),ticketIds=useRef(null);
- const load=useCallback(async(background=false)=>{if(!background)setLoading(true);try{const profile=await api('me/');setUser(profile);const names=profile.commissioning_only?[]:Object.keys(initialData);const result=await loadSections(names);setData({...initialData,...result.values});setStaleSections(result.failed);if(profile.commissioning_only)setPage(current=>profile.can_commissioning?(['commissioning-chat','vacations'].includes(current)?current:'commissioning'):'settings');setError('');}catch(e){setError(e.message);}finally{setLoading(false);}},[]);
+ const load=useCallback(async(background=false)=>{if(!background)setLoading(true);try{const profile=await api('me/');setUser(profile);const names=profile.commissioning_only?[]:Object.keys(initialData);const result=await loadSections(names);setData({...initialData,...result.values});setStaleSections(result.failed);if(!background)window.dispatchEvent(new Event('liftcontrol-data-refreshed'));if(profile.commissioning_only)setPage(current=>profile.can_commissioning?(['commissioning-chat','vacations'].includes(current)?current:'commissioning'):'settings');setError('');}catch(e){setError(e.message);}finally{setLoading(false);}},[]);
  useEffect(()=>{load();const onError=()=>record('error','browser','runtime');const onReject=()=>record('error','browser','promise');window.addEventListener('error',onError);window.addEventListener('unhandledrejection',onReject);return()=>{window.removeEventListener('error',onError);window.removeEventListener('unhandledrejection',onReject);};},[load]);
  useEffect(()=>{
    const preference=window.matchMedia('(prefers-color-scheme: dark)');
@@ -156,7 +156,7 @@ export default function App(){
    if(ticket){openedTicket.current=id;setPage('tickets');setModal({type:'tickets',item:ticket});}
  },[data.tickets,loading]);
  useEffect(()=>{if(!notice)return;const timer=setTimeout(()=>setNotice(''),6500);return()=>clearTimeout(timer);},[notice]);
- const go=p=>{backNavigation.clear();if(pageFromHash()!==p)history.pushState({lcPage:true},'','#'+p);setPage(p);setMenu(false);setSearch('');setModal(null);window.scrollTo({top:0});};
+ const go=p=>{backNavigation.clear();if(p==='home')window.dispatchEvent(new Event('liftcontrol-home-requested'));if(pageFromHash()!==p)history.pushState({lcPage:true},'','#'+p);setPage(p);setMenu(false);setSearch('');setModal(null);window.scrollTo({top:0});};
  const pageBack=()=>{
   if(backNavigation.back())return;
   if(history.state?.lcPage||history.state?.commissioning||history.state?.mechanicsAssign)history.back();

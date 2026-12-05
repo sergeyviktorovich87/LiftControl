@@ -36,7 +36,8 @@ async def scenarios(company, sessions, project, other_project):
                 await expect(page.locator('.home-ticket').filter(has_text='Чужой ремонт')).to_be_visible()
                 print('Исходная главная: сначала вся очередь, для своих работ нужен отдельный тап.')
             else:
-                await expect(own).to_have_attribute('aria-pressed','true')
+                await expect(own).to_have_attribute('aria-pressed','false')
+                await own.click()
                 await expect(page.locator('.home-ticket').filter(has_text='Свой ремонт')).to_be_visible()
                 await expect(page.get_by_text('К принятию',exact=True)).to_be_visible()
                 await expect(page.get_by_text('Можно внести результат',exact=True)).to_be_visible()

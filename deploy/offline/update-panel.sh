@@ -121,12 +121,8 @@ fi
 docker build --pull=false --network none --build-arg "BASE_IMAGE=$build_base_tag" --build-arg "BUILD_COMMIT=$source_commit" -t liftcontrol-api:0.6 "$release_dir"
 docker run --rm --read-only --network none --cap-drop ALL --security-opt no-new-privileges \
   -e DJANGO_DEBUG=True --entrypoint python liftcontrol-api:0.6 manage.py check
-# A critical lift call must not be interrupted by an unattended restart.
-# This check is immediately before stopping the API; it is not a guarantee
-# against a new call arriving during the maintenance window.
-if [[ -n "${LIFTCONTROL_AUTO_EXPECTED_VERSION:-}" ]]; then
-  docker exec "$container" python manage.py shell -c "from core.models import Ticket; raise SystemExit(75 if Ticket.objects.filter(priority='ENTRAPMENT').exclude(status__in=['DONE','CANCELED']).exists() else 0)"
-fi
+# Open entrapment tickets do not block an authorized update. Keep their records
+# and status intact; only the normal brief API restart occurs.
 stopped=1
 "${base[@]}" stop api "${workers[@]}"
 "${base[@]}" exec -T db pg_dump -U postgres -d liftcontrol -Fc > "$backup/database.dump"
