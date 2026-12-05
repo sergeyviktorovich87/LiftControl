@@ -7,7 +7,7 @@ input[type=range],input[type=checkbox]{accent-color:var(--ui-accent,#237651)}
 .tickets-workspace .ticket-mobile-row.is-entrapment{--muted:#69434a}
 html[data-theme=dark] .tickets-workspace .ticket-mobile-row.is-entrapment{background:#45252a;color:#ffe9ed;--muted:#f3cbd1}
 html[data-theme=dark] .tickets-workspace .ticket-mobile-row.is-entrapment .ticket-mobile-address,html[data-theme=dark] .tickets-workspace .ticket-mobile-row.is-entrapment .ticket-mobile-location,html[data-theme=dark] .tickets-workspace .ticket-mobile-row.is-entrapment .ticket-mobile-problem{color:#ffe9ed}
-.brand>span:last-child{min-width:0}.brand b{font-size:22px;overflow-wrap:anywhere;line-height:1.25}.brand-icon{flex-shrink:0;font-weight:700}.organization-brand-select{margin:12px 0;max-width:100%;width:100%;min-width:0}
+.brand>span:last-child{min-width:0}.brand b{font-size:22px;overflow-wrap:anywhere;line-height:1.25}.brand-icon{flex-shrink:0;font-weight:700}.organization-brand-select{margin:12px 0;max-width:100%;width:100%;min-width:0;color:var(--text);background:var(--surface);border-color:var(--line)}
 .sidebar nav .active,.side-bottom button.active{background:var(--pale);color:var(--green)}
 .topbar-organization{min-width:0;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;font-weight:700;color:var(--text)}
 .doc-heading{flex-wrap:wrap}.doc-heading>div{min-width:0;max-width:100%}.doc-heading h1{overflow-wrap:anywhere}
