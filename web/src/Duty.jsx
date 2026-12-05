@@ -151,7 +151,7 @@ export default function Duty({data, user, onChanged}) {
         {notice && <span role="status">{notice}</span>}
         {user.can_manage && reviewSupported && to >= firstFuture && <button className="primary"
           onClick={() => setModal({type:'publish',from:from < firstFuture ? firstFuture : from,to})}>Проверить и опубликовать</button>}
-        <button disabled={loaded !== key || !!error} onClick={() => csv('LiftControl-duty.csv', [
+        <button disabled={loaded !== key || !!error} onClick={() => csv('duty.csv', [
           ['Механик','Начало','Окончание'], ...rows.flatMap(r => r.shifts.map(s => [person(s),s.start,s.end])),
         ])}><Download size={17}/>CSV</button>
       </footer>

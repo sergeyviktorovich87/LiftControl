@@ -107,7 +107,7 @@ const sectionTitles={profile:'Профиль',notifications:'Уведомлен�
    await page.getByRole('button',{name:'Сохранить настройки push',exact:true}).click();
    await page.getByText('Настройки сохранены.',{exact:true}).waitFor();
    assert(posted.some(r=>r.path==='notification-preferences/'&&r.body.quiet_start==='21:30'));
-   await open('appearance');await page.getByLabel('Тема оформления',{exact:true}).selectOption('dark');
+   await open('appearance');await page.getByRole('button',{name:'Тёмная',exact:true}).click();await page.getByRole('button',{name:'Применить',exact:true}).click();
    assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
    await open('team');await layout('Dark team');
    await page.screenshot({path:'/tmp/liftcontrol-settings-desktop.png',fullPage:true});

@@ -232,7 +232,7 @@ def maintenance_pdf(request, elevator_id):
     content = _pdf(lift, rows, organization, start, end)
     response=HttpResponse(content,content_type='application/pdf')
     response['Cache-Control']='private, no-store'
-    response['Content-Disposition']=f'attachment; filename="LiftControl-TO-{lift.pk}.pdf"'
+    response['Content-Disposition']=f'attachment; filename="TO-{lift.pk}.pdf"'
     response['X-Content-Type-Options']='nosniff'
     logger.info('maintenance_pdf_generated organization=%s elevator=%s rows=%s',
                 organization.pk,lift.pk,len(rows))

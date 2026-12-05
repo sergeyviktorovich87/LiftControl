@@ -47,10 +47,17 @@ test('a received push is shown and confirmed even when IndexedDB is unavailable'
  await p.push(pushData);assert.equal(p.shown.length,1);assert.equal(p.receipts.length,2,'Replays can recover a lost receipt without a second notification');
 });
 test('network failure produces a generic notification without exposing payload content',async()=>{
- const p=pushWorker(async()=>{throw Error('offline');});await p.push(pushData);assert.equal(p.shown.length,1);assert(!p.shown[0].body.includes('Закрытое'));assert.equal(p.shown[0].title,'Лифт Контроль');
+ const p=pushWorker(async()=>{throw Error('offline');});await p.push(pushData);assert.equal(p.shown.length,1);assert(!p.shown[0].body.includes('Закрытое'));assert.equal(p.shown[0].title,'Рабочая панель');
+});
+test('organization branding is shown only after authorized content fetch',async()=>{
+ const branded={...pushData,organization_name:'Эверест'};
+ const good=pushWorker(async()=>new Response(JSON.stringify({status:'NEW',priority:'NORMAL'})));
+ await good.push(branded);assert.equal(good.shown[0].title,'Эверест · Новая заявка');
+ const expired=pushWorker(async()=>new Response('{}',{status:403}));
+ await expired.push(branded);assert.equal(expired.shown[0].title,'Рабочая панель');assert(!expired.shown[0].body.includes('Закрытое'));
 });
 test('expired authentication shows only generic content; stale state is suppressed',async()=>{
- const unauthorized=pushWorker(async()=>new Response('{}',{status:403}));await unauthorized.push(pushData);assert.equal(unauthorized.shown.length,1);assert.equal(unauthorized.shown[0].title,'Лифт Контроль');assert(!unauthorized.shown[0].body.includes('Закрытое'));
+ const unauthorized=pushWorker(async()=>new Response('{}',{status:403}));await unauthorized.push(pushData);assert.equal(unauthorized.shown.length,1);assert.equal(unauthorized.shown[0].title,'Рабочая панель');assert(!unauthorized.shown[0].body.includes('Закрытое'));
  const missing=pushWorker(async()=>new Response('{}',{status:404}));await missing.push(pushData);assert.equal(missing.shown.length,0);
  const stale=pushWorker(async()=>new Response(JSON.stringify({status:'DONE'})));await stale.push(pushData);assert.equal(stale.shown.length,0);assert.equal(stale.closed.length,0);
 });

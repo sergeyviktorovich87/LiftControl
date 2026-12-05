@@ -43,7 +43,7 @@ export default function PushControls({user}){
  });
  const test=()=>run(async()=>{
    const ready=await readyWorker();
-   await ready.showNotification('Лифт Контроль — проверка',{
+   await ready.showNotification(user.organization+' — проверка',{
      body:'Проверка системного уведомления и настроек звука телефона.',
      tag:'liftcontrol-test',silent:false,renotify:true,vibrate:[250,100,250],data:{url:'/#tickets'},
    });

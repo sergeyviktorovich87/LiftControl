@@ -13,6 +13,6 @@ export default function SoundControls({user}){
  <div className="sound-options">{[['ordinary','Обычные уведомления'],['important','Застревания']].map(([key,label])=><div className="sound-option" key={key}><Field label={label}><select value={values[key]} onChange={e=>change(key,e.target.value)}>{Object.entries(tones).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></Field><button type="button" aria-label={'Прослушать: '+label} onClick={()=>preview(values[key])}>Прослушать</button></div>)}</div>
  <Field label={'Громкость · '+values.volume+'%'}><input type="range" min="0" max="100" step="10" value={values.volume} onChange={e=>change('volume',Number(e.target.value))}/></Field>
  {message&&<p role="status">{message}</p>}
- <p>Когда PWA свёрнуто или закрыто, звуком системных push управляет телефон. На Android: Настройки телефона → Приложения → Лифт Контроль или браузер → Уведомления → Звук. Названия пунктов могут отличаться.</p>
+ <p>Когда PWA свёрнуто или закрыто, звуком системных push управляет телефон. На Android: Настройки телефона → Приложения → {user.organization} или браузер → Уведомления → Звук. Названия пунктов могут отличаться.</p>
  </div></div>;
 }

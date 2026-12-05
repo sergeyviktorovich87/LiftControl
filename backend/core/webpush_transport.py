@@ -17,7 +17,7 @@ def send(sub,payload,config,ttl=1800,urgent=False):
     import json
     from pywebpush import webpush,WebPushException
     payload=dict(payload)
-    payload['title']=str(payload.get('title','Лифт Контроль'))[:120]
+    payload['title']=str(payload.get('title','Рабочая панель'))[:120]
     payload['body']=str(payload.get('body','')).encode('utf-8')[:2000].decode('utf-8','ignore')
     while len(json.dumps(payload,ensure_ascii=False).encode('utf-8'))>3000 and payload['body']:
         payload['body']=payload['body'][:-80]

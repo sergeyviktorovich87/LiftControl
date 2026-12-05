@@ -1,0 +1,66 @@
+const {chromium}=require('playwright');
+const assert=require('node:assert/strict');
+(async()=>{
+ const browser=await chromium.launch({executablePath:process.env.SETTINGS_CHROME_EXECUTABLE||'/usr/bin/chromium',args:['--no-sandbox']});let page;
+ try{
+  const context=await browser.newContext({viewport:{width:390,height:844},locale:'ru-RU',hasTouch:true});
+  page=await context.newPage();const errors=[],external=[];page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>{if(!r.url().startsWith('http://127.0.0.1:5173/')&&!r.url().startsWith('data:'))external.push(r.url());});
+  let organization=1,userId=1;
+  const companies=[{id:1,name:'Эверест',role:'ADMIN'},{id:2,name:'Организация с очень длинным названием для проверки переноса текста',role:'ADMIN'}];
+  await page.route('**/api/**',async route=>{
+   const request=route.request(),path=new URL(request.url()).pathname.replace('/api/','');let data=[];
+   if(path==='me/')data={id:userId,name:'Сергей',role:'ADMIN',organization:companies[organization-1].name,organization_id:organization,organizations:companies,timezone:'Asia/Chita',csrf:'appearance-test',can_manage:true,can_manage_access:true,can_create_ticket:true,notification_counts_api:1};
+   else if(path==='organizations/switch/'){organization=request.postDataJSON().organization;data={ok:true};}
+   else if(path==='notifications/counts/')data={unread:0,sections:{}};
+   else if(path==='tickets/')data=[{id:1,building:1,elevator:1,address:'50 лет Октября, 265',title:'Люди в кабине',status:'NEW',priority:'ENTRAPMENT',assigned_to:1,created_at:new Date().toISOString()},{id:2,building:null,elevator:null,address:'',title:'Забрать плату из ремонта',status:'NEW',priority:'NORMAL',assigned_to:1,created_at:new Date().toISOString()}];
+   else if(path==='buildings/')data=[{id:1,address:'50 лет Октября, 265'}];
+   else if(path==='elevators/')data=[{id:1,building:1,entrance:'2',active:true,factory_number:'TEST-1'}];
+   else if(path==='technicians/')data=[{id:1,full_name:'С. Николаи',active:true,can_receive_tasks:true}];
+   await route.fulfill({contentType:'application/json',body:JSON.stringify(data)});
+  });
+  const origin=process.env.SETTINGS_TEST_ORIGIN||'http://127.0.0.1:5173';
+  const open=async hash=>{await page.goto(origin+'/'+hash);};
+  const appearance=()=>page.getByRole('region',{name:'Личные настройки оформления',exact:true});
+  const fit=async label=>{assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Page overflow '+label);const bad=await page.locator('.appearance-controls').evaluateAll(roots=>roots.flatMap(root=>[...root.querySelectorAll('button,input,select')].filter(e=>e.getClientRects().length).filter(e=>{const b=e.getBoundingClientRect();return b.left< -1||b.right>innerWidth+1;}).map(e=>e.getAttribute('aria-label')||e.textContent)));assert.deepEqual(bad,[],'Controls overflow '+label);};
+  await open('#tickets');await page.locator('.ticket-mobile-address').first().waitFor();
+  assert.equal(await page.title(),'Эверест');assert(!(await page.locator('body').innerText()).includes('Лифт Контроль'));
+  const before=await page.locator('.ticket-mobile-address').first().evaluate(e=>parseFloat(getComputedStyle(e).fontSize));
+  await open('#settings/appearance');await appearance().waitFor();
+  await appearance().getByRole('button',{name:'Тёмная',exact:true}).click();
+  await page.getByRole('button',{name:'Цвет: Синий',exact:true}).click();
+  await page.getByLabel('Шрифт интерфейса',{exact:true}).selectOption('roboto');
+  const slider=page.getByRole('slider',{name:'Размер текста',exact:true});await slider.press('Home');for(let i=0;i<7;i++)await slider.press('ArrowRight');
+  await appearance().getByRole('button',{name:'Компактно',exact:true}).click();await page.getByRole('switch',{name:'Повышенный контраст',exact:true}).check();
+  assert.equal(await page.locator('html').getAttribute('data-theme'),'light','Draft affects only preview');
+  assert.equal(await page.locator('[data-appearance-preview]').evaluate(e=>e.style.getPropertyValue('--ui-font-scale')),'1.25');
+  await page.getByRole('button',{name:'Применить',exact:true}).click();
+  assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
+  assert.equal(await page.locator('html').evaluate(e=>e.style.getPropertyValue('--ui-font-scale')),'1.25');
+  await open('#tickets');await page.locator('.ticket-mobile-address').first().waitFor();
+  const after=await page.locator('.ticket-mobile-address').first().evaluate(e=>parseFloat(getComputedStyle(e).fontSize));assert(Math.abs(after/before-1.25)<.01,'Text size applies to existing ticket rows');
+  await page.reload();await page.locator('.ticket-mobile-address').first().waitFor();assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
+  await page.evaluate(()=>document.fonts.load('16px Roboto','Люди в кабине 123'));assert(await page.evaluate(()=>document.fonts.check('16px Roboto','Люди в кабине 123')));
+  const variants=[{font:'inter',scale:90,density:'compact',mode:'light',color:'#ffffff'},{font:'roboto',scale:140,density:'spacious',mode:'dark',color:'#ffff00'},{font:'pt',scale:140,density:'compact',mode:'light',color:'#2563eb'},{font:'system',scale:125,density:'normal',mode:'auto',color:'#7c3aed'}];
+  for(const variant of variants){
+   await page.evaluate(v=>{const key='workspace.appearance.v1:1:1';localStorage.setItem(key,JSON.stringify({...v,contrast:true}));window.dispatchEvent(new StorageEvent('storage',{key}));},variant);
+   for(const width of [320,390,768,1440,2560]){
+    await page.setViewportSize({width,height:960});await open('#settings/appearance');await appearance().waitFor();await fit(JSON.stringify({...variant,width}));
+    await open('#tickets');await page.getByRole('heading',{name:'Заявки',exact:true}).waitFor();await fit('tickets '+width);
+    if(width===320&&variant.scale===90){await page.locator('html').evaluate(e=>e.classList.add('pwa-fixed-scale'));assert(await page.getByRole('searchbox',{name:'Поиск заявок',exact:true}).evaluate(e=>parseFloat(getComputedStyle(e).fontSize)>=16),'Touch inputs keep 16px minimum at small scale');}
+    if(width===390){const ratios=await page.evaluate(()=>{const rgb=c=>(c.match(/[\d.]+/g)||[]).slice(0,3).map(Number).map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);const lum=c=>rgb(c).reduce((sum,n,i)=>sum+n*[.2126,.7152,.0722][i],0);const ratio=(a,b)=>(Math.max(lum(a),lum(b))+.05)/(Math.min(lum(a),lum(b))+.05);const button=document.querySelector('.tickets-filter-tabs button[aria-pressed=true]'),row=document.querySelector('.ticket-mobile-row.is-entrapment'),meta=row.querySelector('.ticket-mobile-meta');return [ratio(getComputedStyle(button).color,getComputedStyle(button).backgroundColor),ratio(getComputedStyle(meta).color,getComputedStyle(row).backgroundColor)];});assert(ratios.every(v=>v>=4.5),'Rendered controls and emergency metadata contrast '+ratios);}
+    if(width===390&&variant.font==='roboto')await page.screenshot({path:'/tmp/organization-appearance-mobile.png',fullPage:true});
+   }
+  }
+  await page.setViewportSize({width:1440,height:1100});await open('#settings/appearance');await appearance().waitFor();await page.screenshot({path:'/tmp/organization-appearance-desktop.png',fullPage:true});
+  await page.getByRole('combobox',{name:'Организация',exact:true}).selectOption('2');await page.waitForURL('**/?organization=2#home');
+  await page.waitForFunction(()=>document.title.startsWith('Организация с очень'));assert.equal(await page.locator('html').evaluate(e=>e.style.getPropertyValue('--ui-font-scale')),'1','Other organization has separate preferences');
+  assert((await page.locator('link[rel=manifest]').getAttribute('href')).includes('organization=2'));assert.equal(await page.locator('link[rel=manifest]').getAttribute('crossorigin'),'use-credentials');
+  await page.setViewportSize({width:320,height:960});await open('#settings/appearance');await appearance().waitFor();await fit('Long organization name');
+  organization=1;userId=2;await page.reload();await appearance().waitFor();assert.equal(await page.locator('html').evaluate(e=>e.style.getPropertyValue('--ui-font-scale')),'1','Another user cannot inherit saved preferences');
+  userId=1;await page.reload();await appearance().waitFor();assert.equal(await page.locator('html').evaluate(e=>e.style.getPropertyValue('--ui-font-scale')),'1.25');
+  await page.getByRole('button',{name:'Сбросить',exact:true}).click();await page.getByRole('button',{name:'Применить',exact:true}).click();assert.equal(await page.locator('html').getAttribute('data-theme'),'light');assert.equal(await page.locator('html').evaluate(e=>e.style.getPropertyValue('--ui-font-scale')),'1');
+  assert.deepEqual(errors,[]);assert.deepEqual(external,[],'Fonts and UI make no external requests');
+  console.log('PASS appearance: organization name/title/manifest, scoped persistence, preview/apply/reset, real font scaling and self-hosted Cyrillic fonts, light/dark/system, four fonts, 90–140%, density, contrast, 320–2560');
+ }catch(error){if(page&&!page.isClosed())await page.screenshot({path:'/tmp/organization-appearance-failed.png',fullPage:true});throw error;}
+ finally{await browser.close();}
+})().catch(error=>{console.error(error);process.exit(1);});

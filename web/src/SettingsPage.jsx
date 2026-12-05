@@ -11,11 +11,12 @@ import PwaControls from './PwaControls';
 import UpdateControls from './UpdateControls';
 import './settings.css';
 import HomePreferences from './HomePreferences';
+import AppearanceSettings from './AppearanceSettings';
 
 const sections=[
  {id:'profile',title:'Профиль',description:'Ваша учётная запись и выход',icon:UserRound},
  {id:'notifications',title:'Уведомления',description:'Включение, звуки и тихие часы',icon:Bell},
- {id:'appearance',title:'Оформление',description:'Тема и внешний вид',icon:Palette},
+ {id:'appearance',title:'Оформление',description:'Цвета, шрифт, размер текста и плотность',icon:Palette},
  {id:'home',title:'Главная страница',description:'Обновление ленты и частые заявки',icon:House,homeAdmin:true},
  {id:'organizations',title:'Организации',description:'Выбор компании и приглашения',icon:Building2},
  {id:'team',title:'Сотрудники и доступ',description:'Добавление сотрудников и права',icon:Users,manager:true},
@@ -23,7 +24,7 @@ const sections=[
  {id:'diagnostics',title:'Диагностика',description:'Журнал для решения проблем',icon:Activity},
 ];
 function route(){return location.hash.startsWith('#settings/')?location.hash.slice('#settings/'.length).split('/')[0]:'';}
-export default function SettingsPage({user,data,onChanged,theme,onTheme,themes,onNotice,onLogout,onPreviewRole}){
+export default function SettingsPage({user,data,onChanged,appearance,onAppearance,onNotice,onLogout,onPreviewRole}){
  const visible=sections.filter(section=>(!section.manager||user.can_manage_access)&&(!section.homeAdmin||user.can_configure_home===true));
  const resolve=id=>visible.some(section=>section.id===id)?id:'profile';
  const [active,setActive]=useState(()=>resolve(route())),[detail,setDetail]=useState(()=>!!route());
@@ -68,11 +69,11 @@ export default function SettingsPage({user,data,onChanged,theme,onTheme,themes,o
      </>)}
      {panel('notifications',<><PushControls user={user}/><SoundControls user={user}/><NotificationPreferences key={user.organization_id} user={user}/></>)}
      {user.can_configure_home===true&&panel('home',<HomePreferences key={user.organization_id} user={user}/>)}
-     {panel('appearance',<div className="setting-row"><div><h2>Тема оформления</h2><p>Выбор сохраняется на этом устройстве и действует во всех разделах панели.</p><label className="field settings-theme-field">Тема оформления<select aria-label="Тема оформления" value={theme} onChange={e=>onTheme(e.target.value)}>{Object.entries(themes).map(([id,title])=><option key={id} value={id}>{title}</option>)}</select></label><div className="settings-theme-preview" aria-hidden="true"><div/><span><b>Так выглядит ваша тема</b><small>Карточки, поля и кнопки используют единое оформление</small></span><span className="settings-theme-pill">Пример</span></div></div></div>)}
+     {panel('appearance',<AppearanceSettings user={user} value={appearance} onSave={onAppearance} onNotice={onNotice}/>)}
      {panel('organizations',<OrganizationControls section="organizations" user={user} data={data} onChanged={onChanged}/>)}
      {user.can_manage_access&&panel('team',<><OrganizationControls section="team" user={user} data={data} onChanged={onChanged}/>{!PREVIEW&&user.is_superuser&&<div className="setting-row"><div><h2>Расширенное управление доступом</h2><p>Служебное управление учётными записями владельцем сервера.</p><a className="button" href="/admin/auth/user/"><ShieldCheck size={17}/>Управление доступом</a></div></div>}</>)}
-     {panel('application',<><PwaControls/><UpdateControls user={user}/></>)}
-     {panel('diagnostics',<div className="setting-row"><div><h2>Диагностические логи</h2><p>При проблеме скачайте журнал и передайте его для разбора. В журнале — до 200 событий текущего сеанса, без паролей, фотографий и текста сообщений.</p><div className="settings-diagnostic-info"><Activity size={20}/><span>Лифт Контроль · {version}<small>{PREVIEW?'Демонстрационный режим':'Веб-панель и PWA'}</small></span></div><div className="actions"><button onClick={()=>download('LiftControl-diagnostics.json',JSON.stringify({version,preview:PREVIEW,events:diagnosticEvents},null,2))}><Download size={17}/>Скачать</button><button onClick={copyLogs}><Copy size={17}/>Копировать</button></div></div></div>)}
+     {panel('application',<><PwaControls user={user}/><UpdateControls user={user}/></>)}
+     {panel('diagnostics',<div className="setting-row"><div><h2>Диагностические логи</h2><p>При проблеме скачайте журнал и передайте его для разбора. В журнале — до 200 событий текущего сеанса, без паролей, фотографий и текста сообщений.</p><div className="settings-diagnostic-info"><Activity size={20}/><span>{user.organization} · {version}<small>{PREVIEW?'Демонстрационный режим':'Веб-панель и PWA'}</small></span></div><div className="actions"><button onClick={()=>download('diagnostics.json',JSON.stringify({version,preview:PREVIEW,events:diagnosticEvents},null,2))}><Download size={17}/>Скачать</button><button onClick={copyLogs}><Copy size={17}/>Копировать</button></div></div></div>)}
     </div>
    </div>
   </div>

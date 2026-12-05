@@ -191,5 +191,5 @@ jobs:
           set -euo pipefail
           archive="LiftControl-v$RELEASE_VERSION-update.zip"
           tag="v$RELEASE_VERSION"
-          gh release create "$tag" "$archive" "$archive.sha256" "$archive.intoto.jsonl" --target "$GITHUB_SHA" --draft --title "LiftControl $RELEASE_VERSION — PWA" --notes "Сервер и PWA. Проверенный пакет с подписанной аттестацией. APK заморожен. Перед включением автообновлений проверьте на стенде."
+          gh release create "$tag" "$archive" "$archive.sha256" "$archive.intoto.jsonl" --target "$GITHUB_SHA" --draft --title "Рабочая панель $RELEASE_VERSION — сервер и PWA" --notes "Сервер и PWA. Проверенный пакет с подписанной аттестацией. APK заморожен. Перед включением автообновлений проверьте на стенде."
           gh release edit "$tag" --draft=false --latest

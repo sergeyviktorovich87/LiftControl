@@ -1,0 +1,27 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {normalizeAppearance,readAppearance,appearanceKey,appearanceVariables,contrastRatio,PALETTES} from '../src/appearance.js';
+test('untrusted stored preferences cannot inject CSS or exceed readable scale bounds',()=>{
+ const value=normalizeAppearance({mode:'url(https://attacker)',color:'#fff;background:red',font:'url(https://attacker)',scale:10000,density:'tiny',contrast:'true'});
+ assert.deepEqual(value,{mode:'light',color:'#237651',font:'system',scale:140,density:'normal',contrast:false});
+ assert.equal(normalizeAppearance({scale:NaN}).scale,100);assert.equal(normalizeAppearance({scale:1}).scale,90);
+});
+test('preferences are separate for accounts and organizations and tolerate blocked storage',()=>{
+ const user={id:1,organization_id:2},values=new Map([[appearanceKey(user),JSON.stringify({font:'pt',scale:125})]]),storage={getItem:key=>values.get(key)||null};
+ assert.equal(readAppearance(user,storage).font,'pt');assert.equal(readAppearance({id:2,organization_id:2},storage).scale,100);assert.equal(readAppearance({id:1,organization_id:3},storage).font,'system');
+ assert.equal(readAppearance(user,{getItem(){throw Error('blocked');}}).scale,100);
+ values.set(appearanceKey(user),'malformed');assert.equal(readAppearance(user,storage).scale,100);
+});
+test('legacy themes migrate without losing the prior color or dark choice',()=>{
+ const storage={getItem:key=>key==='liftcontrol-theme'?'graphite':null};
+ assert.equal(readAppearance({id:1,organization_id:1},storage).mode,'dark');
+ assert.equal(readAppearance({id:1,organization_id:1},storage).color,'#475569');
+});
+test('custom colors retain readable buttons and links in light and dark modes',()=>{
+ for(const color of [...PALETTES.map(x=>x[0]),'#ffffff','#000000','#ffff00','#00ffff'])for(const mode of ['light','dark']){
+  const vars=appearanceVariables({color,mode,scale:140,contrast:true});
+  assert(contrastRatio(vars['--ui-accent'],'#ffffff')>=4.5);
+  assert(contrastRatio(vars['--green'],vars['--surface'])>=4.5);
+ }
+ assert.equal(appearanceVariables({mode:'auto'},true).colorScheme,'dark');
+});

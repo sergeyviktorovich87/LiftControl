@@ -136,7 +136,7 @@ def export(request,pk):
         canvas.drawRightString(800,20,'Страница '+str(doc.page))
     SimpleDocTemplate(output,pagesize=landscape(A4),leftMargin=30,rightMargin=30,topMargin=30,bottomMargin=35).build(content,onFirstPage=footer,onLaterPages=footer)
     result = HttpResponse(output.getvalue(),content_type='application/pdf')
-    result['Content-Disposition']=f'attachment; filename="LiftControl-mechanic-{worker.pk}-lifts.pdf"'
+    result['Content-Disposition']=f'attachment; filename="mechanic-{worker.pk}-lifts.pdf"'
     result['Cache-Control']='private, no-store'
     return result
 

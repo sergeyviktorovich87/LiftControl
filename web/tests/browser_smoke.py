@@ -99,7 +99,8 @@ async def field_check(page,name,company,output):
         await expect(page.get_by_text('Категории уведомлений',exact=True)).to_have_count(0)
         if name=='owner-phone':
             await page.goto(f'http://127.0.0.1:18081/?organization={company}#settings/appearance')
-            await page.get_by_label('Тема оформления', exact=True).select_option('dark')
+            await page.get_by_role('button', name='Тёмная', exact=True).click()
+            await page.get_by_role('button', name='Применить', exact=True).click()
     await page.get_by_role('button',name='Открыть чат',exact=True).click()
     await page.get_by_role('heading',name='Чат',exact=True).wait_for()
     await page.get_by_role('textbox',name='Сообщение',exact=True).fill('Фото и видео '+name)

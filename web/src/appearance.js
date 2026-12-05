@@ -1,0 +1,28 @@
+export const DEFAULT_APPEARANCE=Object.freeze({mode:'light',color:'#237651',font:'system',scale:100,density:'normal',contrast:false});
+export const FONT_FAMILIES={system:'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif',inter:'Inter, Arial, sans-serif',roboto:'Roboto, Arial, sans-serif',pt:'"PT Sans", Arial, sans-serif'};
+export const PALETTES=[['#237651','Зелёный'],['#2563eb','Синий'],['#0f766e','Бирюзовый'],['#7c3aed','Фиолетовый'],['#475569','Графитовый'],['#b45309','Янтарный']];
+export function normalizeAppearance(input){
+ const v=input&&typeof input==='object'&&!Array.isArray(input)?input:{};
+ return {mode:['light','dark','auto'].includes(v.mode)?v.mode:'light',color:typeof v.color==='string'&&/^#[\da-f]{6}$/i.test(v.color)?v.color.toLowerCase():DEFAULT_APPEARANCE.color,font:Object.hasOwn(FONT_FAMILIES,v.font)?v.font:'system',scale:typeof v.scale==='number'&&Number.isFinite(v.scale)?Math.max(90,Math.min(140,Math.round(v.scale))):100,density:['compact','normal','spacious'].includes(v.density)?v.density:'normal',contrast:v.contrast===true};
+}
+export function appearanceKey(user){return user?.id&&user?.organization_id?`workspace.appearance.v1:${user.id}:${user.organization_id}`:null;}
+export function readAppearance(user,storage){
+ if(!appearanceKey(user))return {...DEFAULT_APPEARANCE};
+ try{
+  const saved=storage.getItem(appearanceKey(user));if(saved)return normalizeAppearance(JSON.parse(saved));
+  const old=storage.getItem('liftcontrol-theme');
+  const legacy={blue:'#28589d',green:'#2b6c33',purple:'#6e4199',graphite:'#475569'};
+  return normalizeAppearance({mode:old==='graphite'||old==='dark'?'dark':old==='auto'?'auto':'light',color:legacy[old]||DEFAULT_APPEARANCE.color});
+ }catch{return {...DEFAULT_APPEARANCE};}
+}
+const rgb=hex=>[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16));
+const hex=channels=>'#'+channels.map(n=>Math.round(n).toString(16).padStart(2,'0')).join('');
+const mix=(a,b,ratio)=>hex(rgb(a).map((n,i)=>n*(1-ratio)+rgb(b)[i]*ratio));
+const luminance=color=>rgb(color).map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((sum,n,i)=>sum+n*[.2126,.7152,.0722][i],0);
+export const contrastRatio=(a,b)=>(Math.max(luminance(a),luminance(b))+.05)/(Math.min(luminance(a),luminance(b))+.05);
+function legible(color,background,towards){for(let i=0;i<=100;i++){const candidate=mix(color,towards,i/100);if(contrastRatio(candidate,background)>=4.5)return candidate;}return towards;}
+export function appearanceVariables(input,systemDark=false){
+ const v=normalizeAppearance(input),dark=v.mode==='dark'||v.mode==='auto'&&systemDark;
+ const surface=dark?'#1a242e':'#ffffff',text=dark?'#f1f5f9':'#24362f';
+ return {'--ui-font-family':FONT_FAMILIES[v.font],'--ui-font-scale':String(v.scale/100),'--ui-density':String({compact:.85,normal:1,spacious:1.15}[v.density]),'--ui-accent':legible(v.color,'#ffffff','#000000'),'--ui-accent-text':'#ffffff','--bg':dark?'#111820':'#f2f5f3','--surface':surface,'--soft':dark?'#202d39':'#f7f9f8','--text':text,'--muted':dark?(v.contrast?'#e0e8f0':'#b4c3ce'):(v.contrast?'#34463d':'#54665c'),'--line':dark?(v.contrast?'#8ba2b4':'#3d4e5e'):(v.contrast?'#74877b':'#d7e1da'),'--green':legible(v.color,surface,dark?'#ffffff':'#000000'),'--pale':mix(surface,v.color,dark?.18:.09),'--side':mix('#0c1924',v.color,.22),'colorScheme':dark?'dark':'light'};
+}
