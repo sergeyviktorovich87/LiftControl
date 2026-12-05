@@ -131,7 +131,7 @@ def create_ticket(user, validated, *, offline_at=None):
     selected = validated.pop('assigned_to', None)
     from .models import Building
     building = validated.get('building') or (lift.building if lift else None)
-    if not building or not Building.objects.select_for_update().filter(pk=building.pk, organization=org(user),deleted_at__isnull=True).exists():
+    if building and not Building.objects.select_for_update().filter(pk=building.pk, organization=org(user),deleted_at__isnull=True).exists():
         raise ValidationError({'building': 'Выберите дом своей организации.'})
     if lift and lift.building_id != building.pk:
         raise ValidationError({'elevator': 'Лифт находится в другом доме.'})
@@ -393,7 +393,7 @@ def enqueue_comment_receipts(comment, *, push=True):
 
 
 def can_identify_lift(user, ticket):
-    return bool(not ticket.elevator_id and ticket.status in (Ticket.Status.NEW, Ticket.Status.IN_PROGRESS, Ticket.Status.STOPPED, Ticket.Status.LONG_REPAIR)
+    return bool(ticket.building_id and not ticket.elevator_id and ticket.status in (Ticket.Status.NEW, Ticket.Status.IN_PROGRESS, Ticket.Status.STOPPED, Ticket.Status.LONG_REPAIR)
                 and (can_assign_ticket(user) or can_finish_ticket(user, ticket)))
 
 

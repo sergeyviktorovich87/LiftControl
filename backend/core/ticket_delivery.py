@@ -27,6 +27,14 @@ def track_dispatch(event, recipients):
     members = recipients.filter(role='MECHANIC')
     if responsible:
         members = members.filter(technician_id=responsible)
+    else:
+        # Observers receive the alert, but only the duty team owes delivery
+        # confirmation for an unassigned ticket.
+        from .models import DutyShift
+        now = timezone.now()
+        members = members.filter(technician_id__in=DutyShift.objects.filter(
+            organization=ticket.organization, start__lte=now, end__gt=now,
+        ).values('technician_id'))
     TicketDeliveryReceipt.objects.filter(ticket=ticket, warn_after__isnull=False).update(warn_after=None)
     responsible_users = set(members.values_list('user_id', flat=True))
     pending = responsible_users - {event.actor_id} if responsible_users else {None}

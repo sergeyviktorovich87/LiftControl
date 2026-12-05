@@ -69,7 +69,7 @@ function DailyHome({user,data,onOpen,onCreate,onRefresh,onAll,onLift}){
       const lift=data.elevators.find(row=>row.id===ticket.elevator),urgent=ticket.priority==='ENTRAPMENT'&&openTicket(ticket),step=mine?nextTicketStep(ticket):'';
       return <button type="button" className={'home-ticket daily-ticket'+(urgent?' daily-critical':'')} key={ticket.id} onClick={()=>onOpen(ticket)}>
        <time dateTime={ticket.created_at}>{new Date(ticket.created_at).toLocaleString('ru-RU',{timeZone:zone,...(view!=='today'?{day:'2-digit',month:'2-digit'}:{}),hour:'2-digit',minute:'2-digit'})}</time>
-       <span className="daily-address"><b>{ticket.address||'Адрес не указан'}</b><small>№{ticket.id} · {lift?entranceLabel(lift):ticket.elevator_label||'Лифт не уточнён'}</small></span>
+       <span className="daily-address"><b>{ticket.address||'Без адреса'}</b><small>№{ticket.id} · {lift?entranceLabel(lift):ticket.building||ticket.address?ticket.elevator_label||'Лифт не уточнён':'Без привязки к лифту'}</small></span>
        <span className="daily-problem">{urgent&&<span className="home-urgent">Застревание</span>}{ticket.title}{step&&<small className="home-next-step">{step}</small>}</span>
        <span className="daily-person">{ticket.technician_name||'Не назначен'}</span><Badge value={ticket.status}/><ChevronRight size={16}/>
       </button>;

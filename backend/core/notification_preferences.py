@@ -24,24 +24,13 @@ def ticket_recipients(ticket, kind):
     ).exclude(role='ADJUSTER').exclude(
         role='MECHANIC', technician__isnull=True,
     ).exclude(role='MECHANIC', technician__active=False)
-    responsible = ticket.responsible_id
-    eligible = Q(role__in=('ADMIN', 'DIRECTOR', 'DISPATCHER'))
-    if responsible:
-        eligible |= Q(role='MECHANIC', technician_id=responsible)
-    # Keep the lift's mechanic informed even when the duty mechanic is the executor.
-    if ticket.priority == 'ENTRAPMENT' and ticket.elevator_id and ticket.elevator.assigned_technician_id:
-        eligible |= Q(role='MECHANIC', technician_id=ticket.elevator.assigned_technician_id)
-    if ticket.priority == 'ENTRAPMENT' and kind in NEW_TICKET_EVENTS:
-        eligible |= Q(role='MECHANIC')
-    if ticket.priority in ('HIGH', 'EMERGENCY', 'ENTRAPMENT') or not responsible:
-        now = timezone.now()
-        on_duty = DutyShift.objects.filter(
-            organization=ticket.organization, start__lte=now, end__gt=now,
-        ).values('technician_id')
-        eligible |= Q(role='MECHANIC', technician_id__in=on_duty)
-    if kind in NEW_TICKET_EVENTS and responsible and ticket.priority in ('LOW', 'NORMAL'):
-        eligible = Q(role='MECHANIC', technician_id=responsible)
-    return members.filter(eligible)
+    # Every active mechanic can follow the organization's ticket queue. Personal
+    # category/only-mine/quiet-hour choices are checked again by each transport.
+    # Reject corrupt cross-tenant technician links as well as inactive accounts.
+    return members.filter(
+        Q(role__in=('ADMIN', 'DIRECTOR', 'DISPATCHER'))
+        | Q(role='MECHANIC', technician__organization_id=ticket.organization_id)
+    ).distinct()
 
 
 def category(priority, kind='created'):
