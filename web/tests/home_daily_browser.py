@@ -69,7 +69,9 @@ async def verify(company,sessions):
                 page.on('requestfailed',lambda request:settings_events.append(('failed',request.url,request.failure)))
                 async def settings_response(response):
                     if '/api/home/settings/' in response.url:
-                        try:settings_events.append(('response',response.status,await response.text()))
+                        try:
+                            settings_events.append(('headers',response.status))
+                            settings_events.append(('response',response.status,await response.text()))
                         except Exception as error:settings_events.append(('response-error',str(error)))
                 page.on('response',settings_response)
                 await page.goto(f'{ORIGIN}/?organization={company}#settings')
@@ -81,7 +83,8 @@ async def verify(company,sessions):
                     try:await expect(page.locator('.home-preferences')).to_be_visible()
                     except Exception:
                         print(engine_name,role,'settings diagnostics',settings_events,flush=True)
-                        await page.screenshot(path=f'/tmp/lift-home-daily-settings-failure-{engine_name}.png',full_page=True)
+                        try:await page.screenshot(path=f'/tmp/lift-home-daily-settings-failure-{engine_name}.png',full_page=True,timeout=3000)
+                        except Exception:pass
                         raise
                     interval=page.get_by_role('spinbutton',name='Обновлять ленту каждые',exact=True)
                     await interval.fill('60')
