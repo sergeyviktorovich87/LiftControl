@@ -63,14 +63,26 @@ async def verify(company,sessions):
             for index,role in enumerate(('ADMIN','MECHANIC','DIRECTOR')):
                 context=await browser.new_context(viewport={'width':390,'height':920})
                 await context.add_cookies([{'name':'sessionid','value':sessions[index],'url':ORIGIN}])
-                page=await context.new_page()
+                page=await context.new_page();settings_events=[]
+                page.on('pageerror',lambda error:settings_events.append(('pageerror',str(error))))
+                page.on('console',lambda message:settings_events.append(('console',message.type,message.text)) if message.type=='error' else None)
+                page.on('requestfailed',lambda request:settings_events.append(('failed',request.url,request.failure)))
+                async def settings_response(response):
+                    if '/api/home/settings/' in response.url:
+                        try:settings_events.append(('response',response.status,await response.text()))
+                        except Exception as error:settings_events.append(('response-error',str(error)))
+                page.on('response',settings_response)
                 await page.goto(f'{ORIGIN}/?organization={company}#settings')
                 await expect(page.get_by_role('heading',name='Настройки',exact=True)).to_be_visible()
                 button=page.get_by_role('button',name='Главная страница',exact=False)
                 if role=='ADMIN':
                     await button.click()
                     await expect(page).to_have_url(f'{ORIGIN}/?organization={company}#settings/home')
-                    await expect(page.locator('.home-preferences')).to_be_visible()
+                    try:await expect(page.locator('.home-preferences')).to_be_visible()
+                    except Exception:
+                        print(engine_name,role,'settings diagnostics',settings_events,flush=True)
+                        await page.screenshot(path=f'/tmp/lift-home-daily-settings-failure-{engine_name}.png',full_page=True)
+                        raise
                     interval=page.get_by_role('spinbutton',name='Обновлять ленту каждые',exact=True)
                     await interval.fill('60')
                     await page.get_by_label('Количество заявок по одному лифту',exact=True).fill('10')
