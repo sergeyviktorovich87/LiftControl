@@ -223,8 +223,6 @@ class TicketSerializer(TenantSerializer):
             if building and building.pk != lift.building_id:
                 raise serializers.ValidationError({'elevator': 'Лифт находится в другом доме.'})
             attrs['building'] = lift.building
-        elif not building:
-            raise serializers.ValidationError({'building': 'Выберите адрес дома.'})
         return attrs
 
 

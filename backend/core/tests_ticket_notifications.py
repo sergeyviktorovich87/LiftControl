@@ -58,3 +58,64 @@ class TicketNotificationRulesTests(TestCase):
         ticket=self.ticket();other=self.user('other-worker','MECHANIC',None);self.client.force_authenticate(other)
         response=self.client.post(f'/api/tickets/{ticket.pk}/change-type/',{'priority':'HIGH','reason':'Изменение чужой заявки'},format='json')
         self.assertIn(response.status_code,(403,404))
+
+    def test_team_notifications_respect_preferences_on_web_and_native(self):
+        from unittest.mock import patch
+        from .models import Technician,PushSubscription,NotificationPreference,MobileSession,NativePushDevice,NativePushDelivery
+        from .native_push import valid_recipient
+        from .push_notifications import deliver_one
+        peer=self.user('peer','MECHANIC',Technician.objects.create(full_name='Коллега'))
+        subscription=PushSubscription.objects.create(organization=self.company,user=peer,
+            endpoint='https://fcm.googleapis.com/fcm/send/peer',p256dh='key',auth='auth')
+        session=MobileSession.objects.create(user=peer,token_hash='b'*64,
+            password_stamp=peer.get_session_auth_hash(),device_name='Android',
+            expires_at=timezone.now()+timedelta(days=1))
+        NativePushDevice.objects.create(session=session,token='peer-device-token-123456789')
+        ticket=self.ticket()
+        row=PushDelivery.objects.get(ticket=ticket,subscription=subscription)
+        native=NativePushDelivery.objects.get(ticket=ticket,device__session=session)
+        self.assertTrue(NotificationInbox.objects.filter(user=peer,target_type='ticket',target_id=ticket.pk).exists())
+        self.assertFalse(TicketDeliveryReceipt.objects.filter(ticket=ticket,recipient=peer).exists())
+        with patch('pywebpush.webpush') as send:
+            self.assertEqual(deliver_one(row,self.config),'SENT');send.assert_called_once()
+        self.assertTrue(valid_recipient(native))
+        preference=NotificationPreference.objects.create(organization=self.company,user=peer,ordinary=False)
+        with patch('pywebpush.webpush') as send:
+            self.assertEqual(deliver_one(row,self.config),'DISABLED');send.assert_not_called()
+        self.assertFalse(valid_recipient(native))
+        preference.ordinary=True;preference.only_mine=True;preference.save()
+        self.assertFalse(valid_recipient(native))
+        preference.only_mine=False;preference.muted_weekdays=list(range(7));preference.save()
+        self.assertFalse(valid_recipient(native))
+        preference.muted_weekdays=[];preference.save()
+        self.assertTrue(valid_recipient(native))
+        from .models import Membership
+        Membership.objects.filter(user=peer).update(active=False)
+        with patch('pywebpush.webpush') as send:
+            self.assertEqual(deliver_one(row,self.config),'DISABLED');send.assert_not_called()
+        self.assertFalse(valid_recipient(native))
+
+    def test_team_recipient_scope_excludes_foreign_inactive_and_adjusters(self):
+        from .models import Membership,Technician,Organization
+        from .notification_preferences import ticket_recipients
+        good=self.user('good','MECHANIC',Technician.objects.create(full_name='Активный'))
+        inactive=self.user('inactive','MECHANIC',Technician.objects.create(full_name='Уволенный',active=False))
+        adjuster=self.user('adjuster','ADJUSTER')
+        other=Organization.objects.create(name='Чужая организация')
+        corrupt=self.user('bad-link','MECHANIC',Technician.objects.create(organization=other,full_name='Чужой'))
+        foreign=self.user('foreign','MECHANIC',Technician.objects.create(organization=other,full_name='Чужой коллега'))
+        Membership.objects.filter(user=foreign).update(organization=other)
+        ticket=self.ticket()
+        for kind in ('created','accepted','completed','commented'):
+            users=set(ticket_recipients(ticket,kind).values_list('user_id',flat=True))
+            self.assertTrue({self.admin.pk,self.worker.pk,good.pk}<=users)
+            self.assertTrue(users.isdisjoint({inactive.pk,adjuster.pk,corrupt.pk,foreign.pk}))
+
+    def test_unassigned_team_alert_does_not_expect_receipts_from_observers(self):
+        from .models import Technician
+        peer=self.user('observer','MECHANIC',Technician.objects.create(full_name='Наблюдатель'))
+        result=self.client.post('/api/tickets/',{'title':'Общая заявка без адреса'},format='json')
+        self.assertEqual(result.status_code,201,result.data)
+        ticket=Ticket.objects.get(pk=result.data['id'])
+        self.assertTrue(NotificationInbox.objects.filter(user=peer,target_id=ticket.pk,target_type='ticket').exists())
+        self.assertIsNone(TicketDeliveryReceipt.objects.get(ticket=ticket).recipient_id)

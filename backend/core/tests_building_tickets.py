@@ -64,11 +64,42 @@ class BuildingTicketTests(TestCase):
         self.assertEqual(TicketComment.objects.filter(ticket_id=pk).count(),1)
         self.assertEqual(TicketEvent.objects.filter(ticket_id=pk,action='lift_identified').count(),1)
         self.assertEqual(self.post(f'tickets/{pk}/identify-lift/',{'elevator':self.lift.pk}).status_code,403)
-    def test_address_required_and_tenant_and_building_lift_match_enforced(self):
-        for payload in [{'title':'Нет адреса'},{'building':self.foreign.pk,'title':'Чужой дом'}, {'building':self.home.pk,'elevator':self.wrong.pk,'title':'Не тот дом'}]:
+    def test_optional_address_still_enforces_tenant_and_building_lift_match(self):
+        for payload in [{'building':self.foreign.pk,'title':'Чужой дом'}, {'building':self.home.pk,'elevator':self.wrong.pk,'title':'Не тот дом'}, {'elevator':self.foreignlift.pk,'title':'Чужой лифт'}]:
             response=self.post('tickets/',payload);self.assertEqual(response.status_code,400,response.data)
         legacy=self.post('tickets/',{'elevator':self.lift.pk,'title':'Старый клиент'})
         self.assertEqual(legacy.status_code,201,legacy.data);self.assertEqual(legacy.data['building'],self.home.pk)
+
+    def test_addressless_ticket_is_visible_to_team_but_only_executor_can_work(self):
+        response=self.post('tickets/',{'building':None,'elevator':None,'title':'Забрать плату','assigned_to':self.worker.pk})
+        self.assertEqual(response.status_code,201,response.data)
+        pk=response.data['id']
+        self.assertIsNone(response.data['building']);self.assertIsNone(response.data['elevator'])
+        self.assertEqual(response.data['address'],'');self.assertFalse(response.data['can_identify_lift'])
+        row=Ticket.objects.get(pk=pk)
+        from .notification_content import ticket_text
+        self.assertIn('Без адреса',ticket_text(row.events.get(action='created')))
+        self.client.force_authenticate(self.stranger)
+        listed=self.client.get('/api/tickets/')
+        self.assertIn(pk,[item['id'] for item in listed.data])
+        self.assertEqual(self.post(f'tickets/{pk}/accept/',{}).status_code,403)
+        self.client.force_authenticate(self.mechanic)
+        self.assertEqual(self.post(f'tickets/{pk}/accept/',{}).status_code,200)
+        self.assertEqual(self.post(f'tickets/{pk}/complete/',{'work_description':'Плата получена'}).status_code,200)
+        self.assertFalse(Ticket.objects.get(pk=pk).building_id)
+
+    def test_addressless_sync_replays_once_and_does_not_create_fake_objects(self):
+        command={'id':str(uuid.uuid4()),'type':'create','occurred_at':timezone.now().isoformat(),
+                 'body':{'building':None,'elevator':None,'title':'Без адреса','assigned_to':self.worker.pk}}
+        before=(Building.objects.count(),Elevator.objects.count())
+        first=self.post('mobile/sync/',command);self.assertEqual(first.status_code,201,first.data)
+        again=self.post('mobile/sync/',command);self.assertEqual(again.status_code,200,again.data)
+        self.assertTrue(again.data['replayed']);self.assertEqual(Ticket.objects.count(),1)
+        self.assertEqual(first.data['ticket']['id'],again.data['ticket']['id'])
+        self.assertEqual(before,(Building.objects.count(),Elevator.objects.count()))
+        self.client.force_authenticate(self.stranger)
+        command['id']=str(uuid.uuid4())
+        self.assertEqual(self.post('mobile/sync/',command).status_code,403)
     def test_same_operation_replays_house_creation_and_author_can_attach_photo(self):
         self.duty();self.client.force_authenticate(self.mechanic)
         command={'id':str(uuid.uuid4()),'type':'create','occurred_at':timezone.now().isoformat(),'body':{'building':self.home.pk,'elevator':None,'title':'На дом'}}
