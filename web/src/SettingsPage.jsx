@@ -27,9 +27,11 @@ export default function SettingsPage({user,data,onChanged,theme,onTheme,themes,o
  const visible=sections.filter(section=>(!section.manager||user.can_manage_access)&&(!section.homeAdmin||user.can_configure_home===true));
  const resolve=id=>visible.some(section=>section.id===id)?id:'profile';
  const [active,setActive]=useState(()=>resolve(route())),[detail,setDetail]=useState(()=>!!route());
+ const [visited,setVisited]=useState(()=>new Set([resolve(route())]));
+ const visit=id=>setVisited(old=>old.has(id)?old:new Set([...old,id]));
  const heading=useRef(),navigation=useRef(),initial=useRef(true);
  useEffect(()=>{
-  const change=()=>{setActive(resolve(route()));setDetail(!!route());};
+  const change=()=>{const id=resolve(route());visit(id);setActive(id);setDetail(!!route());};
   change();
   window.addEventListener('hashchange',change);window.addEventListener('popstate',change);
   return()=>{window.removeEventListener('hashchange',change);window.removeEventListener('popstate',change);};
@@ -40,13 +42,13 @@ export default function SettingsPage({user,data,onChanged,theme,onTheme,themes,o
   else navigation.current?.querySelector('[aria-current=page]')?.focus({preventScroll:true});
   window.scrollTo({top:0});
  },[active,detail]);
- const choose=id=>{setActive(resolve(id));setDetail(true);location.hash='settings/'+id;record('settings','section',id);};
+ const choose=id=>{visit(resolve(id));setActive(resolve(id));setDetail(true);location.hash='settings/'+id;record('settings','section',id);};
  const current=visible.find(section=>section.id===active)||visible[0];
  const copyLogs=async()=>{
   try{await navigator.clipboard.writeText(JSON.stringify({version,events:diagnosticEvents},null,2));onNotice('Логи скопированы');}
   catch{onNotice('Не удалось скопировать. Используйте «Скачать».');}
  };
- const panel=(id,children)=>id===active&&<section key={id} className="settings-section" aria-label={sections.find(section=>section.id===id).title}>{children}</section>;
+ const panel=(id,children)=>(visited.has(id)||id===active)&&<section key={id} hidden={id!==active} className="settings-section" aria-label={sections.find(section=>section.id===id).title}>{children}</section>;
  return <div className={'settings-page '+(detail?'settings-detail':'')}>
   <header className="settings-heading"><div><span className="eyebrow">РАБОЧЕЕ ПРОСТРАНСТВО</span><h1>Настройки</h1><p>Личные параметры, работа команды и приложение</p></div><span className="settings-version">Версия {version}</span></header>
   <div className="settings-layout">
@@ -65,7 +67,7 @@ export default function SettingsPage({user,data,onChanged,theme,onTheme,themes,o
       <div className="setting-row"><div className="settings-account-exit"><div><h2>{PREVIEW?'Предпросмотр':'Вход в систему'}</h2><p>{PREVIEW?'Вы работаете с демонстрационными данными.':'Выход завершит текущий сеанс на этом устройстве.'}</p></div>{!PREVIEW&&<button className="danger" onClick={onLogout}><LogOut size={17}/>Выйти</button>}</div></div>
      </>)}
      {panel('notifications',<><PushControls user={user}/><SoundControls user={user}/><NotificationPreferences key={user.organization_id} user={user}/></>)}
-     {user.can_configure_home===true&&active==='home'&&panel('home',<HomePreferences key={user.organization_id} user={user}/>)}
+     {user.can_configure_home===true&&panel('home',<HomePreferences key={user.organization_id} user={user}/>)}
      {panel('appearance',<div className="setting-row"><div><h2>Тема оформления</h2><p>Выбор сохраняется на этом устройстве и действует во всех разделах панели.</p><label className="field settings-theme-field">Тема оформления<select aria-label="Тема оформления" value={theme} onChange={e=>onTheme(e.target.value)}>{Object.entries(themes).map(([id,title])=><option key={id} value={id}>{title}</option>)}</select></label><div className="settings-theme-preview" aria-hidden="true"><div/><span><b>Так выглядит ваша тема</b><small>Карточки, поля и кнопки используют единое оформление</small></span><span className="settings-theme-pill">Пример</span></div></div></div>)}
      {panel('organizations',<OrganizationControls section="organizations" user={user} data={data} onChanged={onChanged}/>)}
      {user.can_manage_access&&panel('team',<><OrganizationControls section="team" user={user} data={data} onChanged={onChanged}/>{!PREVIEW&&user.is_superuser&&<div className="setting-row"><div><h2>Расширенное управление доступом</h2><p>Служебное управление учётными записями владельцем сервера.</p><a className="button" href="/admin/auth/user/"><ShieldCheck size={17}/>Управление доступом</a></div></div>}</>)}
