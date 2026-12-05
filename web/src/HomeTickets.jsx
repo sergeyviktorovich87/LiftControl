@@ -48,6 +48,7 @@ function DailyHome({user,data,onOpen,onCreate,onRefresh,onAll,onLift}){
  const choose=next=>{setFilter(next);setPage(1);};
  const resetView=next=>{setView(next);setFilter('all');setMine(false);setQuery('');setSearch('');setPage(1);};
  const switchView=next=>{if(next==='today'&&view!=='today'&&backNavigation.back())return;resetView(next);};
+ useEffect(()=>{const home=()=>resetView('today');window.addEventListener('liftcontrol-home-requested',home);return()=>window.removeEventListener('liftcontrol-home-requested',home);},[]);
  const refresh=()=>{load();onRefresh?.();};
  const title=view==='older'?'Ранее незакрытые заявки':view==='alarms'?'Открытые застревания':'Заявки за сегодня';
  return <section className="home-workspace home-daily">{view!=='today'&&<FeedBackLayer onBack={()=>resetView('today')}/>}<DutyAssignmentBanner user={user}/>

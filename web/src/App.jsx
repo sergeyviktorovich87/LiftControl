@@ -156,7 +156,7 @@ export default function App(){
    if(ticket){openedTicket.current=id;setPage('tickets');setModal({type:'tickets',item:ticket});}
  },[data.tickets,loading]);
  useEffect(()=>{if(!notice)return;const timer=setTimeout(()=>setNotice(''),6500);return()=>clearTimeout(timer);},[notice]);
- const go=p=>{backNavigation.clear();if(pageFromHash()!==p)history.pushState({lcPage:true},'','#'+p);setPage(p);setMenu(false);setSearch('');setModal(null);window.scrollTo({top:0});};
+ const go=p=>{backNavigation.clear();if(p==='home')window.dispatchEvent(new Event('liftcontrol-home-requested'));if(pageFromHash()!==p)history.pushState({lcPage:true},'','#'+p);setPage(p);setMenu(false);setSearch('');setModal(null);window.scrollTo({top:0});};
  const pageBack=()=>{
   if(backNavigation.back())return;
   if(history.state?.lcPage||history.state?.commissioning||history.state?.mechanicsAssign)history.back();

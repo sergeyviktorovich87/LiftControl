@@ -40,7 +40,7 @@ export default function SettingsPage({user,data,onChanged,theme,onTheme,themes,o
   else navigation.current?.querySelector('[aria-current=page]')?.focus({preventScroll:true});
   window.scrollTo({top:0});
  },[active,detail]);
- const choose=id=>{location.hash='settings/'+id;record('settings','section',id);};
+ const choose=id=>{setActive(resolve(id));setDetail(true);location.hash='settings/'+id;record('settings','section',id);};
  const current=visible.find(section=>section.id===active)||visible[0];
  const copyLogs=async()=>{
   try{await navigator.clipboard.writeText(JSON.stringify({version,events:diagnosticEvents},null,2));onNotice('Логи скопированы');}

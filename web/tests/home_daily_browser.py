@@ -51,6 +51,9 @@ async def verify(company,sessions):
                 await expect(repair).to_contain_text('Ждём плату')
                 assert await page.evaluate('document.documentElement.scrollWidth <= innerWidth')
                 if width==1440:await page.get_by_role('button',name='Вернуться к заявкам за сегодня',exact=True).click()
+                elif width==320:
+                    await page.get_by_role('button',name='Открыть боковое меню',exact=True).click()
+                    await page.locator('.sidebar nav').get_by_role('button',name='Главная',exact=True).click()
                 else:await page.evaluate('history.back()')
                 await expect(page.locator('.daily-ticket')).to_have_count(10)
                 await page.evaluate('scrollTo(0,0)')
@@ -66,7 +69,9 @@ async def verify(company,sessions):
                 button=page.get_by_role('button',name='Главная страница',exact=False)
                 if role=='ADMIN':
                     await button.click()
-                    interval=page.get_by_label('Обновлять ленту каждые',exact=False)
+                    await expect(page).to_have_url(f'{ORIGIN}/?organization={company}#settings/home')
+                    await expect(page.locator('.home-preferences')).to_be_visible()
+                    interval=page.get_by_role('spinbutton',name='Обновлять ленту каждые',exact=True)
                     await interval.fill('60')
                     await page.get_by_label('Количество заявок по одному лифту',exact=True).fill('10')
                     await page.get_by_label('За период, дней',exact=True).fill('2')

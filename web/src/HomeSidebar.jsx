@@ -21,6 +21,7 @@ function Block({title,description,rows,repair,onOpen,zone}){
 export default function HomeSidebar({user,state,error,onRetry,onOpen,onLift,data}){
  const [selection,setSelection]=useState(null),[history,setHistory]=useState(null),[historyError,setHistoryError]=useState('');
  const days=history?.preferences?.attention_days||state?.preferences?.attention_days||7;
+ useEffect(()=>{const home=()=>setSelection(null);window.addEventListener('liftcontrol-home-requested',home);return()=>window.removeEventListener('liftcontrol-home-requested',home);},[]);
  useEffect(()=>{if(!selection)return;const abort=new AbortController();setHistory(null);setHistoryError('');api(`home/attention/${selection.id}/`,{signal:abort.signal}).then(value=>{if(!abort.signal.aborted)setHistory(value);}).catch(err=>{if(!abort.signal.aborted)setHistoryError(err.message);});return()=>abort.abort();},[selection]);
  const repair=async row=>{try{if(row.ticket_id){const ticket=data.tickets.find(t=>t.id===row.ticket_id)||await api(`tickets/${row.ticket_id}/`);onOpen(ticket);}else onLift?.(row.id);}catch(err){setHistoryError(err.message);}};
  return <aside className="daily-sidebar" aria-label="Состояние лифтов">
