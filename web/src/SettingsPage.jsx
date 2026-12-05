@@ -46,7 +46,7 @@ export default function SettingsPage({user,data,onChanged,theme,onTheme,themes,o
   try{await navigator.clipboard.writeText(JSON.stringify({version,events:diagnosticEvents},null,2));onNotice('Логи скопированы');}
   catch{onNotice('Не удалось скопировать. Используйте «Скачать».');}
  };
- const panel=(id,children)=><section key={id} hidden={id!==active} className="settings-section" aria-label={sections.find(section=>section.id===id).title}>{children}</section>;
+ const panel=(id,children)=>id===active&&<section key={id} className="settings-section" aria-label={sections.find(section=>section.id===id).title}>{children}</section>;
  return <div className={'settings-page '+(detail?'settings-detail':'')}>
   <header className="settings-heading"><div><span className="eyebrow">РАБОЧЕЕ ПРОСТРАНСТВО</span><h1>Настройки</h1><p>Личные параметры, работа команды и приложение</p></div><span className="settings-version">Версия {version}</span></header>
   <div className="settings-layout">

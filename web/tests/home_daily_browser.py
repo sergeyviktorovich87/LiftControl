@@ -63,7 +63,8 @@ async def verify(company,sessions):
             for index,role in enumerate(('ADMIN','MECHANIC','DIRECTOR')):
                 context=await browser.new_context(viewport={'width':390,'height':920})
                 await context.add_cookies([{'name':'sessionid','value':sessions[index],'url':ORIGIN}])
-                page=await context.new_page();settings_events=[]
+                page=await context.new_page();settings_events=[];settings_requests=[]
+                page.on('request',lambda request:settings_requests.append(request.url))
                 page.on('pageerror',lambda error:settings_events.append(('pageerror',str(error))))
                 page.on('console',lambda message:settings_events.append(('console',message.type,message.text)) if message.type=='error' else None)
                 page.on('requestfailed',lambda request:settings_events.append(('failed',request.url,request.failure)))
@@ -76,6 +77,9 @@ async def verify(company,sessions):
                 page.on('response',settings_response)
                 await page.goto(f'{ORIGIN}/?organization={company}#settings')
                 await expect(page.get_by_role('heading',name='Настройки',exact=True)).to_be_visible()
+                # Opening the settings menu must not mount hidden forms or fetch
+                # staff, notification preferences, or update catalogues.
+                assert not any(any(endpoint in url for endpoint in ('/api/home/settings/','/api/notification-preferences/','/api/organizations/members/','/api/organizations/invites/','/api/updates/')) for url in settings_requests),settings_requests
                 button=page.get_by_role('button',name='Главная страница',exact=False)
                 if role=='ADMIN':
                     await button.click()
