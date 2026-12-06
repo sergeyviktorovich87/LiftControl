@@ -30,6 +30,13 @@ async def verify(company,sessions):
                 await page.goto(f'{ORIGIN}/?organization={company}#home')
                 await expect(page.get_by_role('heading',name='Заявки за сегодня',exact=True)).to_be_visible()
                 await expect(page.locator('.daily-ticket')).to_have_count(10)
+                await expect(page.get_by_role('searchbox')).to_have_count(0)
+                await expect(page.locator('.home-ticket-day h3 time')).to_have_count(1)
+                first=page.locator('.daily-ticket').first
+                await expect(first.locator('.home-ticket-day-number b')).to_have_text('12')
+                await expect(first.locator('.home-ticket-id b')).to_contain_text('№')
+                await expect(first.locator('.home-ticket-place')).to_have_text('Подъезд 2')
+                await expect(first.locator('.badge')).to_have_text('Лифт в ремонте')
                 await expect(page.get_by_role('button',name='Все',exact=True)).to_have_attribute('aria-pressed','true')
                 attention=page.get_by_role('region',name='Требуют внимания',exact=True)
                 if width<=1050:await attention.locator('.daily-condition-heading').click()
@@ -46,6 +53,7 @@ async def verify(company,sessions):
                 await page.get_by_role('button',name='Не закрыты с прошлых дней',exact=False).click()
                 await expect(page.locator('.daily-ticket')).to_have_count(2)
                 await expect(page.locator('.daily-ticket').filter(has_text='Ночное застревание')).to_be_visible()
+                await expect(page.locator('.home-ticket-day h3 time')).to_have_count(2)
                 repair=page.get_by_role('region',name='В ремонте',exact=True)
                 if width<=1050:await repair.locator('.daily-condition-heading').click()
                 await expect(repair).to_contain_text('Ждём плату')
@@ -120,16 +128,19 @@ def main():
         from django.core.management import call_command
         from django.test import Client
         from django.utils import timezone
-        from core.models import Organization,Building,Elevator,Technician,Membership,Ticket,HomePreference
+        from core.models import Organization,Building,Elevator,Technician,Membership,Ticket,TicketEvent,HomePreference
         call_command('migrate',verbosity=0)
         company=Organization.objects.create(name='Главная — проверка',timezone='Asia/Chita')
         person=Technician.objects.create(organization=company,full_name='Проверочный механик')
         building=Building.objects.create(organization=company,address='Учебная улица, 10')
         lift=Elevator.objects.create(organization=company,building=building,entrance='2',inventory_number='HOME-2')
-        for index in range(12):Ticket.objects.create(organization=company,building=building,elevator=lift,title='Выполненная сегодня' if index==0 else f'Сегодня {index}',status='DONE' if index==0 else 'NEW')
-        for title,priority,status in [('Ночное застревание','ENTRAPMENT','NEW'),('Старый ремонт','NORMAL','LONG_REPAIR')]:
-            ticket=Ticket.objects.create(organization=company,building=building,elevator=lift,title=title,priority=priority,status=status,long_repair_reason='Ждём плату' if status=='LONG_REPAIR' else '')
-            Ticket.objects.filter(pk=ticket.pk).update(created_at=timezone.now()-timedelta(days=2))
+        for index in range(12):
+            ticket=Ticket.objects.create(organization=company,building=building,elevator=lift,title='Выполненная сегодня' if index==0 else f'Сегодня {index}',status='DONE' if index==0 else 'IN_PROGRESS' if index==11 else 'NEW')
+        TicketEvent.objects.create(organization=company,ticket=ticket,action='repair_requested')
+        old_lift=Elevator.objects.create(organization=company,building=building,entrance='3',inventory_number='HOME-3')
+        for days,(title,priority,status) in enumerate([('Ночное застревание','ENTRAPMENT','NEW'),('Старый ремонт','NORMAL','LONG_REPAIR')],start=2):
+            ticket=Ticket.objects.create(organization=company,building=building,elevator=old_lift if status=='LONG_REPAIR' else lift,title=title,priority=priority,status=status,long_repair_reason='Ждём плату' if status=='LONG_REPAIR' else '')
+            Ticket.objects.filter(pk=ticket.pk).update(created_at=timezone.now()-timedelta(days=days))
         sessions=[]
         for role in ('ADMIN','MECHANIC','DIRECTOR'):
             user=get_user_model().objects.create_user('home-'+role)

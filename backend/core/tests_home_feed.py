@@ -28,9 +28,12 @@ class HomeFeedTests(TestCase):
             data=self.feed().data
             self.assertEqual(str(data['date']),'2026-12-05')
             self.assertEqual(data['counts'],{'all':3,'open':1,'done':1,'older':1,'alarms':0})
-            self.assertEqual({row['id'] for row in data['results']},set(ids[:3]))
-            self.assertEqual([row['id'] for row in self.feed(view='older').data['results']],[ids[3]])
-            self.assertEqual([row['id'] for row in self.feed(state='done').data['results']],[ids[1]])
+            self.assertEqual([(row['id'], row['day_number'], row['day']) for row in data['results']],
+                             [(ids[i], i + 1, '2026-12-05') for i in (2, 1, 0)])
+            self.assertEqual([(row['id'], row['day_number'], row['day']) for row in self.feed(view='older').data['results']],
+                             [(ids[3], 1, '2026-12-04')])
+            self.assertEqual([(row['id'], row['day_number']) for row in self.feed(state='done').data['results']],
+                             [(ids[1], 2)])
 
     def test_all_pages_and_old_entrapments_remain_reachable(self):
         for _ in range(23):self.ticket(status='DONE')
@@ -40,8 +43,8 @@ class HomeFeedTests(TestCase):
             result=self.feed(page=page)
             self.assertEqual(result.status_code,200,result.data)
             self.assertEqual(result.data['count'],23)
-            seen.extend(row['id'] for row in result.data['results'])
-        self.assertEqual(len(set(seen)),23)
+            seen.extend(row['day_number'] for row in result.data['results'])
+        self.assertEqual(seen, list(range(23, 0, -1)))
         self.assertEqual(self.feed().data['counts']['alarms'],1)
         self.assertEqual(self.feed(view='alarms').data['results'][0]['id'],urgent.pk)
         self.assertEqual(self.feed(page='nope').status_code,400)
