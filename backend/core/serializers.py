@@ -107,6 +107,11 @@ class TicketSerializer(TenantSerializer):
     elevator_factory_number = serializers.CharField(source='elevator.factory_number', read_only=True, default='')
     elevator_label = serializers.CharField(source='location_label', read_only=True)
     second_elevator_label = serializers.CharField(source='second_elevator.display_number', read_only=True, default='')
+    extra_elevators = serializers.PrimaryKeyRelatedField(many=True, queryset=Elevator.objects.all(), required=False)
+    extra_elevator_labels = serializers.SerializerMethodField()
+
+    def get_extra_elevator_labels(self, obj):
+        return [lift.display_number for lift in obj.extra_elevators.all()]
     technician_name = serializers.CharField(source='assigned_to.full_name', read_only=True, default='')
     status_display = serializers.CharField(source='get_status_display', read_only=True)
     created_by_name = serializers.SerializerMethodField()
@@ -230,6 +235,13 @@ class TicketSerializer(TenantSerializer):
                 raise serializers.ValidationError({'priority': 'Для застревания укажите один лифт или оформите отдельную заявку.'})
             if not lift or lift.pk == other.pk or lift.building_id != other.building_id:
                 raise serializers.ValidationError({'second_elevator': 'Выберите два разных лифта в одном доме.'})
+        extras = attrs.get('extra_elevators', list(self.instance.extra_elevators.all()) if self.instance else [])
+        if extras:
+            if not lift or not other or attrs.get('priority', self.instance.priority if self.instance else None) == Ticket.Priority.ENTRAPMENT:
+                raise serializers.ValidationError({'extra_elevators': 'Дополнительные лифты требуют обычную заявку с двумя основными лифтами.'})
+            ids = [lift.pk, other.pk] + [item.pk for item in extras]
+            if len(set(ids)) != len(ids) or any(item.organization_id != lift.organization_id or item.building_id != lift.building_id or not item.active or item.deleted_at for item in extras):
+                raise serializers.ValidationError({'extra_elevators': 'Выберите разные действующие лифты одного дома своей организации.'})
         return attrs
 
 

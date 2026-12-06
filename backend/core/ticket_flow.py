@@ -125,18 +125,21 @@ def create_ticket(user, validated, *, offline_at=None):
     selected_lift = validated.get('elevator')
     selected_other = validated.get('second_elevator')
     validated = dict(validated)
+    extras = validated.pop('extra_elevators', [])
     priority = validated.get('priority')
     if priority == Ticket.Priority.ENTRAPMENT and not validated.get('title', '').strip():
         validated['title'] = 'Застревание'
     if selected_other and (not selected_lift or selected_lift.pk == selected_other.pk):
         raise ValidationError({'second_elevator': 'Выберите два разных лифта в одном доме.'})
-    if selected_other and priority == Ticket.Priority.ENTRAPMENT:
+    if extras and (not selected_lift or not selected_other):
+        raise ValidationError({'extra_elevators': 'Укажите основной и второй лифт.'})
+    if (selected_other or extras) and priority == Ticket.Priority.ENTRAPMENT:
         raise ValidationError({'priority': 'Для застревания укажите один лифт или оформите отдельную заявку.'})
     selected = validated.pop('assigned_to', None)
     building = validated.get('building') or (selected_lift.building if selected_lift else None)
     if building and not Building.objects.select_for_update().filter(pk=building.pk, organization=company, deleted_at__isnull=True).exists():
         raise ValidationError({'building': 'Выберите дом своей организации.'})
-    selected_ids = [row.pk for row in (selected_lift, selected_other) if row]
+    selected_ids = [row.pk for row in (selected_lift, selected_other, *extras) if row]
     lifts = {row.pk: row for row in Elevator.objects.select_for_update().filter(
         pk__in=selected_ids, organization=company, building=building, active=True, deleted_at__isnull=True).order_by('pk')}
     if len(lifts) != len(selected_ids):
@@ -157,7 +160,7 @@ def create_ticket(user, validated, *, offline_at=None):
             assignee = None
     else:
         assignee = eligible_assignee(user, selected.pk if hasattr(selected, 'pk') else selected) if selected else None
-    if other and assignee is None and lift.assigned_technician_id != other.assigned_technician_id:
+    if len(lifts) > 1 and assignee is None and len({row.assigned_technician_id for row in lifts.values()}) > 1:
         raise ValidationError({'assigned_to': 'У лифтов разное закрепление. Выберите одного исполнителя для заявки.'})
     if assignee is None and validated.get('priority') == Ticket.Priority.ENTRAPMENT:
         now = timezone.now()
@@ -176,6 +179,8 @@ def create_ticket(user, validated, *, offline_at=None):
         organization=org(user), created_by=user, status=Ticket.Status.NEW,
         assigned_to=assignee, repair='', **validated,
     )
+    if extras:
+        ticket.extra_elevators.set([lifts[row.pk] for row in extras])
     add_event(ticket, user, 'created', after=Ticket.Status.NEW,
               reason='Дежурный недоступен. Срочно назначьте исполнителя.'
               if ticket.priority == Ticket.Priority.ENTRAPMENT and assignee is None else '')

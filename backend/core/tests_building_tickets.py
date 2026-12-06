@@ -93,6 +93,26 @@ class BuildingTicketTests(TestCase):
         self.assertEqual({row['id'] for row in repairs}, {self.lift.pk, second.pk})
         self.assertEqual({row['ticket_id'] for row in repairs}, {ticket['id']})
 
+    def test_three_lifts_repair_and_replay(self):
+        second = Elevator.objects.create(building=self.home, factory_number='SECOND')
+        third = Elevator.objects.create(building=self.home, factory_number='THIRD')
+        for invalid in ([self.wrong.pk], [self.foreignlift.pk], [self.lift.pk], [third.pk, third.pk]):
+            response = self.create(elevator=self.lift.pk, second_elevator=second.pk, extra_elevators=invalid)
+            self.assertEqual(response.status_code, 400, response.data)
+        body = {'building':self.home.pk, 'elevator':self.lift.pk, 'second_elevator':second.pk,
+                'extra_elevators':[third.pk], 'title':'Три лифта не работают'}
+        cmd = {'id':str(uuid.uuid4()), 'type':'create', 'occurred_at':timezone.now().isoformat(), 'body':body}
+        first = self.post('mobile/sync/',cmd)
+        self.assertEqual(first.status_code,201,first.data)
+        ticket = first.data['ticket']
+        self.assertEqual(ticket['extra_elevators'],[third.pk])
+        self.assertEqual(self.post('mobile/sync/',cmd).data['ticket']['id'],ticket['id'])
+        self.assertEqual(Ticket.objects.count(),1)
+        self.assertEqual(self.post(f'tickets/{ticket["id"]}/mark-repair/',{'reason':'Проверить все три лифта'}).status_code,200)
+        rows = self.client.get('/api/home/condition/').data['repairs']
+        self.assertEqual({row['id'] for row in rows},{self.lift.pk,second.pk,third.pk})
+        self.assertEqual({row['ticket_id'] for row in rows},{ticket['id']})
+
     def test_two_lifts_with_different_assignees_require_assignment(self):
         second = Elevator.objects.create(building=self.home, factory_number='SECOND', assigned_technician=self.worker)
         self.assertEqual(self.create(elevator=self.lift.pk, second_elevator=second.pk).status_code, 400)

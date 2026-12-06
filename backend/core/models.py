@@ -164,6 +164,7 @@ class Ticket(models.Model):
     building = models.ForeignKey(Building, null=True, blank=True, on_delete=models.PROTECT, related_name='tickets')
     elevator = models.ForeignKey(Elevator, null=True, blank=True, on_delete=models.PROTECT, related_name='tickets')
     second_elevator = models.ForeignKey(Elevator, null=True, blank=True, on_delete=models.PROTECT, related_name='secondary_tickets')
+    extra_elevators = models.ManyToManyField(Elevator, blank=True, related_name='additional_tickets')
     entrance_hint = models.CharField(max_length=50, blank=True, default='', db_default='')
     floor_hint = models.CharField(max_length=30, blank=True, default='', db_default='')
     contact_name = models.CharField(max_length=150, blank=True, default='', db_default='')
