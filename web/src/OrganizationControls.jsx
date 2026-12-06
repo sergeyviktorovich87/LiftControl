@@ -11,6 +11,7 @@ export default function OrganizationControls({user,data={technicians:[]},onChang
   const [name,setName]=useState(''),[code,setCode]=useState(''),[role,setRole]=useState('MECHANIC'),[tech,setTech]=useState('');
   const [staffName,setStaffName]=useState(''),[staffLogin,setStaffLogin]=useState(''),[staffPhone,setStaffPhone]=useState(''),[staffRole,setStaffRole]=useState('MECHANIC'),[existingStaff,setExistingStaff]=useState(''),[staffMode,setStaffMode]=useState('account');
   const [alsoAdjuster,setAlsoAdjuster]=useState(false);
+  const [editOrganization,setEditOrganization]=useState(false);
   const [setupLink,setSetupLink]=useState(null);
   const [error,setError]=useState(''),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[invite,setInvite]=useState(null),[members,setMembers]=useState([]),[invites,setInvites]=useState([]),[available,setAvailable]=useState([]);
   const [query,setQuery]=useState(''),[status,setStatus]=useState('all'),[page,setPage]=useState(0),[editing,setEditing]=useState(null),[createOpen,setCreateOpen]=useState(false);
@@ -29,6 +30,12 @@ export default function OrganizationControls({user,data={technicians:[]},onChang
       <div className="settings-organization-list">{(user?.organizations||available).map(o=><button type="button" disabled={busy||o.id===user?.organization_id} aria-pressed={o.id===user?.organization_id} key={o.id} onClick={()=>run(()=>switchOrganization(o.id))}>{o.name} · {labels[o.role]}{o.id===user?.organization_id?' · выбрана':''}</button>)}</div>
       <form className="access-form" onSubmit={join}><Field label="Код приглашения в организацию"><input value={code} required maxLength={43} autoComplete="off" onChange={e=>setCode(e.target.value)}/></Field><button disabled={busy||!code.trim()}>Присоединиться</button></form>
     </div></div>}
+    {section!=='team'&&user?.can_manage_access&&<div className="setting-row">
+      <div><h2>Текущая организация</h2><p>{user.organization} · {user.timezone}</p></div>
+      <button type="button" disabled={busy} onClick={()=>setEditOrganization(true)}>Редактировать организацию</button>
+      {editOrganization&&<OrganizationEditor user={user} onClose={()=>setEditOrganization(false)}
+        onSaved={()=>{setEditOrganization(false);setMessage('Настройки организации сохранены.');onChanged(true);}}/>}
+    </div>}
     {user?.can_manage_access&&<>
       {section!=='team'&&<div className="setting-row"><div><h2>Добавить организацию</h2><p>Вы станете её администратором. Новая компания создаётся с пустым списком объектов.</p><form className="access-form" onSubmit={e=>{e.preventDefault();run(async()=>{const next=await api('organizations/',{method:'POST',body:{name,timezone:user.timezone}});await switchOrganization(next.id);});}}><Field label="Название организации"><input required minLength={2} maxLength={200} value={name} onChange={e=>setName(e.target.value)}/></Field><button disabled={busy}>Создать</button></form></div></div>}
       {section!=='organizations'&&<>
@@ -85,6 +92,39 @@ export default function OrganizationControls({user,data={technicians:[]},onChang
     </>}
     {error&&<p className="error" role="alert">{error}</p>}{message&&<p role="status">{message}</p>}
   </>;
+}
+function OrganizationEditor({user,onClose,onSaved}){
+ const [name,setName]=useState(user.organization),[zone,setZone]=useState(user.timezone);
+ const [busy,setBusy]=useState(false),[error,setError]=useState('');
+ const zones=Intl.supportedValuesOf?.('timeZone');
+ const save=async event=>{
+   event.preventDefault();
+   const body={};
+   if(name.trim()!==user.organization)body.name=name.trim();
+   if(zone.trim()!==user.timezone)body.timezone=zone.trim();
+   setBusy(true);setError('');
+   try{
+     await api(`organizations/${user.organization_id}/`,{method:'PATCH',body});
+   }catch(e){
+     setError(e.message);setBusy(false);return;
+   }
+   onSaved();
+ };
+ return <Dialog title="Редактировать организацию" onClose={onClose} beforeClose={()=>!busy}>
+   <form onSubmit={save}>
+     <Field label="Название организации"><input required minLength={2} maxLength={200} value={name} disabled={busy} onChange={e=>setName(e.target.value)}/></Field>
+     <Field label="Часовой пояс">{zones?
+       <select required value={zone} disabled={busy} onChange={e=>setZone(e.target.value)}>
+         {[...new Set([user.timezone,'UTC',...zones])].map(value=><option key={value} value={value}>{value}</option>)}
+       </select>:
+       <input required maxLength={64} value={zone} disabled={busy} onChange={e=>setZone(e.target.value)}/>}
+     </Field>
+     {error&&<p className="error" role="alert">{error}</p>}
+     <div className="actions">
+       <button type="submit" className="primary" disabled={busy||!name.trim()||!zone.trim()||(name.trim()===user.organization&&zone.trim()===user.timezone)}>Сохранить</button>
+     </div>
+   </form>
+ </Dialog>;
 }
 function SetupLink({link}){
  const [copyStatus,setCopyStatus]=useState('');

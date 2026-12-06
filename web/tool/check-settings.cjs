@@ -31,6 +31,12 @@ const sectionTitles={profile:'Профиль',notifications:'Уведомлен�
    if(request.method()!=='GET')posted.push({path,body:request.postDataJSON()});
    if(path==='me/')value=profile;
    else if(path==='organizations/')value={csrf:'settings-fixture',organizations};
+   else if(path==='organizations/1/'&&request.method()==='PATCH'){
+    const {name,timezone}=request.postDataJSON();
+    profile.organization=organizations[0].name=name;
+    profile.timezone=timezone;
+    value={id:1,name,timezone};
+   }
    else if(path==='organizations/members/')value=members;
    else if(path==='organizations/invites/')value=[{id:9,role:'MECHANIC',expires_at:'2099-01-01T00:00:00Z',used_at:null,revoked_at:null}];
    else if(path==='organizations/members/create/')value={username:'new-worker',setup_url:origin+'/employee-password/?token='+('very-long-test-token-'.repeat(12)),expires_at:'2099-01-01'};
@@ -72,7 +78,18 @@ const sectionTitles={profile:'Профиль',notifications:'Уведомлен�
    await page.setViewportSize({width,height});
    for(const id of ids){await open(id);await layout(role+' '+width+' '+id);}
   }
+  await open('organizations');
+  const editOrganization=root.getByRole('button',{name:'Редактировать организацию',exact:true});
+  assert.equal(await editOrganization.count(),admin?1:0);
   if(admin){
+   await editOrganization.click();
+   const editor=page.getByRole('dialog',{name:'Редактировать организацию'});
+   await editor.getByLabel('Название организации',{exact:true}).fill('Эверест Север');
+   await editor.getByLabel('Часовой пояс',{exact:true}).selectOption('Asia/Yakutsk');
+   await editor.getByRole('button',{name:'Сохранить',exact:true}).click();
+   await editor.waitFor({state:'hidden'});
+   await page.waitForFunction(()=>document.title==='Эверест Север');
+   assert(posted.some(r=>r.path==='organizations/1/'&&r.body.timezone==='Asia/Yakutsk'));
    await page.setViewportSize({width:1440,height:1000});
    await open('team');
    assert.equal(await page.locator('.staff-row:visible').count(),20,'100 employees render only 20 compact rows');
