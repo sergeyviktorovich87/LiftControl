@@ -1,11 +1,14 @@
 import React,{useEffect,useMemo,useState} from 'react';
 import {Plus,Search,SlidersHorizontal,ChevronRight,X,ArrowLeft} from 'lucide-react';
-import {Badge,statusNames} from './components';
+import {Badge,statusNames,ticketDisplayStatus} from './components';
 import {entranceLabel} from './LiftDocuments';
 import './tickets-list.css';
 const closed=t=>['DONE','CANCELED'].includes(t.status);
-const fresh=t=>['NEW','ASSIGNED'].includes(t.status);
-const progress=t=>['IN_PROGRESS','STOPPED','LONG_REPAIR'].includes(t.status);
+const openFilters={
+ new:t=>['NEW','ASSIGNED'].includes(ticketDisplayStatus(t)),
+ progress:t=>ticketDisplayStatus(t)==='IN_PROGRESS',
+ repair:t=>['REPAIR','STOPPED','LONG_REPAIR'].includes(ticketDisplayStatus(t)),
+};
 const rank={ENTRAPMENT:0,EMERGENCY:1,HIGH:2,NORMAL:3,LOW:4};
 export default function TicketsList({data,user,search,setSearch,canCreate,onCreate,onOpen}){
  const [archive,setArchive]=useState(false),[filter,setFilter]=useState('all'),[filters,setFilters]=useState(false),[assignee,setAssignee]=useState(''),[priority,setPriority]=useState(''),[mine,setMine]=useState(false),[limit,setLimit]=useState(30),[now,setNow]=useState(Date.now);
@@ -24,8 +27,8 @@ export default function TicketsList({data,user,search,setSearch,canCreate,onCrea
  const matches=t=>[t.id,t.title,t.description,t.address,t.elevator_label,t.elevator_factory_number,location(t),person(t)].filter(v=>v!==null&&v!==undefined).join(' ').toLocaleLowerCase('ru').includes(q);
  const desktop=data.tickets.filter(matches);
  const base=data.tickets.filter(t=>closed(t)===archive&&matches(t)&&(!assignee||String(t.assigned_to)===assignee)&&(!priority||t.priority===priority)&&(!canMine||!mine||Number(t.assigned_to||lifts.get(t.elevator)?.assigned_technician)===Number(user.technician)));
- const tabs=archive?[['all','Все',base.length],['DONE','Выполнены',base.filter(t=>t.status==='DONE').length],['CANCELED','Отменены',base.filter(t=>t.status==='CANCELED').length]]:[['all','Все',base.length],['new','Новые',base.filter(fresh).length],['progress','В работе',base.filter(progress).length]];
- const rows=base.filter(t=>filter==='all'||(archive?t.status===filter:filter==='new'?fresh(t):progress(t))).sort((a,b)=>{
+ const tabs=archive?[['all','Все',base.length],['DONE','Выполнены',base.filter(t=>t.status==='DONE').length],['CANCELED','Отменены',base.filter(t=>t.status==='CANCELED').length]]:[['all','Все',base.length],['new','Новые',base.filter(openFilters.new).length],['progress','В работе',base.filter(openFilters.progress).length],['repair','В ремонте',base.filter(openFilters.repair).length]];
+ const rows=base.filter(t=>filter==='all'||(archive?t.status===filter:openFilters[filter](t))).sort((a,b)=>{
   const urgent=archive?0:(rank[a.priority]??3)-(rank[b.priority]??3);
   return urgent||(+new Date(b.created_at)||0)-(+new Date(a.created_at)||0)||b.id-a.id;
  });
@@ -38,10 +41,10 @@ export default function TicketsList({data,user,search,setSearch,canCreate,onCrea
   <div className="tickets-mobile-controls tickets-mobile-only"><div className="tickets-filter-tabs" role="group" aria-label="Фильтры списка заявок">{tabs.map(([id,label,count])=><button type="button" key={id} aria-label={label+' '+count} aria-pressed={filter===id} onClick={()=>setFilter(id)}><span>{label}</span><small>{count}</small></button>)}</div><button type="button" className="tickets-filter-toggle" aria-label="Дополнительные фильтры заявок" aria-expanded={filters} onClick={()=>setFilters(v=>!v)}><SlidersHorizontal size={19}/>{activeFilters&&<i/>}</button></div>
   {filters&&<div className="tickets-extra-filters tickets-mobile-only"><label>Тип заявки<select aria-label="Тип в списке заявок" value={priority} onChange={e=>setPriority(e.target.value)}><option value="">Все типы</option><option value="ENTRAPMENT">Застревание</option><option value="EMERGENCY">Аварийная</option><option value="HIGH">Высокий приоритет</option><option value="NORMAL">Обычная / ремонт</option><option value="LOW">Низкий приоритет</option></select></label>{canMine&&<label className="tickets-only-mine"><input type="checkbox" checked={mine} onChange={e=>setMine(e.target.checked)}/>Только мои заявки</label>}<button type="button" onClick={reset}>Сбросить фильтры</button></div>}
   <div className="tickets-mobile-list tickets-mobile-only" aria-label={archive?'Закрытые заявки':'Список открытых заявок'}>{rows.slice(0,limit).map(t=>{
-   const urgent=!archive&&t.priority==='ENTRAPMENT';
-   return <button type="button" key={t.id} className={'ticket-mobile-row'+(urgent?' is-entrapment':'')} onClick={()=>onOpen(t)} aria-label={'Открыть заявку №'+t.id+' · '+(t.address||'Без адреса')+' · '+(urgent?'Застревание · ':'')+(t.title||'')+' · '+(statusNames[t.status]||t.status)}><span className="ticket-mobile-content"><span className="ticket-mobile-meta">{urgent?<span className="ticket-mobile-urgent">Застревание</span>:<span>№{t.id}</span>}<time dateTime={t.created_at} title={date(t.created_at)}>{time(t.created_at)}</time></span><b className="ticket-mobile-address">{t.address||'Без адреса'}</b><span className="ticket-mobile-location">{location(t)}</span><span className="ticket-mobile-problem">{t.title||t.description||'Описание не указано'}</span><span className="ticket-mobile-footer"><span>{urgent?'№'+t.id+' · ':''}{'Исполнитель: '+person(t)}</span><Badge value={t.status}/></span></span><ChevronRight size={19} aria-hidden="true" className="ticket-mobile-chevron"/></button>;
+   const urgent=!archive&&t.priority==='ENTRAPMENT', status=ticketDisplayStatus(t);
+   return <button type="button" key={t.id} className={'ticket-mobile-row'+(urgent?' is-entrapment':'')} onClick={()=>onOpen(t)} aria-label={'Открыть заявку №'+t.id+' · '+(t.address||'Без адреса')+' · '+(urgent?'Застревание · ':'')+(t.title||'')+' · '+(statusNames[status]||status)}><span className="ticket-mobile-content"><span className="ticket-mobile-meta">{urgent?<span className="ticket-mobile-urgent">Застревание</span>:<span>№{t.id}</span>}<time dateTime={t.created_at} title={date(t.created_at)}>{time(t.created_at)}</time></span><b className="ticket-mobile-address">{t.address||'Без адреса'}</b><span className="ticket-mobile-location">{location(t)}</span><span className="ticket-mobile-problem">{t.title||t.description||'Описание не указано'}</span><span className="ticket-mobile-footer"><span>{urgent?'№'+t.id+' · ':''}{'Исполнитель: '+person(t)}</span><Badge value={status}/></span></span><ChevronRight size={19} aria-hidden="true" className="ticket-mobile-chevron"/></button>;
   })}{!rows.length&&<div className="tickets-empty"><h2>{q||filter!=='all'||activeFilters?'Заявки не найдены':archive?'Архив пока пуст':'Открытых заявок нет'}</h2><p>{q||filter!=='all'||activeFilters?'Измените поиск или сбросьте фильтры.':'Новые записи появятся здесь автоматически.'}</p>{(q||filter!=='all'||activeFilters)&&<button type="button" onClick={reset}>Сбросить фильтры</button>}</div>}</div>
   {rows.length>limit&&<button type="button" className="tickets-load-more tickets-mobile-only" onClick={()=>setLimit(v=>v+30)}>Показать ещё · {rows.length-limit}</button>}
-  <section className="panel tickets-desktop-table tickets-desktop-only"><div className="table-wrap"><table><thead><tr><th>Заявка</th><th>Адрес и лифт</th><th>Исполнитель</th><th>Статус</th><th/></tr></thead><tbody>{desktop.map(t=><tr key={t.id}><td><b>#{t.id} · {t.title}</b><small>{date(t.created_at)}</small></td><td>{t.address||'Без адреса'}<small>{location(t)}</small></td><td>{person(t)}</td><td><Badge value={t.status}/>{t.priority==='ENTRAPMENT'&&<Badge value="ENTRAPMENT">Застревание</Badge>}</td><td><button type="button" onClick={()=>onOpen(t)}>Открыть</button></td></tr>)}</tbody></table></div>{!desktop.length&&<p className="empty">Заявки не найдены</p>}</section>
+  <section className="panel tickets-desktop-table tickets-desktop-only"><div className="table-wrap"><table><thead><tr><th>Заявка</th><th>Адрес и лифт</th><th>Исполнитель</th><th>Статус</th><th/></tr></thead><tbody>{desktop.map(t=><tr key={t.id}><td><b>#{t.id} · {t.title}</b><small>{date(t.created_at)}</small></td><td>{t.address||'Без адреса'}<small>{location(t)}</small></td><td>{person(t)}</td><td><Badge value={ticketDisplayStatus(t)}/>{t.priority==='ENTRAPMENT'&&<Badge value="ENTRAPMENT">Застревание</Badge>}</td><td><button type="button" onClick={()=>onOpen(t)}>Открыть</button></td></tr>)}</tbody></table></div>{!desktop.length&&<p className="empty">Заявки не найдены</p>}</section>
  </section>;
 }
