@@ -5,7 +5,11 @@ import React,{useEffect,useId,useRef,useState} from 'react';
 import {X,ArrowLeft,Plus,Trash2,ImagePlus,ChevronDown} from 'lucide-react';
 import useBackLayer,{backNavigation} from './useBackLayer';
 import {api,PREVIEW} from './api';
-export const statusNames={NEW:'Новая',ASSIGNED:'Назначена',IN_PROGRESS:'В работе',STOPPED:'Лифт остановлен',LONG_REPAIR:'Длительный ремонт',DONE:'Выполнена',CANCELED:'Отменена',APPROVED:'Согласована',ORDERED:'Заказана',RECEIVED:'Получена',ISSUED:'Выдана'};
+export const statusNames={NEW:'Новая',ASSIGNED:'Назначена',IN_PROGRESS:'В работе',REPAIR:'В ремонте',STOPPED:'Лифт остановлен',LONG_REPAIR:'Длительный ремонт',DONE:'Выполнена',CANCELED:'Отменена',APPROVED:'Согласована',ORDERED:'Заказана',RECEIVED:'Получена',ISSUED:'Выдана'};
+export function ticketDisplayStatus(ticket) {
+ return ticket.in_repair&&ticket.priority!=='ENTRAPMENT'&&['NEW','IN_PROGRESS'].includes(ticket.status)
+  ?'REPAIR':ticket.status;
+}
 export function Badge({value,children}){return <span className={'badge '+(value||'')}>{children||statusNames[value]||value}</span>;}
 export function Field({label,children,...props}){
  const labelId=useId(),control=children||<input {...props}/>;
