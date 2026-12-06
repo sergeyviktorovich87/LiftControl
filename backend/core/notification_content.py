@@ -19,7 +19,7 @@ SALT = 'liftcontrol.notification-content.v1'
 def ticket_text(event):
     t = event.ticket
     return '\n'.join(filter(None, [t.location_address or 'Без адреса',
-        t.location_label if t.building_id or t.elevator_id else '', t.second_elevator.display_number if t.second_elevator_id else '', t.title, t.description, event.reason]))
+        t.location_label if t.building_id or t.elevator_id else '', t.second_elevator.display_number if t.second_elevator_id else '', *(lift.display_number for lift in t.extra_elevators.all()), t.title, t.description, event.reason]))
 
 
 def task_text(event):

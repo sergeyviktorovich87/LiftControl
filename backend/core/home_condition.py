@@ -35,7 +35,7 @@ def condition(request):
     from .repair_state import repair_events
     decisions=repair_events().filter(organization=company,ticket_id=OuterRef('pk')).order_by('-pk')
     can_intervene = manager(request.user)
-    work = Ticket.objects.filter(Q(elevator_id__in=lifts) | Q(second_elevator_id__in=lifts), organization=company,
+    work = Ticket.objects.filter(Q(elevator_id__in=lifts) | Q(second_elevator_id__in=lifts) | Q(extra_elevators__in=lifts), organization=company,
         status__in=['NEW','IN_PROGRESS','STOPPED','LONG_REPAIR']).annotate(
             repair_decision=Exists(decisions),repair_note=Subquery(decisions.values('reason')[:1])
         ).filter(Q(status__in=['STOPPED','LONG_REPAIR']) | Q(repair_decision=True)).exclude(
@@ -43,11 +43,11 @@ def condition(request):
     if can_intervene:
         work = work.annotate(repair_started=Subquery(decisions.order_by('created_at', 'pk').values('created_at')[:1])
         ).select_related('building', 'elevator__building', 'elevator__assigned_technician', 'assigned_to')
-    work = list(work)
+    work = list(work.distinct().prefetch_related('extra_elevators'))
     ranks = {'LONG_REPAIR':0,'STOPPED':1,'IN_PROGRESS':2,'NEW':3}
     chosen = {}
     for ticket in work:
-        for lift_id in (ticket.elevator_id, ticket.second_elevator_id):
+        for lift_id in (ticket.elevator_id, ticket.second_elevator_id, *(lift.pk for lift in ticket.extra_elevators.all())):
             if lift_id not in lifts:
                 continue
             previous = chosen.get(lift_id)
@@ -65,7 +65,7 @@ def condition(request):
             'since':(ticket.stopped_at or ticket.accepted_at or ticket.created_at) if ticket else lift.stopped_at})
     calls = recent(company, now, config['attention_days'])
     totals = {}
-    for field in ('elevator_id', 'second_elevator_id'):
+    for field in ('elevator_id', 'second_elevator_id', 'extra_elevators'):
         for row in calls.filter(**{f'{field}__in': lifts}).values(field).annotate(count=Count('pk'), latest_at=Max('created_at')):
             lift_id = row[field]
             count, latest = totals.get(lift_id, (0, row['latest_at']))
@@ -87,6 +87,6 @@ def attention_tickets(request, pk):
     config=preferences(company)
     lift = get_object_or_404(current_lifts(company), pk=pk)
     from .serializers import TicketSerializer
-    rows = recent(company, now, config['attention_days']).filter(Q(elevator=lift) | Q(second_elevator=lift)).select_related('elevator', 'second_elevator').order_by('-created_at','-pk')
+    rows = recent(company, now, config['attention_days']).filter(Q(elevator=lift) | Q(second_elevator=lift) | Q(extra_elevators=lift)).distinct().select_related('elevator', 'second_elevator').prefetch_related('extra_elevators').order_by('-created_at','-pk')
     return Response({'lift':lift_data(lift), 'since':now-timedelta(days=config['attention_days']), 'preferences':config, 'tickets':TicketSerializer(rows,many=True,context={'request':request}).data},
         headers={'Cache-Control':'private, no-store'})

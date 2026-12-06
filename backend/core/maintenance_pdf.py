@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
-from django.db.models import OuterRef, Subquery
+from django.db.models import OuterRef, Subquery, Q
 from django.utils import timezone
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.exceptions import ValidationError
@@ -170,7 +170,7 @@ def _journal(request, elevator_id):
     maintenance = Maintenance.objects.filter(**scope).select_related('technician').order_by('completed_at', 'pk')
     actor = TicketEvent.objects.filter(ticket_id=OuterRef('pk'), action='completed',
         organization=organization).order_by('-pk')
-    tickets = Ticket.objects.filter(**scope, status=Ticket.Status.DONE).select_related('assigned_to').annotate(
+    tickets = Ticket.objects.filter(Q(elevator=lift) | Q(second_elevator=lift) | Q(extra_elevators=lift), **dates, organization=organization, status=Ticket.Status.DONE).distinct().select_related('assigned_to').annotate(
         performer_user=Subquery(actor.values('actor_id')[:1]),
         has_result=Subquery(actor.values('pk')[:1]),
     ).order_by(
