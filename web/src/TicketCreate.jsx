@@ -5,19 +5,19 @@ import {Dialog,Field,AddressPicker} from './components';
 import {api,record} from './api';
 import {prepareImages} from './imageCompression';
 import {MAX_FILE_BYTES} from './uploadLimits';
-import TicketLiftPicker from './TicketLiftPicker';
+import TicketLiftPicker,{formatLiftCount} from './TicketLiftPicker';
 import './tickets.css';
 export default function TicketCreate({item={},data,user,onClose,onSaved}){
  const lift=data.elevators.find(e=>e.id===item.elevator);
- const [form,setForm]=useState({building:lift?.building||'',elevator:lift?.id||'',secondElevator:'',unknown:false,noAddress:false,title:'',description:'',priority:'NORMAL',kind:'fault',entrance_hint:'',floor_hint:'',contact_name:'',contact_phone:'',assigned_to:''});
+ const [form,setForm]=useState({building:lift?.building||'',elevator:lift?.id||'',secondElevator:'',extraElevators:[],unknown:false,noAddress:false,title:'',description:'',priority:'NORMAL',kind:'fault',entrance_hint:'',floor_hint:'',contact_name:'',contact_phone:'',assigned_to:''});
  const [files,setFiles]=useState([]),[busy,setBusy]=useState(false),[error,setError]=useState(''),[stage,setStage]=useState('');
  const op=useRef(null),working=useRef(false),created=useRef(null),uploads=useRef(new Map()),[locked,setLocked]=useState(false);
  const set=(key,value)=>{if(!locked)setForm(f=>({...f,[key]:value}));};
  const lifts=data.elevators.filter(e=>e.active&&e.building===Number(form.building));
  const dutyRouting=user.duty_shift?.assignment_mode==='DUTY';
- const selected=[form.elevator,form.secondElevator].filter(Boolean);
- const differentAssignees=selected.length===2&&lifts.find(l=>l.id===selected[0])?.assigned_technician!==lifts.find(l=>l.id===selected[1])?.assigned_technician;
- const setType=(kind,priority)=>setForm(f=>({...f,kind,priority,...(priority==='ENTRAPMENT'&&f.secondElevator?{elevator:'',secondElevator:''}:{})}));
+ const selected=[form.elevator,form.secondElevator,...form.extraElevators].filter(Boolean);
+ const differentAssignees=selected.length>1&&new Set(selected.map(id=>lifts.find(l=>l.id===id)?.assigned_technician??null)).size>1;
+ const setType=(kind,priority)=>setForm(f=>({...f,kind,priority,...(priority==='ENTRAPMENT'&&f.secondElevator?{secondElevator:'',extraElevators:[]}:{})}));
 
  const eligible=data.technicians.filter(t=>t.active&&t.can_receive_tasks!==false);
  const add=async selected=>{if(locked||working.current)return;if(selected.length+files.length>8||selected.some(f=>f.size>MAX_FILE_BYTES)){setError('До 8 вложений по 100 МБ.');return;}working.current=true;setBusy(true);try{const images=await prepareImages(selected);setFiles(old=>[...old,...images]);setError('');}catch(e){setError(e.message);}finally{working.current=false;setBusy(false);}};
@@ -29,7 +29,7 @@ export default function TicketCreate({item={},data,user,onClose,onSaved}){
     if(!form.noAddress&&(!form.building||!form.unknown&&!form.elevator))throw Error('Выберите дом и укажите лифт либо отметьте, что он пока неизвестен.');
     const description=form.description.trim();if(!description&&form.priority!=='ENTRAPMENT')throw Error('Опишите, что случилось.');
     const title=form.title.trim()||(form.kind==='other'?'Обращение':form.priority==='ENTRAPMENT'?'Застревание':'Неисправность')+(description?': '+description.split('\n')[0].slice(0,170):'');
-    op.current={id:crypto.randomUUID(),type:'create',occurred_at:new Date().toISOString(),body:{building:form.noAddress?null:Number(form.building),elevator:form.noAddress||form.unknown?null:Number(form.elevator),...(!form.noAddress&&!form.unknown&&form.secondElevator?{second_elevator:form.secondElevator}:{}),title,description,priority:form.priority,entrance_hint:form.noAddress?'':form.entrance_hint.trim(),floor_hint:form.noAddress?'':form.floor_hint.trim(),contact_name:form.contact_name.trim(),contact_phone:form.contact_phone.trim(),...(!dutyRouting&&form.assigned_to?{assigned_to:Number(form.assigned_to)}:{})}};setLocked(true);
+    op.current={id:crypto.randomUUID(),type:'create',occurred_at:new Date().toISOString(),body:{building:form.noAddress?null:Number(form.building),elevator:form.noAddress||form.unknown?null:Number(form.elevator),...(!form.noAddress&&!form.unknown&&form.secondElevator?{second_elevator:form.secondElevator}:{}),...(!form.noAddress&&!form.unknown&&form.extraElevators.length?{extra_elevators:form.extraElevators}:{}),title,description,priority:form.priority,entrance_hint:form.noAddress?'':form.entrance_hint.trim(),floor_hint:form.noAddress?'':form.floor_hint.trim(),contact_name:form.contact_name.trim(),contact_phone:form.contact_phone.trim(),...(!dutyRouting&&form.assigned_to?{assigned_to:Number(form.assigned_to)}:{})}};setLocked(true);
    }
    if(!created.current){setStage('Создание заявки…');try{const result=await api('mobile/sync/',{method:'POST',body:op.current});created.current=result.ticket;}catch(e){if(e.status>=400&&e.status<500&&e.status!==409){op.current=null;setLocked(false);}throw e;}}
    for(const [index,file]of files.entries()){
@@ -37,7 +37,7 @@ export default function TicketCreate({item={},data,user,onClose,onSaved}){
     setStage(`Заявка №${created.current.id} создана. Загрузка вложения ${index+1} из ${files.length}…`);
     const body=new FormData();body.append('kind','ticket');body.append('target_id',created.current.id);body.append('category','OTHER');body.append('upload_id',upload.id);body.append('file',file);await api('media/uploads/',{method:'POST',body});upload.done=true;
    }
-   record('tickets','create','ok');op.current=null;await onSaved();onClose();
+   record('tickets','create','ok');record('tickets','lift-count',String(selected.length));op.current=null;await onSaved();onClose();
   }catch(e){record('tickets','create',e.status||'error');setError((created.current?`Заявка №${created.current.id} уже создана. Повтор завершит загрузку без новой заявки. `:'')+(e.message||'Не удалось сохранить заявку.'));}finally{working.current=false;setBusy(false);setStage('');}
  };
  return <div className="ticket-create"><Dialog wide title="Новая заявка" beforeClose={()=>!working.current} onClose={close}><form className="ticket-create-form" onSubmit={submit}>
@@ -45,10 +45,10 @@ export default function TicketCreate({item={},data,user,onClose,onSaved}){
   {!user.can_create_ticket&&<p className="notice">Создание доступно диспетчеру или дежурному механику.</p>}
   <fieldset disabled={busy||locked||!user.can_create_ticket}>
    <section className="ticket-form-section ticket-assignee"><Field label="Исполнитель"><select disabled={dutyRouting} required={!dutyRouting&&differentAssignees} value={dutyRouting?'':form.assigned_to} onChange={e=>set('assigned_to',e.target.value)}><option value="">{dutyRouting?'Все новые заявки — '+user.duty_shift.technician_name:form.priority==='ENTRAPMENT'?'Автоматически — текущий дежурный механик':form.noAddress?'Без исполнителя':differentAssignees?'Выберите исполнителя':'Закреплённый механик'}</option>{eligible.map(t=><option key={t.id} value={t.id}>{t.full_name}</option>)}</select></Field>{dutyRouting&&<p className="ticket-hint">В этой смене включён режим «Все заявки дежурному».</p>}</section>
-   <section className="ticket-form-section ticket-location"><div className="ticket-lift-choice" role="group" aria-label="Место заявки"><button type="button" aria-pressed={!form.noAddress} onClick={()=>set('noAddress',false)}>По адресу</button><button type="button" aria-pressed={form.noAddress} onClick={()=>setForm(f=>({...f,noAddress:true,building:'',elevator:'',secondElevator:'',unknown:false,entrance_hint:'',floor_hint:''}))}>Без адреса</button></div>
-    {form.noAddress?<p className="ticket-hint">Адрес и лифт не требуются.</p>:<><AddressPicker buildings={data.buildings} value={form.building} label="Адрес дома *" onChange={value=>setForm(f=>({...f,building:value,elevator:'',secondElevator:'',unknown:false}))}/>
-    <div className="ticket-field"><span>Лифт</span><div className="ticket-lift-choice"><button type="button" aria-pressed={!form.unknown} onClick={()=>set('unknown',false)}>Выбрать лифт</button><button type="button" aria-pressed={form.unknown} onClick={()=>setForm(f=>({...f,unknown:true,elevator:'',secondElevator:''}))}>{form.unknown&&<Check size={16}/>}Лифт пока неизвестен</button></div></div>
-    {form.unknown?<p className="ticket-hint">Лифт можно уточнить после создания заявки.</p>:form.building?<TicketLiftPicker key={form.building} lifts={lifts} selected={selected} limit={form.priority==='ENTRAPMENT'?1:2} onChange={ids=>setForm(f=>({...f,elevator:ids[0]||'',secondElevator:ids[1]||''}))}/>:<p className="ticket-hint">Сначала выберите адрес.</p>}
+   <section className="ticket-form-section ticket-location"><div className="ticket-lift-choice" role="group" aria-label="Место заявки"><button type="button" aria-pressed={!form.noAddress} onClick={()=>set('noAddress',false)}>По адресу</button><button type="button" aria-pressed={form.noAddress} onClick={()=>setForm(f=>({...f,noAddress:true,building:'',elevator:'',secondElevator:'',extraElevators:[],unknown:false,entrance_hint:'',floor_hint:''}))}>Без адреса</button></div>
+    {form.noAddress?<p className="ticket-hint">Адрес и лифт не требуются.</p>:<><AddressPicker buildings={data.buildings} value={form.building} label="Адрес дома *" onChange={value=>setForm(f=>({...f,building:value,elevator:'',secondElevator:'',extraElevators:[],unknown:false}))}/>
+    <div className="ticket-field"><span>Лифт</span><div className="ticket-lift-choice"><button type="button" aria-pressed={!form.unknown} onClick={()=>set('unknown',false)}>Выбрать лифт</button><button type="button" aria-pressed={form.unknown} onClick={()=>setForm(f=>({...f,unknown:true,elevator:'',secondElevator:'',extraElevators:[]}))}>{form.unknown&&<Check size={16}/>}Лифт пока неизвестен</button></div></div>
+    {form.unknown?<p className="ticket-hint">Лифт можно уточнить после создания заявки.</p>:form.building?<TicketLiftPicker key={form.building} lifts={lifts} selected={selected} limit={form.priority==='ENTRAPMENT'?1:undefined} onChange={ids=>setForm(f=>({...f,elevator:ids[0]||'',secondElevator:ids[1]||'',extraElevators:ids.slice(2)}))}/>:<p className="ticket-hint">Сначала выберите адрес.</p>}
     <div className="ticket-two-fields"><Field label="Подъезд, если известен"><input maxLength={50} value={form.entrance_hint} onChange={e=>set('entrance_hint',e.target.value)}/></Field><Field label="Этаж"><input maxLength={30} value={form.floor_hint} onChange={e=>set('floor_hint',e.target.value)}/></Field></div></>}
    </section>
    <section className="ticket-form-section"><h3>Что случилось</h3><div className="ticket-kind" role="group" aria-label="Тип обращения">{[['fault','Неисправность'],['entrapment','Застревание'],['other','Другой вопрос']].map(([kind,label])=><button key={kind} type="button" aria-pressed={form.kind===kind} className={kind==='entrapment'?'ticket-urgent-choice':''} onClick={()=>setType(kind,kind==='entrapment'?'ENTRAPMENT':'NORMAL')}>{kind==='entrapment'&&<TriangleAlert size={16}/ >}{label}</button>)}</div>
@@ -61,6 +61,6 @@ export default function TicketCreate({item={},data,user,onClose,onSaved}){
    <details className="ticket-form-section"><summary>Дополнительно</summary><Field label="Приоритет"><select value={form.priority} onChange={e=>setType(e.target.value==='ENTRAPMENT'?'entrapment':form.kind==='entrapment'?'fault':form.kind,e.target.value)}>{[['NORMAL','Обычный'],['HIGH','Высокий'],['ENTRAPMENT','Застревание'],['EMERGENCY','Аварийный'],['LOW','Низкий']].map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></Field><Field label="Краткое название — необязательно"><input maxLength={200} value={form.title} onChange={e=>set('title',e.target.value)}/></Field></details>
   </fieldset>
   {error&&<p className="error" role="alert">{error}</p>}{stage&&<p role="status">{stage}</p>}
-  <footer className="ticket-create-footer">{selected.length===2&&<p className="ticket-lift-summary">Одна заявка · 2 лифта</p>}<small>* Обязательные поля</small><button type="button" disabled={busy} onClick={()=>backNavigation.back()}>Отмена</button><button className="primary" disabled={busy||!user.can_create_ticket}>{busy?'Сохранение…':locked?'Повторить сохранение':'Создать заявку'}</button></footer>
+  <footer className="ticket-create-footer">{selected.length>1&&<p className="ticket-lift-summary">Одна заявка · {formatLiftCount(selected.length)}</p>}<small>* Обязательные поля</small><button type="button" disabled={busy} onClick={()=>backNavigation.back()}>Отмена</button><button className="primary" disabled={busy||!user.can_create_ticket}>{busy?'Сохранение…':locked?'Повторить сохранение':'Создать заявку'}</button></footer>
  </form></Dialog></div>;
 }

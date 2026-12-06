@@ -1,17 +1,21 @@
 import React,{useState} from 'react';
-import {Check,ChevronsUpDown,X} from 'lucide-react';
+import {Check,ChevronsUpDown} from 'lucide-react';
 import {entranceLabel} from './LiftDocuments';
 
-const formatCount=count=>count===1?'1 лифт':count+' лифта';
+export function formatLiftCount(count) {
+ const last=count%10, teens=count%100>=11&&count%100<=14;
+ return count+' '+(!teens&&last===1?'лифт':!teens&&last>=2&&last<=4?'лифта':'лифтов');
+}
 function entranceGroup(lift) {
  if(lift.entrance_kind==='LIFT')return 'Лифты дома';
- const text=entranceLabel(lift);
- const number=text.match(/^подъезд\s+№?\s*(\d+)(?=\s|\(|$)/iu)?.[1];
- return number?'Подъезд '+number:text;
+ const number=entranceLabel(lift).match(/^подъезд\s+№?\s*(\d+)(?=\s|\(|$)/iu)?.[1];
+ return number?'Подъезд '+number:'Лифты дома';
 }
 function liftName(lift) {
- return lift.entrance_kind==='LIFT'&&lift.entrance?entranceLabel(lift):
-  lift.display_number||lift.factory_number||lift.inventory_number||'Лифт №'+lift.id;
+ const raw=String(lift.entrance||'').trim();
+ if(lift.entrance_kind==='LIFT')return raw||'Не указан';
+ const part=raw.replace(/^(?:подъезд\s*)?№?\s*\d+(?=\s|\(|$)/iu,'').trim().replace(/^\((.*)\)$/u,'$1').trim();
+ return (part||raw||'Не указан').replace(/^./u,c=>c.toLocaleUpperCase('ru'));
 }
 export default function TicketLiftPicker({lifts,selected,onChange,limit}) {
  const [group,setGroup]=useState('');
@@ -26,27 +30,27 @@ export default function TicketLiftPicker({lifts,selected,onChange,limit}) {
  const rows=groups.get(active);
  const remove=id=>onChange(selected.filter(value=>value!==id));
  const toggle=id=>selected.includes(id)?remove(id):onChange(limit===1?[id]:[...selected,id]);
- const pair=rows.map(row=>row.id);
- const allSelected=pair.every(id=>selected.includes(id));
+ const ids=rows.map(row=>row.id), allSelected=ids.every(id=>selected.includes(id));
+ const selectAll=()=>onChange(allSelected?selected.filter(id=>!ids.includes(id)):[...new Set([...selected,...ids])]);
  return <section className="ticket-elevator-picker" aria-label="Лифт в выбранном доме">
-  <div className="ticket-elevator-heading"><strong>Лифты</strong><span aria-live="polite">{selected.length?formatCount(selected.length)+' в заявке':'Лифты не выбраны'}</span></div>
-  {groups.size>1&&<div className="ticket-entrances" role="group" aria-label="Подъезды">{[...groups.keys()].map(name=><button type="button" key={name} aria-pressed={active===name} onClick={()=>setGroup(name)}>{name}</button>)}</div>}
-  <div className="ticket-elevator-heading"><b>{active}</b>{limit===2&&rows.length===2&&
-   <button type="button" className="ticket-pair" onClick={()=>onChange(allSelected?[]:pair)}>{allSelected?'Снять выбор':'Выбрать оба'}</button>}</div>
-  <div className="ticket-elevator-grid" role="group" aria-label={active}>
-   {rows.map(lift=>{
-    const checked=selected.includes(lift.id);
-    const subtype=lift.entrance_kind==='LIFT'?'':entranceLabel(lift).slice(active.length).trim().replace(/^\(|\)$/g,'');
-    return <button type="button" key={lift.id} className="ticket-elevator-card" aria-pressed={checked} disabled={limit>1&&selected.length>=limit&&!checked} onClick={()=>toggle(lift.id)}>
-     <span className="ticket-elevator-icons"><ChevronsUpDown size={18} aria-hidden="true"/><span className="ticket-elevator-check">{checked&&<Check size={12} aria-hidden="true"/>}</span></span>
-     <strong>{liftName(lift)}</strong><small>{[subtype||lift.model,lift.capacity_kg&&lift.capacity_kg+' кг'].filter(Boolean).join(' · ')}</small>
-    </button>;
-   })}
-  </div>
-  {selected.length>0&&<div className="ticket-selected-lifts" aria-label="Выбранные лифты">{selected.map(id=>{
-   const lift=lifts.find(row=>row.id===id);
-   return lift&&<button type="button" key={id} aria-label={'Убрать '+liftName(lift)} onClick={()=>remove(id)}>{liftName(lift)}<X size={13}/></button>;
+  <div className="ticket-elevator-heading"><strong>Лифты</strong><span aria-live="polite">{selected.length?'Выбрано '+formatLiftCount(selected.length):'Лифты не выбраны'}</span></div>
+  {groups.size>1&&<div className="ticket-entrances" role="group" aria-label="Подъезды">{[...groups.keys()].map(name=>{
+   const count=groups.get(name).filter(lift=>selected.includes(lift.id)).length;
+   return <button type="button" key={name} aria-pressed={active===name} onClick={()=>setGroup(name)}>{name}{count>0&&<small> · {count}</small>}</button>;
   })}</div>}
+  <div className="ticket-elevator-panel">
+   <div className="ticket-elevator-heading"><b>{active}</b>{limit!==1&&rows.length>1&&<button type="button" className="ticket-pair" onClick={selectAll}>{allSelected?'Снять выбор':'Выбрать все'}</button>}</div>
+   <div className="ticket-elevator-grid" role="group" aria-label={active}>
+    {rows.map(lift=>{
+     const checked=selected.includes(lift.id),name=liftName(lift);
+     const ambiguous=rows.filter(row=>liftName(row)===name).length>1;
+     return <button type="button" key={lift.id} className="ticket-elevator-card" aria-pressed={checked} onClick={()=>toggle(lift.id)} title={ambiguous?lift.display_number:undefined}>
+      <span className="ticket-elevator-glyph" aria-hidden="true"><ChevronsUpDown size={13}/><i/></span>
+      <strong>{name}{ambiguous&&<small> · {lift.display_number||lift.id}</small>}</strong><span className="ticket-elevator-check">{checked&&<Check size={14} aria-hidden="true"/>}</span>
+     </button>;
+    })}
+   </div>
+  </div>
   {limit===1&&<p className="ticket-hint">Для застревания выберите один лифт.</p>}
  </section>;
 }

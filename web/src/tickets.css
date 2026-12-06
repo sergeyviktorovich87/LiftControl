@@ -21,3 +21,14 @@
 .ticket-elevator-card[aria-pressed=true] .ticket-elevator-check { background:var(--green); border-color:var(--green); color:white; }
 .ticket-lift-summary { color:var(--muted); font-size:12px; }
 @media(max-width:540px) { .ticket-lift-summary { flex-basis:100%; } }
+
+/* Compact, selectable cards: one location label, large tap area. */
+.ticket-elevator-panel{border:1px solid var(--line);border-radius:14px;padding:10px;display:grid;gap:8px;min-width:0}
+.ticket-elevator-card{display:flex;align-items:center;justify-content:flex-start;gap:8px;min-height:58px;padding:10px;border-radius:12px}
+.ticket-elevator-card strong{font-size:14px;flex:1;min-width:0;line-height:1.25;font-weight:600}
+.ticket-elevator-card strong small{font-size:10px;display:block;font-weight:400}
+.ticket-elevator-glyph{display:grid;justify-items:center;flex:none;color:var(--green)}
+.ticket-elevator-glyph i{display:block;width:19px;height:22px;border:1.8px solid currentColor;border-radius:3px;background:linear-gradient(to right,transparent 46%,currentColor 46%,currentColor 54%,transparent 54%)}
+.ticket-elevator-check{border-radius:5px;flex:none;width:19px;height:19px}
+.ticket-entrances button small{font-size:11px}
+@media(max-width:360px){.ticket-elevator-panel{padding:7px}.ticket-elevator-card{padding:7px;gap:5px}.ticket-elevator-card strong{font-size:13px}}
