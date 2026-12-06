@@ -67,7 +67,7 @@ def can_complete_ticket(user, ticket):
 
 
 def can_stop_ticket(user, ticket):
-    return bool(ticket.elevator_id) and can_finish_ticket(user, ticket) and ticket.status == Ticket.Status.IN_PROGRESS
+    return bool(ticket.elevator_id) and not ticket.second_elevator_id and can_finish_ticket(user, ticket) and ticket.status == Ticket.Status.IN_PROGRESS
 
 
 def add_event(ticket, user, action, before='', after='', reason=''):
@@ -119,22 +119,30 @@ def can_assign_ticket(user):
 def create_ticket(user, validated, *, offline_at=None):
     if not (can_create_ticket(user) or (offline_at is not None and is_on_duty(user, offline_at))):
         raise PermissionDenied('Создавать заявки может диспетчер или механик на действующем дежурстве.')
-    from .models import Elevator, Organization
-    Organization.objects.select_for_update().get(pk=org(user).pk)
+    from .models import Building, Elevator, Organization
+    company = org(user)
+    Organization.objects.select_for_update().get(pk=company.pk)
     selected_lift = validated.get('elevator')
-    lift = Elevator.objects.select_for_update().get(pk=selected_lift.pk, organization=org(user)) if selected_lift else None
-    if lift and not lift.active:
-        raise ValidationError('Нельзя создавать заявку на лифт из архива.')
+    selected_other = validated.get('second_elevator')
     validated = dict(validated)
-    if validated.get('priority') == Ticket.Priority.ENTRAPMENT and not validated.get('title', '').strip():
+    priority = validated.get('priority')
+    if priority == Ticket.Priority.ENTRAPMENT and not validated.get('title', '').strip():
         validated['title'] = 'Застревание'
+    if selected_other and (not selected_lift or selected_lift.pk == selected_other.pk):
+        raise ValidationError({'second_elevator': 'Выберите два разных лифта в одном доме.'})
+    if selected_other and priority == Ticket.Priority.ENTRAPMENT:
+        raise ValidationError({'priority': 'Для застревания укажите один лифт или оформите отдельную заявку.'})
     selected = validated.pop('assigned_to', None)
-    from .models import Building
-    building = validated.get('building') or (lift.building if lift else None)
-    if building and not Building.objects.select_for_update().filter(pk=building.pk, organization=org(user),deleted_at__isnull=True).exists():
+    building = validated.get('building') or (selected_lift.building if selected_lift else None)
+    if building and not Building.objects.select_for_update().filter(pk=building.pk, organization=company, deleted_at__isnull=True).exists():
         raise ValidationError({'building': 'Выберите дом своей организации.'})
-    if lift and lift.building_id != building.pk:
-        raise ValidationError({'elevator': 'Лифт находится в другом доме.'})
+    selected_ids = [row.pk for row in (selected_lift, selected_other) if row]
+    lifts = {row.pk: row for row in Elevator.objects.select_for_update().filter(
+        pk__in=selected_ids, organization=company, building=building, active=True, deleted_at__isnull=True).order_by('pk')}
+    if len(lifts) != len(selected_ids):
+        raise ValidationError({'elevator': 'Выберите действующие лифты в указанном доме.'})
+    lift = lifts.get(selected_lift.pk) if selected_lift else None
+    other = lifts.get(selected_other.pk) if selected_other else None
     validated['building'] = building
     # Routing is a server decision at creation time. Existing tickets keep their assignee.
     now = timezone.now()
@@ -149,6 +157,8 @@ def create_ticket(user, validated, *, offline_at=None):
             assignee = None
     else:
         assignee = eligible_assignee(user, selected.pk if hasattr(selected, 'pk') else selected) if selected else None
+    if other and assignee is None and lift.assigned_technician_id != other.assigned_technician_id:
+        raise ValidationError({'assigned_to': 'У лифтов разное закрепление. Выберите одного исполнителя для заявки.'})
     if assignee is None and validated.get('priority') == Ticket.Priority.ENTRAPMENT:
         now = timezone.now()
         for shift in DutyShift.objects.filter(organization=org(user), start__lte=now, end__gt=now).order_by('-start', '-pk'):
@@ -433,6 +443,8 @@ def change_ticket_type(user, ticket_id, priority, reason, people_released=False)
         raise PermissionDenied('Изменить тип открытой заявки может исполнитель, дежурный или диспетчер.')
     if priority not in Ticket.Priority.values:
         raise ValidationError({'priority':'Выберите тип заявки.'})
+    if priority == Ticket.Priority.ENTRAPMENT and ticket.second_elevator_id:
+        raise ValidationError({'priority': 'Для застревания оформите отдельную заявку на нужный лифт.'})
     text=reason.strip() if isinstance(reason,str) else ''
     if not 5<=len(text)<=1000:
         raise ValidationError({'reason':'Укажите причину изменения (5–1000 символов).'})

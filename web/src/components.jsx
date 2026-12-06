@@ -102,7 +102,7 @@ export function AddressPicker({buildings,value,onChange,disabled=false,label='Д
            const text=event.currentTarget.value;
            const exact=buildings.find(row=>display(row)===text);
            setDraft(exact?null:text);
-           setOpen(true);
+           setOpen(!exact);
            setActive(-1);
            if((exact?.id??'')!==(selected?.id??''))onChange(exact?.id??'');
          }}/>

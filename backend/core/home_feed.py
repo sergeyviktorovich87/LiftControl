@@ -98,7 +98,7 @@ def feed(request):
         if not person:
             rows=rows.none()
         else:
-            rows=rows.filter(Q(assigned_to_id=person) | Q(assigned_to__isnull=True,
+            rows=rows.filter(Q(assigned_to_id=person) | Q(assigned_to__isnull=True, second_elevator__isnull=True,
                 elevator__assigned_technician_id=person) & ~Q(priority='ENTRAPMENT'))
     search=request.query_params.get('search','').strip()
     if len(search)>150:raise ValidationError('Поиск ограничен 150 символами.')

@@ -72,9 +72,10 @@
 .home-ticket-place {
  display: block;
  margin-top: 3px;
- color: var(--green);
- font-size: 20px;
- line-height: 1.2;
+ color: var(--muted);
+ font-size: 12px;
+ font-weight: 500;
+ line-height: 1.35;
 }
 .home-ticket-problem { font-size: 13px; }
 .home-ticket-problem .home-urgent { display: table; margin: 0 0 3px; }

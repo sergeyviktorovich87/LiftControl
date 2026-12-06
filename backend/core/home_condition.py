@@ -16,7 +16,7 @@ def current_lifts(company):
 
 
 def recent(company, now, days=7):
-    return Ticket.objects.filter(organization=company, elevator__in=current_lifts(company),
+    return Ticket.objects.filter(organization=company,
         created_at__gte=now-timedelta(days=days), created_at__lte=now).exclude(status='CANCELED')
 
 
@@ -35,7 +35,7 @@ def condition(request):
     from .repair_state import repair_events
     decisions=repair_events().filter(organization=company,ticket_id=OuterRef('pk')).order_by('-pk')
     can_intervene = manager(request.user)
-    work = Ticket.objects.filter(organization=company,elevator_id__in=lifts,
+    work = Ticket.objects.filter(Q(elevator_id__in=lifts) | Q(second_elevator_id__in=lifts), organization=company,
         status__in=['NEW','IN_PROGRESS','STOPPED','LONG_REPAIR']).annotate(
             repair_decision=Exists(decisions),repair_note=Subquery(decisions.values('reason')[:1])
         ).filter(Q(status__in=['STOPPED','LONG_REPAIR']) | Q(repair_decision=True)).exclude(
@@ -47,9 +47,12 @@ def condition(request):
     ranks = {'LONG_REPAIR':0,'STOPPED':1,'IN_PROGRESS':2,'NEW':3}
     chosen = {}
     for ticket in work:
-        previous = chosen.get(ticket.elevator_id)
-        if previous is None or ranks[ticket.status] < ranks[previous.status]:
-            chosen[ticket.elevator_id] = ticket
+        for lift_id in (ticket.elevator_id, ticket.second_elevator_id):
+            if lift_id not in lifts:
+                continue
+            previous = chosen.get(lift_id)
+            if previous is None or ranks[ticket.status] < ranks[previous.status]:
+                chosen[lift_id] = ticket
     repairs = []
     for lift in lifts.values():
         ticket = chosen.get(lift.pk)
@@ -60,9 +63,16 @@ def condition(request):
             'status':ticket.status if ticket else 'STOPPED',
             'reason':(ticket.long_repair_reason or ticket.stop_reason or ticket.repair_note or current_ticket_title(ticket)) if ticket else lift.stop_reason,
             'since':(ticket.stopped_at or ticket.accepted_at or ticket.created_at) if ticket else lift.stopped_at})
-    attention = [{**lift_data(lifts[row['elevator_id']]), 'count':row['count'], 'latest_at':row['latest_at']}
-        for row in recent(company, now, config['attention_days']).filter(elevator_id__in=lifts).values('elevator_id').annotate(count=Count('pk'), latest_at=Max('created_at'))
-        .filter(count__gte=config['attention_count']).order_by('-count','-latest_at','elevator_id')]
+    calls = recent(company, now, config['attention_days'])
+    totals = {}
+    for field in ('elevator_id', 'second_elevator_id'):
+        for row in calls.filter(**{f'{field}__in': lifts}).values(field).annotate(count=Count('pk'), latest_at=Max('created_at')):
+            lift_id = row[field]
+            count, latest = totals.get(lift_id, (0, row['latest_at']))
+            totals[lift_id] = (count + row['count'], max(latest, row['latest_at']))
+    attention = [{**lift_data(lifts[lift_id]), 'count': count, 'latest_at': latest}
+        for lift_id, (count, latest) in sorted(totals.items(), key=lambda item: (-item[1][0], -item[1][1].timestamp(), item[0]))
+        if count >= config['attention_count']]
     payload = {'repairs':repairs, 'attention':attention, 'since':now-timedelta(days=config['attention_days']), 'through':now,'preferences':config}
     if can_intervene:
         payload['interventions'] = intervention_rows(company, now, lifts, work, chosen)
@@ -77,6 +87,6 @@ def attention_tickets(request, pk):
     config=preferences(company)
     lift = get_object_or_404(current_lifts(company), pk=pk)
     from .serializers import TicketSerializer
-    rows = recent(company, now, config['attention_days']).filter(elevator=lift).order_by('-created_at','-pk')
+    rows = recent(company, now, config['attention_days']).filter(Q(elevator=lift) | Q(second_elevator=lift)).select_related('elevator', 'second_elevator').order_by('-created_at','-pk')
     return Response({'lift':lift_data(lift), 'since':now-timedelta(days=config['attention_days']), 'preferences':config, 'tickets':TicketSerializer(rows,many=True,context={'request':request}).data},
         headers={'Cache-Control':'private, no-store'})

@@ -5,3 +5,19 @@
 @media (max-width: 860px) {
   .ticket-create-form:has(.address-picker-results) .ticket-create-footer { position: static; }
 }
+
+.ticket-elevator-picker { display:grid; gap:8px; min-width:0; }
+.ticket-elevator-heading { display:flex; gap:8px; align-items:center; justify-content:space-between; min-height:26px; }
+.ticket-elevator-heading span { color:var(--green); font-size:12px; }
+.ticket-entrances, .ticket-selected-lifts { display:flex; flex-wrap:wrap; gap:6px; }
+.ticket-entrances button, .ticket-selected-lifts button { min-height:36px; font-size:12px; }
+.ticket-selected-lifts button { background:var(--pale); border-radius:18px; }
+.ticket-elevator-heading .ticket-pair { padding:7px; border:0; background:transparent; color:var(--green); font-size:12px; }
+.ticket-elevator-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+.ticket-elevator-card { display:grid; gap:4px; min-width:0; text-align:left; align-content:start; justify-items:stretch; padding:10px; border-radius:12px; white-space:normal; overflow-wrap:anywhere; }
+.ticket-elevator-card small { color:var(--muted); font-size:11px; }
+.ticket-elevator-icons { display:flex; justify-content:space-between; align-items:center; }
+.ticket-elevator-check { display:grid; place-items:center; width:19px; height:19px; border:1px solid var(--line); border-radius:50%; }
+.ticket-elevator-card[aria-pressed=true] .ticket-elevator-check { background:var(--green); border-color:var(--green); color:white; }
+.ticket-lift-summary { color:var(--muted); font-size:12px; }
+@media(max-width:540px) { .ticket-lift-summary { flex-basis:100%; } }

@@ -4,8 +4,8 @@ export const openTicket = ticket => !terminal.has(ticket.status);
 export function mechanicOwns(ticket, lift, technician) {
   if (!technician) return false;
   // Keep ownership consistent with Ticket.responsible_id: an unassigned
-  // entrapment never inherits the regular lift mechanic.
-  const assigned = ticket.assigned_to ?? (ticket.priority === 'ENTRAPMENT' ? null : lift?.assigned_technician);
+  // entrapment or a two-lift ticket uses explicit assignment.
+  const assigned = ticket.assigned_to ?? (ticket.priority === 'ENTRAPMENT' || ticket.second_elevator ? null : lift?.assigned_technician);
   return assigned != null && Number(assigned) === Number(technician);
 }
 

@@ -1,5 +1,6 @@
 """Audited removal from working lists, retaining incident and maintenance history."""
 from django.db import transaction
+from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
@@ -34,7 +35,7 @@ def archive_elevator(user, pk, data):
         raise PermissionDenied('Удалить лифт из рабочих списков может администратор или директор.')
     lift = get_object_or_404(Elevator.objects.select_for_update(), pk=pk, organization=org(user))
     text = reason(data)
-    if Ticket.objects.filter(elevator=lift).exclude(status__in=['DONE', 'CANCELED']).exists():
+    if Ticket.objects.filter(Q(elevator=lift) | Q(second_elevator=lift)).exclude(status__in=['DONE', 'CANCELED']).exists():
         raise ValidationError('Сначала завершите открытые заявки этого лифта.')
     lift.active = False
     lift.save(update_fields=['active'])

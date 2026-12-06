@@ -163,6 +163,7 @@ class Ticket(models.Model):
 
     building = models.ForeignKey(Building, null=True, blank=True, on_delete=models.PROTECT, related_name='tickets')
     elevator = models.ForeignKey(Elevator, null=True, blank=True, on_delete=models.PROTECT, related_name='tickets')
+    second_elevator = models.ForeignKey(Elevator, null=True, blank=True, on_delete=models.PROTECT, related_name='secondary_tickets')
     entrance_hint = models.CharField(max_length=50, blank=True, default='', db_default='')
     floor_hint = models.CharField(max_length=30, blank=True, default='', db_default='')
     contact_name = models.CharField(max_length=150, blank=True, default='', db_default='')
@@ -197,7 +198,7 @@ class Ticket(models.Model):
 
     @property
     def responsible_id(self):
-        return self.assigned_to_id or (self.elevator.assigned_technician_id if self.elevator_id and self.priority != self.Priority.ENTRAPMENT else None)
+        return self.assigned_to_id or (self.elevator.assigned_technician_id if self.elevator_id and not self.second_elevator_id and self.priority != self.Priority.ENTRAPMENT else None)
 
     def __str__(self):
         return f'#{self.pk or "—"} {self.title}'
