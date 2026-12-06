@@ -10,15 +10,15 @@ from .ticket_flow import current_ticket_title
 
 def responsible(ticket):
     person = ticket.assigned_to
-    if not person and ticket.elevator_id and ticket.priority != Ticket.Priority.ENTRAPMENT:
+    if not person and ticket.elevator_id and not ticket.second_elevator_id and ticket.priority != Ticket.Priority.ENTRAPMENT:
         person = ticket.elevator.assigned_technician
     return person.full_name if person and person.active and person.organization_id == ticket.organization_id else ''
 
 
-def ticket_row(ticket, reason, since, due=None):
+def ticket_row(ticket, reason, since, due=None, lift=None):
     return {
-        'kind': reason, 'ticket_id': ticket.pk, 'lift_id': ticket.elevator_id,
-        'address': ticket.location_address, 'location': ticket.location_label,
+        'kind': reason, 'ticket_id': ticket.pk, 'lift_id': lift.pk if lift else ticket.elevator_id,
+        'address': ticket.location_address, 'location': lift.display_number if lift else ticket.location_label,
         'title': current_ticket_title(ticket), 'responsible': responsible(ticket),
         'since': since, 'due': due,
     }
@@ -27,7 +27,7 @@ def ticket_row(ticket, reason, since, due=None):
 def intervention_rows(company, now, lifts, repair_tickets, chosen_repairs):
     today = timezone.localdate(now, ZoneInfo(company.timezone))
     waiting = Ticket.objects.filter(
-        Q(elevator_id__in=lifts) | Q(elevator__isnull=True, building__deleted_at__isnull=True),
+        Q(elevator_id__in=lifts) | Q(second_elevator_id__in=lifts) | Q(elevator__isnull=True, building__deleted_at__isnull=True),
         organization=company, accepted_at__isnull=True,
         status__in=[Ticket.Status.NEW, Ticket.Status.ASSIGNED],
     ).select_related('building', 'elevator__building', 'elevator__assigned_technician', 'assigned_to')
@@ -43,9 +43,9 @@ def intervention_rows(company, now, lifts, repair_tickets, chosen_repairs):
                and ticket.expected_repair_date and ticket.expected_repair_date < today]
     overdue.sort(key=lambda ticket: (ticket.expected_repair_date, ticket.pk))
     for ticket in overdue:
-        lift = lifts[ticket.elevator_id]
+        lift = lifts.get(ticket.elevator_id) or lifts[ticket.second_elevator_id]
         since = lift.stopped_at or ticket.stopped_at or ticket.repair_started
-        attention['overdue'].append(ticket_row(ticket, 'overdue', since, ticket.expected_repair_date))
+        attention['overdue'].append(ticket_row(ticket, 'overdue', since, ticket.expected_repair_date, lift=lift))
 
     overdue_lifts = {ticket.elevator_id for ticket in overdue}
     stopped = sorted((lift for lift in lifts.values() if lift.stopped_at and lift.pk not in overdue_lifts),
@@ -53,7 +53,7 @@ def intervention_rows(company, now, lifts, repair_tickets, chosen_repairs):
     for lift in stopped:
         ticket = chosen_repairs.get(lift.pk)
         if ticket:
-            attention['stopped'].append(ticket_row(ticket, 'stopped', lift.stopped_at))
+            attention['stopped'].append(ticket_row(ticket, 'stopped', lift.stopped_at, lift=lift))
         else:
             person = lift.assigned_technician
             attention['stopped'].append({

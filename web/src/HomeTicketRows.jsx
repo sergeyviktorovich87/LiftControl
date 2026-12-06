@@ -43,6 +43,7 @@ export default function HomeTicketRows({rows,data,zone,showNextStep,onOpen,daily
   <div className="home-ticket-cards">
    {tickets.map(ticket=>{
     const lift=lifts.get(ticket.elevator);
+    const secondLift=lifts.get(ticket.second_elevator);
     const place=lift?entranceLabel(lift):ticket.entrance_hint?'Подъезд '+ticket.entrance_hint:ticket.elevator?ticket.elevator_label||'Лифт №'+ticket.elevator:ticket.address||ticket.building?'Лифт не уточнён':'';
     const urgent=ticket.priority==='ENTRAPMENT'&&openTicket(ticket);
     const step=showNextStep?nextTicketStep(ticket):'';
@@ -50,7 +51,7 @@ export default function HomeTicketRows({rows,data,zone,showNextStep,onOpen,daily
     const status=ticketDisplayStatus(ticket);
     return <button type="button" className={'home-ticket'+(daily?' daily-ticket':'')+(urgent?' home-ticket-critical':'')} key={ticket.id} onClick={()=>onOpen(ticket)}>
      <span className="home-ticket-numbers"><span className="home-ticket-day-number"><small>За день</small><b>{ticket.day_number??fallback.get(ticket.id)??'—'}</b></span><span className="home-ticket-id"><small>Заявка</small><b>№{ticket.id}</b></span></span>
-     <span className="home-ticket-address"><b>{ticket.address||'Без адреса'}</b>{place&&<strong className="home-ticket-place">{place}</strong>}</span>
+     <span className="home-ticket-address"><b>{ticket.address||'Без адреса'}</b>{place&&<span className="home-ticket-place">{place}{ticket.second_elevator&&' · '+[ticket.elevator_label,ticket.second_elevator_label||secondLift?.display_number||'Лифт №'+ticket.second_elevator].filter(Boolean).join(' и ')}</span>}</span>
      <span className="home-ticket-problem">{urgent&&<span className="home-urgent">Застревание</span>}{ticket.title||ticket.description}{step&&<small className="home-next-step">{step}</small>}<small className="home-ticket-person">{ticket.technician_name||people.get(ticket.assigned_to)||'Не назначен'}</small></span>
      <span className="home-ticket-status">{Number.isFinite(stamp)&&<time dateTime={ticket.created_at}>{clock.format(stamp)}</time>}<Badge value={status}>{status==='REPAIR'?'Лифт в ремонте':undefined}</Badge></span>
      <ChevronRight className="home-ticket-arrow" size={16} aria-hidden="true"/>

@@ -51,7 +51,7 @@ def acknowledge(request):
         if role(request.user) != 'MECHANIC':
             rows = rows.none()
         rows = rows.filter(Q(ticket__assigned_to_id=technician_id(request.user)) |
-                          Q(ticket__assigned_to__isnull=True,
+                          Q(ticket__assigned_to__isnull=True, ticket__second_elevator__isnull=True,
                             ticket__priority__in=['NORMAL','HIGH','LOW','EMERGENCY'],
                             ticket__elevator__assigned_technician_id=technician_id(request.user)))
         ids = [row.pk for row in rows.select_related('ticket')

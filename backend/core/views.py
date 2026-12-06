@@ -201,7 +201,7 @@ class ElevatorViewSet(TenantViewSet):
 class TicketViewSet(TenantViewSet):
     permission_classes = [MemberAccess]
     queryset = Ticket.objects.select_related(
-        'building', 'elevator__building', 'elevator__assigned_technician', 'assigned_to', 'created_by'
+        'building', 'elevator__building', 'elevator__assigned_technician', 'second_elevator', 'assigned_to', 'created_by'
     ).annotate(has_repair_decision=Exists(repair_events().filter(ticket_id=OuterRef('pk'),organization_id=OuterRef('organization_id'))),last_dispatch=Subquery(TicketEvent.objects.filter(
         ticket_id=OuterRef('pk'), action__in=('created', 'reassigned'),
     ).order_by('-pk').values('pk')[:1])).prefetch_related(
@@ -220,7 +220,7 @@ class TicketViewSet(TenantViewSet):
         serializer.is_valid(raise_exception=True)
         # The server validates assignment; author and status remain server controlled.
         allowed = {k: v for k, v in serializer.validated_data.items()
-                   if k in ('building', 'elevator', 'title', 'description', 'priority', 'assigned_to', 'entrance_hint', 'floor_hint', 'contact_name', 'contact_phone')}
+                   if k in ('building', 'elevator', 'second_elevator', 'title', 'description', 'priority', 'assigned_to', 'entrance_hint', 'floor_hint', 'contact_name', 'contact_phone')}
         ticket = create_ticket(request.user, allowed)
         return Response(self.get_serializer(ticket).data, status=201)
 

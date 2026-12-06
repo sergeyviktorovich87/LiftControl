@@ -8,7 +8,7 @@ from .access import org, manager, technician_id
 class TenantSerializer(serializers.ModelSerializer):
     def validate(self, attrs):
         organization = org(self.context['request'].user)
-        for key in ('building','elevator','assigned_technician','assigned_to','technician'):
+        for key in ('building','elevator','second_elevator','assigned_technician','assigned_to','technician'):
             item = attrs.get(key)
             if item is not None and getattr(item,'deleted_at',None):
                 raise serializers.ValidationError({key:'Этот объект удалён. Выберите действующий объект.'})
@@ -106,6 +106,7 @@ class TicketSerializer(TenantSerializer):
     address = serializers.CharField(source='location_address', read_only=True)
     elevator_factory_number = serializers.CharField(source='elevator.factory_number', read_only=True, default='')
     elevator_label = serializers.CharField(source='location_label', read_only=True)
+    second_elevator_label = serializers.CharField(source='second_elevator.display_number', read_only=True, default='')
     technician_name = serializers.CharField(source='assigned_to.full_name', read_only=True, default='')
     status_display = serializers.CharField(source='get_status_display', read_only=True)
     created_by_name = serializers.SerializerMethodField()
@@ -223,6 +224,12 @@ class TicketSerializer(TenantSerializer):
             if building and building.pk != lift.building_id:
                 raise serializers.ValidationError({'elevator': 'Лифт находится в другом доме.'})
             attrs['building'] = lift.building
+        other = attrs.get('second_elevator', self.instance.second_elevator if self.instance else None)
+        if other:
+            if attrs.get('priority', self.instance.priority if self.instance else None) == Ticket.Priority.ENTRAPMENT:
+                raise serializers.ValidationError({'priority': 'Для застревания укажите один лифт или оформите отдельную заявку.'})
+            if not lift or lift.pk == other.pk or lift.building_id != other.building_id:
+                raise serializers.ValidationError({'second_elevator': 'Выберите два разных лифта в одном доме.'})
         return attrs
 
 

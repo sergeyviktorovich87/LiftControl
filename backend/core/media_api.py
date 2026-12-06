@@ -64,7 +64,7 @@ def catalogue(request):
         lift = number(query['elevator'])
         rows = rows.filter(
             Q(links__elevator_id=lift)
-            | Q(links__ticket__elevator_id=lift)
+            | Q(links__ticket__elevator_id=lift) | Q(links__ticket__second_elevator_id=lift)
             | (task_scope & Q(links__task__elevator_id=lift))
         )
     if query.get('source') == 'chat':

@@ -70,6 +70,36 @@ class BuildingTicketTests(TestCase):
         legacy=self.post('tickets/',{'elevator':self.lift.pk,'title':'Старый клиент'})
         self.assertEqual(legacy.status_code,201,legacy.data);self.assertEqual(legacy.data['building'],self.home.pk)
 
+    def test_two_lifts_one_ticket_and_explicit_repair_for_both(self):
+        second = Elevator.objects.create(building=self.home, factory_number='SECOND')
+        for extra in (
+            {'second_elevator': self.wrong.pk}, {'second_elevator': self.foreignlift.pk},
+            {'second_elevator': self.lift.pk}, {'priority': 'ENTRAPMENT', 'second_elevator': second.pk},
+        ):
+            response = self.create(elevator=self.lift.pk, **extra)
+            self.assertEqual(response.status_code, 400, response.data)
+        body = {'building': self.home.pk, 'elevator': self.lift.pk, 'second_elevator': second.pk,
+                'title': 'Оба лифта стоят', 'description': 'Не реагируют на вызов'}
+        operation = {'id': str(uuid.uuid4()), 'type': 'create', 'occurred_at': timezone.now().isoformat(), 'body': body}
+        response = self.post('mobile/sync/', operation)
+        self.assertEqual(response.status_code, 201, response.data)
+        ticket = response.data['ticket']
+        self.assertEqual(ticket['second_elevator'], second.pk)
+        self.assertEqual(self.post('mobile/sync/', operation).data['ticket']['id'], ticket['id'])
+        self.assertEqual(Ticket.objects.count(), 1)
+        self.assertEqual(self.post(f'tickets/{ticket["id"]}/change-type/', {'priority': 'ENTRAPMENT', 'reason': 'Новый звонок'}).status_code, 400)
+        self.assertEqual(self.post(f'tickets/{ticket["id"]}/mark-repair/', {'reason': 'Проверить оба привода'}).status_code, 200)
+        repairs = self.client.get('/api/home/condition/').data['repairs']
+        self.assertEqual({row['id'] for row in repairs}, {self.lift.pk, second.pk})
+        self.assertEqual({row['ticket_id'] for row in repairs}, {ticket['id']})
+
+    def test_two_lifts_with_different_assignees_require_assignment(self):
+        second = Elevator.objects.create(building=self.home, factory_number='SECOND', assigned_technician=self.worker)
+        self.assertEqual(self.create(elevator=self.lift.pk, second_elevator=second.pk).status_code, 400)
+        response = self.create(elevator=self.lift.pk, second_elevator=second.pk, assigned_to=self.worker.pk)
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data['assigned_to'], self.worker.pk)
+
     def test_addressless_ticket_is_visible_to_team_but_only_executor_can_work(self):
         response=self.post('tickets/',{'building':None,'elevator':None,'title':'Забрать плату','assigned_to':self.worker.pk})
         self.assertEqual(response.status_code,201,response.data)

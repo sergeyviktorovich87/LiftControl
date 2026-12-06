@@ -19,7 +19,7 @@ SALT = 'liftcontrol.notification-content.v1'
 def ticket_text(event):
     t = event.ticket
     return '\n'.join(filter(None, [t.location_address or 'Без адреса',
-        t.location_label if t.building_id or t.elevator_id else '', t.title, t.description, event.reason]))
+        t.location_label if t.building_id or t.elevator_id else '', t.second_elevator.display_number if t.second_elevator_id else '', t.title, t.description, event.reason]))
 
 
 def task_text(event):
@@ -39,7 +39,7 @@ def inbox_text(row):
     if row.event_type == 'commissioning_progress':
         return CommissioningProgress.objects.filter(pk=row.event_id, lift__project__organization_id=company).values_list('description', flat=True).first() or ''
     if row.event_type in ('ticket', 'ticket_delivery'):
-        event = TicketEvent.objects.select_related('ticket__elevator__building').filter(pk=row.event_id, organization_id=company).first()
+        event = TicketEvent.objects.select_related('ticket__elevator__building', 'ticket__second_elevator').filter(pk=row.event_id, organization_id=company).first()
         return ticket_text(event) if event else ''
     if row.event_type == 'ticket_comment':
         return TicketComment.objects.filter(pk=row.event_id, organization_id=company).values_list('body', flat=True).first() or ''
@@ -77,7 +77,7 @@ def fetch_content(request):
         raise PermissionDenied('Доступ отозван.')
     if target == 'ticket':
         from .notification_preferences import ticket_recipients
-        event = get_object_or_404(TicketEvent.objects.select_related('ticket__elevator__building'), pk=event_id, organization_id=company)
+        event = get_object_or_404(TicketEvent.objects.select_related('ticket__elevator__building', 'ticket__second_elevator'), pk=event_id, organization_id=company)
         if not ticket_recipients(event.ticket, event.action).filter(user=user).exists():
             raise PermissionDenied('Нет доступа.')
         body = ticket_text(event)
