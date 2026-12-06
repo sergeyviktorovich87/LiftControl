@@ -1,11 +1,9 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {Plus,Search,ChevronRight,RefreshCw,TriangleAlert} from 'lucide-react';
+import {Plus,ChevronRight,RefreshCw,TriangleAlert} from 'lucide-react';
 import {api,record} from './api';
-import {Badge} from './components';
-import {entranceLabel} from './LiftDocuments';
 import {DutyAssignmentBanner} from './DutyAssignment';
 import {useLiveRefresh} from './liveRefresh';
-import {nextTicketStep,openTicket} from './workFocus';
+import HomeTicketRows from './HomeTicketRows';
 import LegacyHomeTickets from './LegacyHomeTickets';
 import HomeSidebar from './HomeSidebar';
 import useBackLayer,{backNavigation} from './useBackLayer';
@@ -19,16 +17,15 @@ function FeedBackLayer({onBack}){useBackLayer(onBack);return null;}
 
 function DailyHome({user,data,onOpen,onCreate,onRefresh,onAll,onLift}){
  const [feed,setFeed]=useState(null),[condition,setCondition]=useState(null),[error,setError]=useState(''),[conditionError,setConditionError]=useState(''),[busy,setBusy]=useState(false);
- const [view,setView]=useState('today'),[filter,setFilter]=useState('all'),[mine,setMine]=useState(false),[query,setQuery]=useState(''),[search,setSearch]=useState(''),[page,setPage]=useState(1);
+ const [view,setView]=useState('today'),[filter,setFilter]=useState('all'),[mine,setMine]=useState(false),[page,setPage]=useState(1);
  const serial=useRef(0),mounted=useRef(true);
  const scope=user.id+':'+user.organization_id;
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;serial.current++;};},[]);
- useEffect(()=>{const timer=setTimeout(()=>{setSearch(query);setPage(1);},250);return()=>clearTimeout(timer);},[query]);
- const requestKey=[scope,view,filter,mine,search,page].join(':');
+ const requestKey=[scope,view,filter,mine,page].join(':');
  const load=async(signal)=>{
   const id=++serial.current;
   setBusy(true);
-  const params=new URLSearchParams({view,state:filter,page:String(page),search,mine:mine?'1':'0'});
+  const params=new URLSearchParams({view,state:filter,page:String(page),mine:mine?'1':'0'});
   const results=await Promise.allSettled([api('home/feed/?'+params,{signal}),api('home/condition/',{signal})]);
   if(!mounted.current||signal?.aborted||id!==serial.current)return;
   if(results[0].status==='fulfilled'){setFeed({...results[0].value,requestKey});setError('');}
@@ -46,7 +43,7 @@ function DailyHome({user,data,onOpen,onCreate,onRefresh,onAll,onLift}){
  const zone=feed?.timezone||user.timezone||'Asia/Chita';
  const date=feed?.through?new Date(feed.through):new Date();
  const choose=next=>{setFilter(next);setPage(1);};
- const resetView=next=>{setView(next);setFilter('all');setMine(false);setQuery('');setSearch('');setPage(1);};
+ const resetView=next=>{setView(next);setFilter('all');setMine(false);setPage(1);};
  const switchView=next=>{if(next==='today'&&view!=='today'&&backNavigation.back())return;resetView(next);};
  useEffect(()=>{const home=()=>resetView('today');window.addEventListener('liftcontrol-home-requested',home);return()=>window.removeEventListener('liftcontrol-home-requested',home);},[]);
  const refresh=()=>{load();onRefresh?.();};
@@ -58,23 +55,13 @@ function DailyHome({user,data,onOpen,onCreate,onRefresh,onAll,onLift}){
    <section className="daily-main" aria-label="Лента заявок">
     <header className="daily-list-title"><div><h2>{title}</h2><p>{view==='today'?'Все обращения с 00:00 по времени организации':'Незавершённые обращения сохраняются до закрытия'}</p></div><button type="button" className="icon-button" aria-label="Обновить заявки" disabled={busy} onClick={refresh}><RefreshCw size={18}/></button></header>
     {view!=='today'&&<button className="daily-return" onClick={()=>switchView('today')}>Вернуться к заявкам за сегодня</button>}
-    <label className="home-search"><Search size={18}/><input type="search" aria-label="Поиск заявки" placeholder="Адрес, номер или проблема" value={query} maxLength={150} onChange={event=>setQuery(event.target.value)}/></label>
     <div className="home-filters" role="group" aria-label="Фильтры заявок">{[['all','Все'],['open','Открытые'],['done','Выполненные']].map(([id,label])=><button key={id} type="button" aria-label={label} aria-pressed={filter===id&&!mine} onClick={()=>{setMine(false);choose(id);}}>{label}{view==='today'&&<span aria-hidden="true">{counts[id]||0}</span>}</button>)}{user.technician&&<button type="button" aria-label="Мои" aria-pressed={mine} onClick={()=>{setMine(!mine);setPage(1);}}>Мои</button>}</div>
     {view==='today'&&counts.older>0&&<button type="button" className="daily-older" onClick={()=>switchView('older')}>Не закрыты с прошлых дней · {counts.older}<ChevronRight size={16}/></button>}
     {error&&<p className="error" role="alert">Не удалось обновить ленту. {error} <button onClick={refresh}>Повторить</button></p>}
     {busy&&!feed&&<p role="status">Загрузка заявок…</p>}
     <div className="daily-list" aria-label={title} aria-busy={busy}>
-     <div className="daily-columns" aria-hidden="true"><span>Время</span><span>Адрес / лифт</span><span>Обращение</span><span>Исполнитель</span><span>Статус</span><span/></div>
-     {rows?.map(ticket=>{
-      const lift=data.elevators.find(row=>row.id===ticket.elevator),urgent=ticket.priority==='ENTRAPMENT'&&openTicket(ticket),step=mine?nextTicketStep(ticket):'';
-      return <button type="button" className={'home-ticket daily-ticket'+(urgent?' daily-critical':'')} key={ticket.id} onClick={()=>onOpen(ticket)}>
-       <time dateTime={ticket.created_at}>{new Date(ticket.created_at).toLocaleString('ru-RU',{timeZone:zone,...(view!=='today'?{day:'2-digit',month:'2-digit'}:{}),hour:'2-digit',minute:'2-digit'})}</time>
-       <span className="daily-address"><b>{ticket.address||'Без адреса'}</b><small>№{ticket.id} · {lift?entranceLabel(lift):ticket.building||ticket.address?ticket.elevator_label||'Лифт не уточнён':'Без привязки к лифту'}</small></span>
-       <span className="daily-problem">{urgent&&<span className="home-urgent">Застревание</span>}{ticket.title}{step&&<small className="home-next-step">{step}</small>}</span>
-       <span className="daily-person">{ticket.technician_name||'Не назначен'}</span><Badge value={ticket.status}/><ChevronRight size={16}/>
-      </button>;
-     })}
-     {!busy&&!error&&!rows?.length&&<div className="home-empty"><h3>{search?'Заявки не найдены':view==='today'&&filter==='all'&&!mine?'Заявок за сегодня нет':'В этом списке заявок нет'}</h3><p>{search?'Измените поисковый запрос.':'Новые данные появятся автоматически.'}</p></div>}
+     <HomeTicketRows rows={rows} data={data} zone={zone} showNextStep={mine} onOpen={onOpen} daily/>
+     {!busy&&!error&&!rows?.length&&<div className="home-empty"><h3>{view==='today'&&filter==='all'&&!mine?'Заявок за сегодня нет':'В этом списке заявок нет'}</h3><p>Новые данные появятся автоматически.</p></div>}
     </div>
     <footer className="home-list-footer"><span role="status">Найдено: {feed?.count||0}</span>{feed?.count>10&&<nav className="home-pagination" aria-label="Страницы заявок"><button disabled={feed.page===1||busy} onClick={()=>setPage(feed.page-1)}>Назад</button><span>{feed.page} / {Math.ceil(feed.count/10)}</span><button disabled={feed.page*10>=feed.count||busy} onClick={()=>setPage(feed.page+1)}>Далее</button></nav>}<button type="button" className="home-history" onClick={onAll}>Все заявки и история<ChevronRight size={16}/></button></footer>
    </section>

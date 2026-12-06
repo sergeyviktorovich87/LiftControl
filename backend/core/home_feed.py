@@ -3,12 +3,13 @@ from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 from django.db import transaction, connection
 from django.db.models import Case, When, Value, IntegerField, Q, Func, TextField, F
+from django.db.models.functions import TruncDate
 from django.utils import timezone
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 from .access import MemberAccess, admin_user, audit, org, technician_id
-from .models import HomePreference, Organization
+from .models import HomePreference, Organization, Ticket
 
 DEFAULTS = {'refresh_seconds':30, 'attention_count':6, 'attention_days':7}
 LIMITS = {'refresh_seconds':(10,300), 'attention_count':(2,100), 'attention_days':(1,90)}
@@ -45,6 +46,28 @@ def settings(request):
         HomePreference.objects.update_or_create(organization=company,defaults=values)
         audit(request.user,'home.settings',company.pk,{'before':{k:previous[k] for k in DEFAULTS},'after':values})
     return Response(preferences(company), headers={'Cache-Control':'private, no-store'})
+
+
+def day_numbers(rows, company, zone, now):
+    if not rows:
+        return {}
+
+    dates = {row.home_day for row in rows}
+    days = Q()
+    for day in dates:
+        start = datetime.combine(day, time.min, zone)
+        end = datetime.combine(day + timedelta(days=1), time.min, zone)
+        days |= Q(created_at__gte=start, created_at__lt=end)
+    entries = (Ticket.objects.filter(days, organization=company, created_at__lte=now)
+               .order_by('created_at', 'pk').values_list('pk', 'created_at'))
+    wanted = {row.pk for row in rows}
+    numbers, counters = {}, {}
+    for pk, created in entries.iterator():
+        day = created.astimezone(zone).date()
+        counters[day] = counters.get(day, 0) + 1
+        if pk in wanted:
+            numbers[pk] = counters[day]
+    return numbers
 
 
 @api_view(['GET'])
@@ -95,10 +118,20 @@ def feed(request):
     except (ValueError,TypeError):raise ValidationError('Некорректная страница.')
     if not 1<=page<=100000:raise ValidationError('Некорректная страница.')
     count=rows.count();page=min(page,max(1,(count+9)//10))
-    rows=rows.annotate(home_urgency=Case(When(Q(priority='ENTRAPMENT') & ~Q(status__in=CLOSED),then=Value(0)),default=Value(1),output_field=IntegerField())).order_by('home_urgency','-created_at','-pk')[(page-1)*10:page*10]
+    rows = list(rows.annotate(
+        home_day=TruncDate('created_at', tzinfo=zone),
+        home_urgency=Case(When(Q(priority='ENTRAPMENT') & ~Q(status__in=CLOSED), then=Value(0)),
+                          default=Value(1), output_field=IntegerField()),
+    ).order_by('-home_day', 'home_urgency', '-created_at', '-pk')[(page-1)*10:page*10])
+    numbers = day_numbers(rows, company, zone, now)
+    tickets = TicketSerializer(rows, many=True, context={'request': request}).data
+    for row, ticket in zip(rows, tickets):
+        ticket['day_number'] = numbers.get(row.pk)
+        ticket['day'] = row.home_day.isoformat()
+
     return Response({'date':day,'since':start,'until':end,'through':now,'timezone':company.timezone,
         'preferences':preferences(company),'count':count,'page':page,'page_size':10,
         'counts':{'all':today.count(),'open':today.exclude(status__in=CLOSED).count(),
                   'done':today.filter(status='DONE').count(),'older':older.count(),'alarms':alarms.count()},
-        'results':TicketSerializer(rows,many=True,context={'request':request}).data},
+        'results':tickets},
         headers={'Cache-Control':'private, no-store'})
