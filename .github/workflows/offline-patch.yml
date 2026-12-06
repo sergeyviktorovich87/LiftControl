@@ -63,6 +63,11 @@ jobs:
           fi
           python -m pip download --no-deps --only-binary=:all: --dest /tmp/lc-wheels reportlab==4.4.9
           version=$(awk -F "'" '/^VERSION = / { print $2 }' backend/core/updates.py)
+          marker=$(cat deploy/offline/release-version.txt)
+          if [[ "$GITHUB_REF" == 'refs/heads/main' && "$marker" != "$version" ]]; then
+            echo "Release version mismatch: marker=$marker backend=$version" >&2
+            exit 1
+          fi
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
           archive="LiftControl-v${version}-update"
