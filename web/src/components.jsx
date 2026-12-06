@@ -109,7 +109,7 @@ export function AddressPicker({buildings,value,onChange,disabled=false,label='Д
        }}><ChevronDown size={19}/></button>
    </div>
    {expanded&&<div className="address-picker-results">
-     <ul ref={results} id={listId} role="listbox" aria-label={label} onMouseDown={event=>event.preventDefault()}>
+     <ul ref={results} id={listId} role="listbox" aria-label="Подходящие адреса" onMouseDown={event=>event.preventDefault()}>
        {suggestions.map(row=><li key={row.id} id={optionId(row)} role="option"
          aria-selected={row.id===selected?.id} data-active={row===activeRow} onClick={()=>choose(row)}>{display(row)}</li>)}
      </ul>
