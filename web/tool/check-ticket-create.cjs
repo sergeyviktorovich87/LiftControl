@@ -34,7 +34,22 @@ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42
   const open=async()=>{await page.getByRole('button',{name:'Новая заявка',exact:true}).click();await page.getByRole('dialog',{name:'Новая заявка',exact:true}).waitFor();};
   await page.goto((process.env.TICKET_ORIGIN||'http://127.0.0.1:5173')+'/#tickets');await page.getByRole('heading',{name:'Заявки',exact:true}).waitFor();await open();let form=page.locator('.ticket-create-form');
   assert.equal(await form.getByText('Где нужна помощь',{exact:true}).count(),0);assert.equal(await form.getByText('Заявка на дом',{exact:true}).count(),0);
-  await form.getByLabel('Адрес дома *',{exact:true}).fill('Игнатьевское шоссе, 14');
+  const address=form.getByLabel('Адрес дома *',{exact:true});
+  await page.setViewportSize({width:390,height:420});
+  await address.fill('игнатьевское 14');
+  const suggestion=form.getByRole('option',{name:'Игнатьевское шоссе, 14',exact:true});
+  await suggestion.waitFor();
+  await page.waitForFunction(()=>{
+   const input=document.querySelector('.address-picker input').getBoundingClientRect();
+   const element=document.querySelector('.address-picker-results [role="option"]');
+   if(!element)return false;
+   const row=element.getBoundingClientRect(), y=row.top+row.height/2;
+   return row.top>=input.bottom&&element.contains(document.elementFromPoint(row.left+20,y));
+  });
+  await suggestion.click();
+  assert.equal(await address.inputValue(),'Игнатьевское шоссе, 14');
+  assert.equal(await address.getAttribute('aria-expanded'),'false');
+  await page.setViewportSize({width:1440,height:1000});
   assert.equal(await form.getByRole('button',{name:'Выбрать лифт',exact:true}).getAttribute('aria-pressed'),'true');
   const executor=form.getByLabel('Исполнитель',{exact:true});assert(await executor.isVisible());assert.equal(await executor.evaluate(el=>!!el.closest('details')),false);await executor.selectOption('1');
   await form.getByRole('button',{name:'Лифт пока неизвестен',exact:true}).click();assert.equal(await executor.inputValue(),'1');

@@ -2,7 +2,7 @@ import {lockBodyScroll} from './scrollLock';
 import {entranceLabel} from './LiftDocuments';
 import {MAX_FILE_BYTES} from './uploadLimits.js';
 import React,{useEffect,useId,useRef,useState} from 'react';
-import {X,ArrowLeft,Plus,Trash2,ImagePlus} from 'lucide-react';
+import {X,ArrowLeft,Plus,Trash2,ImagePlus,ChevronDown} from 'lucide-react';
 import useBackLayer,{backNavigation} from './useBackLayer';
 import {api,PREVIEW} from './api';
 export const statusNames={NEW:'Новая',ASSIGNED:'Назначена',IN_PROGRESS:'В работе',STOPPED:'Лифт остановлен',LONG_REPAIR:'Длительный ремонт',DONE:'Выполнена',CANCELED:'Отменена',APPROVED:'Согласована',ORDERED:'Заказана',RECEIVED:'Получена',ISSUED:'Выдана'};
@@ -26,26 +26,96 @@ export function Dialog({title,children,onClose,wide=false,backLabel='Назад'
  useEffect(()=>{const prev=document.activeElement;const unlock=lockBodyScroll();ref.current?.querySelectorAll('input,select,textarea').forEach(remember);ref.current?.querySelector('button')?.focus({preventScroll:true});return()=>{unlock();if(prev?.isConnected)prev.focus({preventScroll:true});};},[]);
  return <div hidden={hidden} className={'overlay '+className} onMouseDown={e=>{if(e.target===e.currentTarget&&navigation.isTop())navigation.back();}}><section ref={ref} className={'dialog '+(wide?'wide':'')} role="dialog" aria-modal="true" aria-label={title} onFocusCapture={e=>remember(e.target)} onChangeCapture={e=>touched.current.add(e.target)} onInputCapture={e=>touched.current.add(e.target)} onKeyDown={e=>{if(!navigation.isTop()&&[...document.querySelectorAll('[role=dialog]')].filter(element=>element.getClientRects().length).at(-1)!==ref.current)return;if(e.key==='Escape'){e.preventDefault();e.stopPropagation();navigation.back();}if(e.key==='Tab'){const els=[...ref.current.querySelectorAll('button,input,select,textarea,a')].filter(x=>!x.disabled&&x.getClientRects().length);const first=els[0],last=els.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}}}}><header><button type="button" className="dialog-back" onClick={navigation.back} aria-label={'Назад: '+backLabel}><ArrowLeft size={21}/><span>{backLabel}</span></button><h2>{title}</h2><button type="button" className="icon-button" onClick={navigation.back} aria-label="Закрыть"><X size={22}/></button></header><div className="dialog-content">{children}</div></section></div>;
 }
+const addressSearch=text=>text.toLocaleLowerCase('ru').replace(/[^а-яёa-z0-9]/gi,'');
 export function AddressPicker({buildings,value,onChange,disabled=false,label='Дом'}) {
- const listId=useId();
- const duplicates=new Set(buildings.map(row=>row.address).filter((address,index,all)=>all.indexOf(address)!==index));
- const display=row=>duplicates.has(row.address)?row.address+' · '+row.name+' #'+row.id:row.address;
+ const listId=useId(), input=useRef(null), results=useRef(null);
+ const [draft,setDraft]=useState(null),[open,setOpen]=useState(false),[active,setActive]=useState(-1);
+ const counts=new Map();
+ for(const row of buildings)counts.set(row.address,(counts.get(row.address)||0)+1);
+ const display=row=>counts.get(row.address)>1?row.address+' · '+row.name+' #'+row.id:row.address;
  const selected=buildings.find(row=>row.id===Number(value));
- const [query,setQuery]=useState(selected?display(selected):'');
- const searchable=text=>text.toLocaleLowerCase('ru').replace(/[^а-яёa-z0-9]/gi,'');
- const suggestions=buildings.filter(row=>searchable(display(row)).includes(searchable(query)));
- return <><Field label={label}>
-   <input required list={listId} autoComplete="off" disabled={disabled} value={query}
-     placeholder="Начните вводить адрес" onChange={event=>{
-       const field=event.currentTarget;
-       setQuery(field.value);
-       const exact=buildings.find(row=>display(row)===field.value);
-       field.setCustomValidity(exact||!field.value?'':'Выберите адрес из предложенных.');
-       onChange(exact?.id??'');
-     }}/>
- </Field>
-   <datalist id={listId}>{suggestions.map(row=><option key={row.id} value={display(row)}/>)}</datalist>
- </>;
+ const query=draft??(selected?display(selected):'');
+ const terms=(draft??'').split(/\s+/).map(addressSearch).filter(Boolean);
+ const suggestions=buildings.filter(row=>{
+   const address=addressSearch(display(row));
+   return terms.every(term=>address.includes(term));
+ });
+ const expanded=open&&!disabled;
+ const activeRow=expanded?suggestions[active]:null;
+ const optionId=row=>listId+'-'+row.id;
+ useEffect(()=>{
+   input.current.setCustomValidity(query&&!selected?'Выберите адрес из предложенных.':'');
+ },[query,selected]);
+ useEffect(()=>{
+   if(!expanded)return;
+   const viewport=window.visualViewport;
+   const reveal=()=>{
+     const first=results.current?.firstElementChild;
+     const field=input.current;
+     if(!first||document.activeElement!==field)return;
+     const dialog=field.closest('.dialog-content');
+     if(!dialog)return;
+     const fieldTop=field.getBoundingClientRect().top;
+     const container=dialog.getBoundingClientRect();
+     const bottom=Math.min(container.bottom,viewport?viewport.offsetTop+viewport.height:window.innerHeight);
+     if(first.getBoundingClientRect().bottom>bottom&&fieldTop>container.top)
+       dialog.scrollTop+=Math.min(first.getBoundingClientRect().bottom-bottom,fieldTop-container.top);
+   };
+   const frame=requestAnimationFrame(reveal);
+   viewport?.addEventListener('resize',reveal);
+   return()=>{cancelAnimationFrame(frame);viewport?.removeEventListener('resize',reveal);};
+ },[expanded]);
+ const close=()=>{setOpen(false);setActive(-1);};
+ const choose=row=>{
+   setDraft(null);
+   if(row.id!==Number(value))onChange(row.id);
+   close();
+   input.current.blur();
+ };
+ const onKeyDown=event=>{
+   if(event.key==='Escape'&&expanded){
+     event.preventDefault();event.stopPropagation();close();
+   }else if(event.key==='ArrowDown'||event.key==='ArrowUp'){
+     event.preventDefault();
+     setOpen(true);
+     if(!suggestions.length)return;
+     const next=event.key==='ArrowDown'?Math.min(active+1,suggestions.length-1):active<0?suggestions.length-1:Math.max(0,active-1);
+     setActive(next);
+     requestAnimationFrame(()=>document.getElementById(optionId(suggestions[next]))?.scrollIntoView({block:'nearest'}));
+   }else if(event.key==='Enter'&&expanded&&activeRow){
+     event.preventDefault();
+     choose(activeRow);
+   }
+ };
+ return <div className="address-picker">
+   <div className="address-picker-field">
+     <Field label={label}>
+       <input ref={input} role="combobox" aria-expanded={expanded} aria-controls={expanded?listId:undefined}
+         aria-autocomplete="list" aria-activedescendant={activeRow?optionId(activeRow):undefined}
+         required autoComplete="off" spellCheck={false} disabled={disabled} value={query}
+         placeholder="Начните вводить адрес" onFocus={()=>setOpen(true)} onBlur={close} onKeyDown={onKeyDown}
+         onChange={event=>{
+           const text=event.currentTarget.value;
+           const exact=buildings.find(row=>display(row)===text);
+           setDraft(exact?null:text);
+           setOpen(true);
+           setActive(-1);
+           if((exact?.id??'')!==(selected?.id??''))onChange(exact?.id??'');
+         }}/>
+     </Field>
+     <button type="button" className="address-picker-toggle" aria-label="Показать адреса" aria-expanded={expanded}
+       disabled={disabled} tabIndex={-1} onMouseDown={event=>event.preventDefault()} onClick={()=>{
+         if(expanded)close();else{input.current.focus();setOpen(true);}
+       }}><ChevronDown size={19}/></button>
+   </div>
+   {expanded&&<div className="address-picker-results">
+     <ul ref={results} id={listId} role="listbox" aria-label={label} onMouseDown={event=>event.preventDefault()}>
+       {suggestions.map(row=><li key={row.id} id={optionId(row)} role="option"
+         aria-selected={row.id===selected?.id} data-active={row===activeRow} onClick={()=>choose(row)}>{display(row)}</li>)}
+     </ul>
+     {!suggestions.length&&<p role="status">Адреса не найдены</p>}
+   </div>}
+ </div>;
 }
 
 export function LocationFields({data,value,onChange,disabled=false}){

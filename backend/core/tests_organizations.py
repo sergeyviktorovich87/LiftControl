@@ -49,6 +49,32 @@ class OrganizationDutyTests(TestCase):
         return DutyShift.objects.create(organization=self.a,technician=tech or self.ta,
             start=start or self.now-timedelta(hours=1),end=end or self.now+timedelta(hours=23))
 
+    def test_organization_edit_is_scoped_to_selected_company_and_role(self):
+        def edit(target, selected, data):
+            return self.client.patch(f'/api/organizations/{target.pk}/', data, format='json',
+                                     HTTP_X_ORGANIZATION_ID=str(selected.pk))
+
+        self.assertEqual(edit(self.b, self.a, {'name': 'Другая компания'}).status_code, 403)
+        self.assertEqual(edit(self.third, self.third, {'name': 'Чужая компания'}).status_code, 403)
+        self.client.force_authenticate(self.worker)
+        self.assertEqual(edit(self.a, self.a, {'name': 'Переименование механиком'}).status_code, 403)
+        self.client.force_authenticate(self.owner)
+        self.assertEqual(edit(self.a, self.a, {'name': None}).status_code, 400)
+        self.assertEqual(edit(self.a, self.a, {'name': 'Новое имя', 'timezone': 'invalid'}).status_code, 400)
+        self.assertFalse(AuditEvent.objects.filter(action='organization.updated').exists())
+        response = edit(self.b, self.b, {'name': '  Новое имя  ', 'timezone': 'Asia/Vladivostok'})
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json(), {'id': self.b.pk, 'name': 'Новое имя', 'timezone': 'Asia/Vladivostok'})
+        profile = self.get('me/', self.b).json()
+        self.assertEqual(profile['organization'], 'Новое имя')
+        self.assertEqual(profile['timezone'], 'Asia/Vladivostok')
+        self.assertEqual(self.get('me/', self.a).json()['organization'], self.a.name)
+        event = AuditEvent.objects.get(action='organization.updated')
+        self.assertEqual(event.organization_id, self.b.pk)
+        self.assertEqual(event.details['name']['to'], 'Новое имя')
+        self.assertEqual(edit(self.b, self.b, {'name': 'Новое имя'}).status_code, 200)
+        self.assertEqual(AuditEvent.objects.filter(action='organization.updated').count(), 1)
+
     def test_create_employee_login_and_card_atomically(self):
         response = self.post('organizations/members/create/', {
             'username': 'newmechanic', 'password': 'LongUniqueTestPass-2026!safe',

@@ -2,6 +2,7 @@
 import hashlib
 import re
 import secrets
+from collections.abc import Mapping
 from datetime import timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from django.db import transaction
@@ -18,7 +19,7 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
-from .access import MemberAccess, audit, membership, memberships, org, role, select_organization
+from .access import MemberAccess, OwnerWrite, audit, membership, memberships, org, role, select_organization
 from .employee_password import issue_setup_link, setup_access_enabled, setup_is_pending
 from .models import Membership, Organization, OrganizationInvite, Technician
 
@@ -76,6 +77,45 @@ def organizations(request):
         audit(request.user, 'organization.created', organization.pk)
         request.user._organization_id = previous
     return Response({'id': organization.pk, 'name': organization.name}, status=201)
+
+
+@api_view(['PATCH'])
+@permission_classes([OwnerWrite])
+def update_organization(request, organization_id):
+    company = org(request.user)
+    if company.pk != organization_id:
+        raise PermissionDenied('Сначала выберите редактируемую организацию.')
+
+    if not isinstance(request.data, Mapping):
+        raise ValidationError('Передайте поля организации.')
+    fields = {}
+    if 'name' in request.data:
+        name = request.data['name']
+        if not isinstance(name, str) or not 2 <= len(name.strip()) <= 200:
+            raise ValidationError({'name': 'Название организации: 2–200 символов.'})
+        fields['name'] = name.strip()
+    if 'timezone' in request.data:
+        zone = request.data['timezone']
+        if not isinstance(zone, str) or len(zone) > 64:
+            raise ValidationError({'timezone': 'Неизвестный часовой пояс.'})
+        try:
+            ZoneInfo(zone)
+        except (ZoneInfoNotFoundError, ValueError):
+            raise ValidationError({'timezone': 'Неизвестный часовой пояс.'})
+        fields['timezone'] = zone
+
+    with transaction.atomic():
+        company = Organization.objects.select_for_update().get(pk=company.pk)
+        changes = {}
+        for field, value in fields.items():
+            previous = getattr(company, field)
+            if previous != value:
+                changes[field] = {'from': previous, 'to': value}
+                setattr(company, field, value)
+        if changes:
+            company.save(update_fields=changes.keys())
+            audit(request.user, 'organization.updated', company.pk, changes)
+    return Response({'id': company.pk, 'name': company.name, 'timezone': company.timezone})
 
 
 @api_view(['POST'])
