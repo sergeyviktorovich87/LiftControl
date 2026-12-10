@@ -151,17 +151,19 @@ def create_ticket(user, validated, *, offline_at=None):
     # Routing is a server decision at creation time. Existing tickets keep their assignee.
     now = timezone.now()
     routing = DutyShift.objects.select_for_update().filter(organization=org(user), start__lte=now, end__gt=now).order_by('-start','-pk').first()
-    if routing and routing.assignment_mode == DutyShift.AssignmentMode.DUTY:
+    from .duty_routing import decision
+    route = decision(company, routing, now)
+    if routing and route != 'lift':
         try:
             assignee = eligible_assignee(user, routing.technician_id)
         except ValidationError:
-            if validated.get('priority') != Ticket.Priority.ENTRAPMENT:
+            if route == 'shift' and validated.get('priority') != Ticket.Priority.ENTRAPMENT:
                 raise
             # A broken roster must not prevent registration of an emergency.
-            assignee = None
+            assignee = eligible_assignee(user, selected.pk) if selected and route != 'shift' else None
     else:
         assignee = eligible_assignee(user, selected.pk if hasattr(selected, 'pk') else selected) if selected else None
-    if len(lifts) > 1 and assignee is None and len({row.assigned_technician_id for row in lifts.values()}) > 1:
+    if route == 'lift' and len(lifts) > 1 and assignee is None and len({row.assigned_technician_id for row in lifts.values()}) > 1:
         raise ValidationError({'assigned_to': 'У лифтов разное закрепление. Выберите одного исполнителя для заявки.'})
     if assignee is None and validated.get('priority') == Ticket.Priority.ENTRAPMENT:
         now = timezone.now()
@@ -171,7 +173,7 @@ def create_ticket(user, validated, *, offline_at=None):
                 break
             except ValidationError:
                 continue
-    if assignee is None and validated.get('priority') != Ticket.Priority.ENTRAPMENT and lift and lift.assigned_technician_id:
+    if route == 'lift' and assignee is None and validated.get('priority') != Ticket.Priority.ENTRAPMENT and lift and lift.assigned_technician_id:
         try:
             assignee = eligible_assignee(user, lift.assigned_technician_id)
         except ValidationError:
@@ -184,7 +186,7 @@ def create_ticket(user, validated, *, offline_at=None):
         ticket.extra_elevators.set([lifts[row.pk] for row in extras])
     add_event(ticket, user, 'created', after=Ticket.Status.NEW,
               reason='Дежурный недоступен. Срочно назначьте исполнителя.'
-              if ticket.priority == Ticket.Priority.ENTRAPMENT and assignee is None else '')
+              if (ticket.priority == Ticket.Priority.ENTRAPMENT or route != 'lift') and assignee is None else '')
     return ticket
 
 

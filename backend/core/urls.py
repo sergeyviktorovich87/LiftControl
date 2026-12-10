@@ -2,7 +2,7 @@ from django.urls import include,path
 from rest_framework.routers import DefaultRouter
 from . import views, organizations, mobile_auth, native_push, updates, system_updates
 from . import notification_preferences, mobile_sync, self_push, ticket_delivery, duty_analytics, roster, vacations, duty_planning, planning_push
-from . import mechanics, webpush_health
+from . import mechanics, webpush_health, duty_routing
 from .work_orders import TaskViewSet
 router = DefaultRouter()
 router.register('tasks',TaskViewSet)
@@ -19,6 +19,7 @@ mobile_urls = [
     path('vacations/', vacations.requests),
     path('vacations/export/', vacations.export),
     path('vacations/<int:pk>/', vacations.detail),
+    path('duty/routing/', duty_routing.settings),
     path('duty/planner/', duty_planning.draft),
     path('duty/planner-preview/', duty_planning.preview),
     path('duty/planner-publish/', duty_planning.publish),

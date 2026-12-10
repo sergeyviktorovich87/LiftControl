@@ -10,7 +10,7 @@ from .roster import get_config, on_leave
 
 def current_shift(user):
     now = timezone.now()
-    return DutyShift.objects.filter(organization=org(user), start__lte=now, end__gt=now).select_related('technician').first()
+    return DutyShift.objects.filter(organization=org(user), start__lte=now, end__gt=now).select_related('technician').order_by('-start','-pk').first()
 
 
 def shift_data(shift):

@@ -143,3 +143,52 @@ class DutyRoutingTests(fixture.TestCase):
         self.assertEqual(result.status_code,200,result.data)
         new=DutyShift.objects.get(organization=self.org,start=start)
         self.assertEqual((new.assignment_mode,new.technician_id),('DUTY',self.tech.pk))
+
+    def enable_calendar(self, **options):
+        url='/api/duty/routing/'
+        previous=self.client.get(url).data
+        result=self.client.put(url,{'previous':previous,'policy':{**previous,'enabled':True,**options}},format='json')
+        self.assertEqual(result.status_code,200,result.data)
+        return result.data
+
+    def test_calendar_uses_local_work_hours_weekend_and_transfers(self):
+        self.org.timezone='Asia/Chita'
+        self.org.save(update_fields=['timezone'])
+        self.lift.assigned_technician=self.tech
+        self.lift.save()
+        self.enable_calendar(days_off=['2026-12-11'],working_dates=['2026-12-12'])
+        zone=ZoneInfo(self.org.timezone)
+        begin=datetime(2026,12,10,tzinfo=zone)
+        self.shift(start=begin,end=begin+timedelta(days=5))
+        for day,hour,minute,on_duty in [(10,8,59,True),(10,9,0,False),(10,17,59,False),
+                                        (10,18,0,True),(11,10,0,True),(12,10,0,False),(13,10,0,True)]:
+            instant=datetime(2026,12,day,hour,minute,tzinfo=zone).astimezone(utc.utc)
+            with self.subTest(instant=instant),patch('core.ticket_flow.timezone.now',return_value=instant):
+                profile=self.client.get('/api/me/').data
+                self.assertEqual(profile['ticket_routing']['available'],on_duty)
+                result=self.create()
+                self.assertEqual(result.status_code,201,result.data)
+                self.assertEqual(result.data['assigned_to'],self.second.pk if on_duty else self.tech.pk)
+
+    def test_missing_calendar_shift_and_manual_assignment(self):
+        self.enable_calendar(weekends=list(range(7)))
+        self.lift.assigned_technician=self.tech
+        self.lift.save()
+        self.assertIsNone(self.create().data['assigned_to'])
+        self.assertIsNone(self.create(priority='ENTRAPMENT').data['assigned_to'])
+        self.assertEqual(self.create(assigned_to=self.tech.pk).data['assigned_to'],self.tech.pk)
+
+    def test_calendar_permissions_conflicts_and_roster_settings_preservation(self):
+        url='/api/duty/routing/'
+        before=self.client.get(url).data
+        active=self.enable_calendar()
+        res=self.client.put(url,{'previous':before,'policy':before},format='json')
+        self.assertEqual(res.status_code,409)
+        roster_url='/api/duty/roster-settings/'
+        config=self.client.get(roster_url).data
+        self.assertEqual(self.client.put(roster_url,{'previous':config,'config':config},format='json').status_code,200)
+        self.assertEqual(self.client.get(url).data,active)
+        self.login(self.owner,self.other)
+        self.assertFalse(self.client.get(url).data['enabled'])
+        self.login(self.worker)
+        self.assertEqual(self.client.put(url,{'previous':active,'policy':before},format='json').status_code,403)
