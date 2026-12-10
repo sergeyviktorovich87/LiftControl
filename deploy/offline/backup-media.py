@@ -46,12 +46,34 @@ def archive_files(database, media, output):
 def verify(path):
     with tarfile.open(path,'r:gz') as archive:
         manifest=json.load(archive.extractfile('manifest.json'))
+        if not isinstance(manifest, dict) or not manifest.get('database.dump', {}).get('size'):
+            raise ValueError('BACKUP_DATABASE_MISSING')
         for name,item in manifest.items():
             if name.startswith('/') or '..' in Path(name).parts:raise ValueError('BACKUP_PATH')
             member=archive.getmember(name)
             if not member.isfile() or member.size!=item['size']:raise ValueError('BACKUP_MEMBER')
             if sha256(archive.extractfile(member))!=item['sha256']:raise ValueError('BACKUP_HASH')
     return len(manifest)
+
+
+LOCAL_RETENTION = 7
+ARCHIVE_NAME = re.compile(r'liftcontrol-\d{8}-\d{6}\.tar\.gz')
+
+
+def retire_local_archives(directory):
+    archives = sorted(
+        path for path in directory.iterdir()
+        if ARCHIVE_NAME.fullmatch(path.name) and not path.is_symlink() and path.is_file()
+    )
+    if len(archives) <= LOCAL_RETENTION:
+        return
+    keep = archives[-LOCAL_RETENTION:]
+    for path in keep:
+        verify(path)
+    for path in archives[:-LOCAL_RETENTION]:
+        path.unlink()
+        print('LOCAL_BACKUP_RETIRED', path.name)
+
 
 
 def main():
@@ -95,6 +117,12 @@ def main():
         print('LOCAL_AND_OFFSITE_BACKUP_VERIFIED',target.name)
     else:
         print('LOCAL_BACKUP_VERIFIED; OFFSITE_NOT_CONFIGURED',target.name)
+    try:
+        # Keep the backup usable even when an older retained archive is corrupt.
+        # When configured, the new offsite copy was verified before rotation.
+        retire_local_archives(backups)
+    except (OSError, EOFError, ValueError, TypeError, AttributeError, KeyError, tarfile.TarError) as error:
+        print('LOCAL_BACKUP_RETENTION_FAILED',type(error).__name__,flush=True)
 
 
 if __name__=='__main__':main()
