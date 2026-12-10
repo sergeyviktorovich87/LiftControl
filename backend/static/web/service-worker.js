@@ -26,13 +26,21 @@ async function foreground(company){
   try{client.postMessage({type:'liftcontrol-sound-state',organization:company},[channel.port2]);}catch{clearTimeout(timer);channel.port1.close();resolve(false);}
  })));return states.some(Boolean);
 }
-function display(tag,id,data,title,body,url,critical){
+function compact(text){return String(text||'').replace(/\s+/g,' ').trim();}
+function notificationActions(url,command){
+ const route=new URL(url,self.location.origin);
+ const labels={'#chat':'Открыть чат','#commissioning-chat':'Открыть чат','#tickets':'К заявке','#tasks':'К заданию','#duty':'К графику','#parts':'К запчастям'};
+ const open={action:'open',title:labels[route.hash]||'Открыть'};
+ if(!command)return [open];
+ return [{action:command.name,title:command.label},open];
+}
+function display(tag,id,data,title,body,url,critical,command=null){
  const previous=displayJobs.get(tag)||Promise.resolve();
  const job=previous.catch(()=>{}).then(async()=>{
   const shown=await cursor(tag);
   if(shown>=id){if(shown===id)await receipt(data);return;}
   const active=await foreground(Number(data.organization_id));
-  await self.registration.showNotification(title.slice(0,120),{body:body.slice(0,1000),icon:'/pwa-icon-192.png',tag,silent:active,renotify:critical,requireInteraction:critical,...(active?{}:{vibrate:critical?[600,120,600,120,600]:[250,100,250]}),data:{url,event_id:id}});
+  await self.registration.showNotification(title.slice(0,120),{body:body.slice(0,1000),actions:notificationActions(url,command),icon:'/pwa-icon-192.png',tag,silent:active,renotify:critical,requireInteraction:critical,...(active?{}:{vibrate:critical?[600,120,600,120,600]:[250,100,250]}),data:{url,event_id:id,command}});
   // Commit only AFTER successful display. Storage failures cannot drop a push.
   await cursor(tag,id);await receipt(data);
  });displayJobs.set(tag,job);job.finally(()=>{if(displayJobs.get(tag)===job)displayJobs.delete(tag);}).catch(()=>{});return job;
@@ -48,23 +56,65 @@ async function handlePush(data){
    if(response.status===404)return;
    // Expired browser sessions can also return 403. Keep the notification
    // generic on 401/403: never disclose the encrypted business body here.
-   if(response.ok){const item=await response.json();if(item.read||item.id!==inbox||!safeURL(item.url)||Number(new URL(item.url,self.location.origin).searchParams.get('organization'))!==company)return;title=(item.organization_name?String(item.organization_name)+' · ':'')+String(item.title||title);body=String(item.body||body);url=item.url;}
+   if(response.ok){const item=await response.json();if(item.read||item.id!==inbox||!safeURL(item.url)||Number(new URL(item.url,self.location.origin).searchParams.get('organization'))!==company)return;url=item.url;
+    const heading=compact(item.title)||title,preview=compact(item.body);
+    title=preview?heading+' · '+preview:heading;
+    body=[preview,compact(item.organization_name)].filter(Boolean).join(' · ')||body;}
   }catch{}
   await display(`org-${company}-${data.target}-${inbox}`,id,data,title,body,url,false);return;
  }
  const url=ticketURL(data);if(!url)return;
  const personal=data.target==='task',objectId=Number(personal?data.task_id:data.ticket_id),tag=`org-${company}-${personal?'task':'ticket'}-${objectId}`;
- let title='Рабочая панель',body='Новое уведомление. Откройте приложение для просмотра.',critical=!personal&&data.priority==='ENTRAPMENT'&&['created','reassigned','escalated'].includes(data.kind);
+ let command=null,title='Рабочая панель',body='Новое уведомление. Откройте приложение для просмотра.',critical=!personal&&data.priority==='ENTRAPMENT'&&['created','reassigned','escalated'].includes(data.kind);
  try{const result=await privateFetch(`/api/${personal?'tasks':'tickets'}/${objectId}/?organization=${company}`);
   if(result.status===404)return;
-  if(result.ok){const current=await result.json();critical=!personal&&current.priority==='ENTRAPMENT'&&['created','reassigned','escalated'].includes(data.kind);if(current.status!==data.status||(!personal&&data.priority&&current.priority&&current.priority!==data.priority))return;title=(typeof data.organization_name==='string'?data.organization_name+' · ':'')+(typeof data.title==='string'?data.title:title);body=typeof data.body==='string'?data.body:body;}
+  if(result.ok){const current=await result.json();critical=!personal&&current.priority==='ENTRAPMENT'&&['created','reassigned','escalated'].includes(data.kind);if(current.status!==data.status||(!personal&&data.priority&&current.priority&&current.priority!==data.priority))return;const heading=compact(data.title)||title,subject=compact(current.title),address=compact(current.address);
+   title=[critical?'Застревание':heading, address||subject, address&&subject!==address?subject:''].filter(Boolean).join(' · ');
+   body=[subject,compact(data.body),compact(data.organization_name)].filter(Boolean).join(' · ')||body;
+   if(Number.isSafeInteger(data.recipient_id)&&data.recipient_id>0&&current.updated_at){
+    if(!personal&&current.can_acknowledge_entrapment&&!current.entrapment_acknowledged)command={name:'acknowledge-entrapment',label:'Подтвердить вызов'};
+    else if(current.can_accept)command={name:'accept',label:personal?'Принять задание':'Принять заявку'};
+    if(command)Object.assign(command,{recipient:data.recipient_id,updated_at:current.updated_at});
+   }}
  }catch{}
- await display(tag,id,data,title,body,url,critical);
+ await display(tag,id,data,title,body,url,critical,command);
 }
 self.addEventListener('push',event=>event.waitUntil((async()=>{let data;try{data=event.data?.json();}catch{return;}await handlePush(data);})()));
+async function openPush(url){
+ const windows=await clients.matchAll({type:'window',includeUncontrolled:true});
+ for(const tab of windows){
+  if(new URL(tab.url).origin!==self.location.origin)continue;
+  try{const next=await tab.navigate(url);if(next){await next.focus();return;}}catch{}
+ }
+ return clients.openWindow(url);
+}
+async function handleClick(notification,action){
+ const {url:raw,command}=notification.data||{};
+ const url=safeURL(raw)?raw:'/#notifications';
+ if(!command||action!==command.name||!safeURL(raw)||!['accept','acknowledge-entrapment'].includes(action))return openPush(url);
+ const route=new URL(raw,self.location.origin),personal=route.hash==='#tasks';
+ const id=route.searchParams.get(personal?'task':'ticket'),company=route.searchParams.get('organization');
+ if(!id||!(route.hash==='#tickets'||personal&&action==='accept'))return openPush(url);
+ let result='review';
+ try{
+  const response=await privateFetch('/api/me/?organization='+company);
+  if(response.ok){
+   const me=await response.json();
+   if(me.id===command.recipient&&String(me.organization_id)===company&&me.csrf){
+    const saved=await fetch('/api/'+(personal?'tasks/':'tickets/')+id+'/'+action+'/',{
+     method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json','X-CSRFToken':me.csrf,'X-Organization-ID':company},
+     body:JSON.stringify({push_context:{recipient:me.id,updated_at:command.updated_at}}),signal:AbortSignal.timeout(6000)
+    });
+    if(saved.ok)result=action==='accept'?'accepted':'acknowledged';
+   }
+  }
+ }catch{}
+ route.searchParams.set('pushResult',result);
+ return openPush(route.pathname+route.search+route.hash);
+}
 self.addEventListener('notificationclick',event=>{
- event.notification.close();const raw=event.notification.data?.url,url=safeURL(raw)?raw:'/#notifications';
- event.waitUntil(clients.matchAll({type:'window',includeUncontrolled:true}).then(windows=>{for(const tab of windows)if(new URL(tab.url).origin===self.location.origin)return tab.navigate(url).then(next=>(next||tab).focus());return clients.openWindow(url);}));
+ event.notification.close();
+ event.waitUntil(handleClick(event.notification,event.action));
 });
 self.addEventListener('pushsubscriptionchange',event=>event.waitUntil((async()=>{
  // Renew while the app is closed when the browser still has a valid session.

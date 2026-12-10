@@ -3,7 +3,7 @@ import {ShieldCheck} from 'lucide-react';
 import {api,record} from './api';
 import './duty-assignment.css';
 export function AssignmentOptions({value,onChange,disabled=false}){
- return <fieldset className="assignment-options" disabled={disabled}><legend>Кому назначать новые заявки</legend>{[['LIFT','По закреплённым лифтам','Каждому механику — его участок'],['DUTY','Все заявки дежурному','На эту смену, независимо от участка']].map(([mode,title,description])=><label key={mode} className={value===mode?'is-selected':''}><input type="radio" name="assignment-mode" value={mode} checked={value===mode} onChange={()=>onChange(mode)}/><span><b>{title}</b><small>{description}</small></span></label>)}</fieldset>;
+ return <fieldset className="assignment-options" disabled={disabled}><legend>Кому назначать новые заявки</legend>{[['LIFT','Обычные правила организации','По календарю организации или закреплению лифта'],['DUTY','Все заявки дежурному','На эту смену, независимо от участка']].map(([mode,title,description])=><label key={mode} className={value===mode?'is-selected':''}><input type="radio" name="assignment-mode" value={mode} checked={value===mode} onChange={()=>onChange(mode)}/><span><b>{title}</b><small>{description}</small></span></label>)}</fieldset>;
 }
 export default function DutyAssignment({shift,user,onSaved}){
  const [mode,setMode]=useState(shift.assignment_mode||'LIFT'),[stamp,setStamp]=useState(shift.updated_at),[saved,setSaved]=useState(shift.assignment_mode||'LIFT'),[busy,setBusy]=useState(false),[error,setError]=useState(''),[stale,setStale]=useState(false);
@@ -12,6 +12,6 @@ export default function DutyAssignment({shift,user,onSaved}){
 }
 export function DutyAssignmentBanner({user}){
  const shift=user.duty_shift;
- if(shift?.assignment_mode!=='DUTY')return null;
- return <section className="assignment-banner" aria-label="Распределение заявок"><ShieldCheck size={28}/><div><b>{user.on_duty&&shift.technician===user.technician?'Все новые заявки — вам':'Все новые заявки — дежурному'}</b><p>{shift.technician_name} · До {new Date(shift.end).toLocaleString('ru-RU',{timeZone:user.timezone,day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})}</p></div></section>;
+ if(!shift||!(user.ticket_routing?user.ticket_routing.available:shift.assignment_mode==='DUTY'))return null;
+ return <section className="assignment-banner" aria-label="Распределение заявок"><ShieldCheck size={28}/><div><b>{user.on_duty&&shift.technician===user.technician?'Все новые заявки — вам':'Все новые заявки — дежурному'}</b><p>{shift.technician_name} · {user.ticket_routing?.reason==='day_off'?'Выходной':user.ticket_routing?.reason==='after_hours'?'Вне рабочего времени':'Все заявки на смену'} · Конец смены {new Date(shift.end).toLocaleString('ru-RU',{timeZone:user.timezone,day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})}</p></div></section>;
 }

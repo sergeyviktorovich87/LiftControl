@@ -131,7 +131,7 @@ def publish(request):
         if any(r['changed'] for r in rows):
             config['cycles']=[r for r in config.get('cycles',[]) if r['from']!=plan['from']]+[{'from':plan['from'],'people':plan['people'],'mode':plan['mode'],'start_time':plan['start_time']}]
             config['cycles'].sort(key=lambda r:r['from'])
-            stored.config=config
+            stored.config={**stored.config,**config}
         stored.save(update_fields=['draft','planning_revision','config'])
         e=audit(request.user,'duty.planner.publish',company.pk,{'added':added,'updated':updated,'revision':stored.planning_revision})
         if added or updated:

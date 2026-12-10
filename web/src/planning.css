@@ -5,3 +5,9 @@
 
 .planning-page .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.planning-page .plan-shift{grid-template-columns:minmax(80px,.65fr) minmax(0,1fr) 32px;align-items:center}.planning-page .plan-shift>select{grid-column:1/-1}.planning-page .plan-shift-edit{min-width:30px;min-height:34px;padding:6px;align-self:center}.planning-page .plan-shift small{font-size:11px}.planning-page .plan-shift{padding:12px 0}.vac-timeline-scroll{scrollbar-width:thin}
 @media(max-width:760px){.vac-sidebar{display:none}.planning-page .plan-shift{grid-template-columns:minmax(75px,.6fr) minmax(0,1fr) 30px;gap:8px;padding:14px 0}.planning-page .plan-shift small{font-size:10px}}
+
+.routing-calendar{margin-block:12px}
+.routing-calendar summary{cursor:pointer;font-weight:650}
+.routing-calendar form{margin-top:12px}
+.routing-calendar form>fieldset{display:grid;gap:12px;min-width:0}
+.roster-day-off time{border-bottom:2px dotted currentColor}

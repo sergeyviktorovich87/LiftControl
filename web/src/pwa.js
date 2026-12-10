@@ -1,3 +1,4 @@
+import {bindTrayCleanup} from './notificationTray';
 import {PREVIEW,record} from './api.js';
 let installPrompt=null;
 let started=false;
@@ -18,6 +19,7 @@ export function startPwa(){
  if(!window.isSecureContext||!('serviceWorker' in navigator)){
   workerStatus='unsupported';record('pwa','worker','unsupported');notify();return;
  }
+ bindTrayCleanup(document,window,navigator.serviceWorker,record);
  navigator.serviceWorker.register('/sw.js',{scope:'/',updateViaCache:'none'}).then(()=>{
   workerStatus='registered';record('pwa','worker','registered');notify();
  }).catch(()=>{workerStatus='error';record('pwa','worker','error');notify();});

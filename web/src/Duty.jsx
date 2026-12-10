@@ -123,8 +123,8 @@ export default function Duty({data, user, onChanged}) {
             const name = shift ? person(shift) : day.suggested_name;
             const label = name || (day.covered_from_previous ? 'Продолжается предыдущая смена' : 'Нет дежурного');
             return <button type="button" key={day.date}
-              className={'roster-cell' + (day.suggested_name ? ' roster-draft' : '') + (day.needs_assignment ? ' roster-gap' : '')}
-              aria-label={dateLabel(day.date) + ' · ' + label + (day.suggested_name && !shift ? ' · Черновик' : '')}
+              className={'roster-cell' + (day.day_off?' roster-day-off':'') + (day.suggested_name ? ' roster-draft' : '') + (day.needs_assignment ? ' roster-gap' : '')}
+              aria-label={dateLabel(day.date) + (day.day_off?' · Выходной':'') + ' · ' + label + (day.suggested_name && !shift ? ' · Черновик' : '')}
               aria-current={day.date === today ? 'date' : undefined} aria-pressed={day.date === selected}
               onClick={() => setSelected(day.date)}>
               <time dateTime={day.date}>{atDay(day.date).getUTCDate()}</time>
@@ -134,7 +134,7 @@ export default function Duty({data, user, onChanged}) {
           })}
         </div>
         {row && <section className="roster-details" aria-labelledby="roster-selected">
-          <h3 id="roster-selected">{dateLabel(row.date,{weekday:'long',day:'numeric',month:'long'})}</h3>
+          <h3 id="roster-selected">{dateLabel(row.date,{weekday:'long',day:'numeric',month:'long'})}{row.day_off?' · Выходной':''}</h3>
           {row.shifts.map(shift => <div className="roster-detail-row" key={shift.id}>
             <div><strong>{person(shift)}</strong><small>{timeLabel(shift.start)} – {timeLabel(shift.end)}{shift.pending_swap && ' · ожидается ответ на подмену'}</small></div>
             {canEdit(shift) && <button onClick={() => setModal({type:'day',row,shift})}>Изменить</button>}

@@ -4,6 +4,7 @@ import {api,record} from './api';
 import {Field} from './components';
 import {bounds,dayLabel,addDay} from './planningShared';
 import './planning.css';
+import RoutingCalendar from './RoutingCalendar';
 export default function DutyPlanner({user,technicians,firstFuture,onPublished}){
  const [editing,setEditing]=useState(null),[published,setPublished]=useState(false);
  const [draft,setDraft]=useState(null),[revision,setRevision]=useState(0),[plan,setPlan]=useState(null),[stage,setStage]=useState('queue'),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[saved,setSaved]=useState(false),[legacy,setLegacy]=useState(0);
@@ -28,6 +29,7 @@ export default function DutyPlanner({user,technicians,firstFuture,onPublished}){
   <a href="#duty" className="plan-back"><ArrowLeft size={17}/>К графику</a>
   <header className="page-heading"><div><h1>Настроить дежурства</h1><p>Настройте очередь, проверьте даты и опубликуйте график</p></div><span className="plan-status">{published?'График опубликован':saved?'Черновик сохранён':'Изменения не опубликованы'}</span></header>
   {error&&<p className="error" role="alert">{error} <button disabled={busy} onClick={()=>location.reload()}>Загрузить актуальные данные</button></p>}{notice&&<p className="plan-success" role="status">{notice}</p>}
+  {user.ticket_routing&&<RoutingCalendar key={user.organization_id} user={user}/>}
   {!draft&&!error&&<p role="status">Загрузка настроек…</p>}
   {draft&&<><div className="plan-mobile-steps"><button aria-pressed={stage==='queue'} onClick={()=>setStage('queue')}>Очередь</button><button aria-pressed={stage==='preview'} onClick={()=>setStage('preview')}>Распределение</button></div>
   <div className="plan-columns"><section className="plan-setup plan-panel"><h2>1. Параметры смен</h2><fieldset disabled={busy}>

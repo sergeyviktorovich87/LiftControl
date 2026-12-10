@@ -148,11 +148,26 @@ export default function App(){
  },[user?.id,user?.organization_id,user?.commissioning_only,user?.duty_shift?.end,user?.next_duty_shift?.start]);
  const openedTicket=useRef(null);
  useEffect(()=>{
-   const id=new URLSearchParams(location.search).get('ticket');
-   if(!id||openedTicket.current===id||loading)return;
-   const ticket=data.tickets.find(t=>String(t.id)===id);
-   if(ticket){openedTicket.current=id;setPage('tickets');setModal({type:'tickets',item:ticket});}
- },[data.tickets,loading]);
+   const query=new URLSearchParams(location.search),id=query.get('ticket');
+   if(!/^[1-9][0-9]*$/.test(id||'')||loading||!user||String(user.organization_id)!==query.get('organization'))return;
+   const key=user.organization_id+':'+id;
+   if(openedTicket.current===key)return;
+   const show=ticket=>{openedTicket.current=key;setPage('tickets');setModal({type:'tickets',item:ticket});};
+   const cached=data.tickets.find(t=>String(t.id)===id);
+   if(cached){show(cached);return;}
+   const abort=new AbortController();
+   api('tickets/'+id+'/',{organization:user.organization_id,signal:abort.signal})
+    .then(row=>{if(!abort.signal.aborted)show(row);})
+    .catch(e=>{if(!abort.signal.aborted){openedTicket.current=key;setNotice(e.message||'Заявка сейчас недоступна.');}});
+   return()=>abort.abort();
+ },[data.tickets,loading,user?.organization_id]);
+ useEffect(()=>{
+   const url=new URL(location.href),result=url.searchParams.get('pushResult');
+   if(!result)return;
+   const labels={accepted:url.searchParams.has('task')?'Задание принято':'Заявка принята',acknowledged:'Получение вызова подтверждено',review:'Не удалось подтвердить действие. Проверьте статус в карточке.'};
+   if(Object.hasOwn(labels,result)){setNotice(labels[result]);record('push_action','notification',result);}
+   url.searchParams.delete('pushResult');history.replaceState(history.state,'',url);
+ },[]);
  useEffect(()=>{if(!notice)return;const timer=setTimeout(()=>setNotice(''),6500);return()=>clearTimeout(timer);},[notice]);
  const go=p=>{backNavigation.clear();if(p==='home')window.dispatchEvent(new Event('liftcontrol-home-requested'));if(pageFromHash()!==p)history.pushState({lcPage:true},'','#'+p);setPage(p);setMenu(false);setSearch('');setModal(null);window.scrollTo({top:0});};
  const pageBack=()=>{

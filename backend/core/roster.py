@@ -36,7 +36,7 @@ def active_mechanics(organization):
 
 def get_config(organization):
     value=DutyRoster.objects.filter(organization=organization).values_list('config', flat=True).first() or {}
-    return {'cycles':[], 'periods':[], **value}
+    return {'cycles':value.get('cycles',[]), 'periods':value.get('periods',[])}
 
 
 def with_leave(config, organization):
@@ -182,12 +182,14 @@ def roster(request):
     include_plan = manager(request.user)
     config = with_leave(get_config(organization), organization)
     mechanics = active_mechanics(organization) if include_plan else {}
+    from .duty_routing import is_day_off, policy_for
+    policy = policy_for(organization)
     rows = []
     for day, start, end, own, conflicts, generated, planned, replacement, change, needs in roster_days(
         organization, dates, config, include_plan
     ):
         rows.append({
-            'date': day, 'start': start.isoformat(), 'end': end.isoformat(),
+            'date': day, 'day_off':policy['enabled'] and is_day_off(policy,day), 'start': start.isoformat(), 'end': end.isoformat(),
             'shifts': [{'id': shift.pk, 'technician': shift.technician_id, 'technician_name': shift.technician.full_name,
                         'start': shift.start.isoformat(), 'end': shift.end.isoformat(), 'kind': shift.kind,
                         'assignment_mode':shift.assignment_mode,'updated_at':shift.updated_at.isoformat(),
@@ -217,7 +219,9 @@ def settings(request):
         if request.data.get('previous') != get_config(organization):
             raise ValidationError('График изменился. Откройте настройки заново.')
         config = validate_config(request.data.get('config'), organization)
-        DutyRoster.objects.update_or_create(organization=organization, defaults={'config': config})
+        row,_ = DutyRoster.objects.get_or_create(organization=organization)
+        row.config = {**row.config, **config}
+        row.save(update_fields=['config'])
         audit(request.user, 'duty.roster.settings', organization.pk, config)
     return Response(config, headers={'Cache-Control': 'private, no-store'})
 

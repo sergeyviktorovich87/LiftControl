@@ -109,6 +109,8 @@ class TaskViewSet(ModelViewSet):
     def _transition(self, request, pk, action):
         with transaction.atomic():
             task = get_object_or_404(self.get_queryset().select_for_update(of=('self',)),pk=pk)
+            from .push_actions import check_push_context
+            check_push_context(request.user, task, request.data.get('push_context'))
             text = request.data.get('body','')
             if not isinstance(text,str):
                 raise ValidationError('Текст должен быть строкой.')

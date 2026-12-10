@@ -62,6 +62,9 @@ def me(request):
     from .duty_flow import current_shift, shift_data
     from .organizations import available_organizations
     from .mobile_sync import offline_grant
+    from .duty_routing import available, decision
+    shift = current_shift(request.user)
+    route = decision(organization, shift, timezone.now())
     return Response({'commissioning_only':False, 'can_commissioning':has_commissioning, 'commissioning_sync_api':1,
         'notification_live_api':1, 'notification_counts_api':1, 'notification_push_read_api':1, 'lift_documents_api':1, 'commissioning_notification_tabs':1,
         'chat_design_api':1, 'nameplates_api':1, 'home_condition_api':1, 'message_receipts_api':1, 'notification_content_api':1, 'ticket_delivery_api':1, 'duty_analytics_api':1, 'mechanics_api':1,
@@ -73,7 +76,7 @@ def me(request):
         'organization':organization.name,'organization_id':organization.pk,'organizations':available_organizations(request.user),
         'timezone':organization.timezone,'utc_offset_minutes':int(timezone.now().astimezone(ZoneInfo(organization.timezone)).utcoffset().total_seconds()//60),
         'server_time':timezone.now(),'duty_start':organization.duty_start.strftime('%H:%M'),
-        'duty_shift':shift_data(current_shift(request.user)), 'duty_roster_api': 1, 'duty_roster_review_api': 1, 'duty_planner_api':1, 'vacation_api':1,
+        'duty_shift':shift_data(shift), 'ticket_routing':{'reason':route, 'available':route != 'lift' and available(organization,shift)}, 'duty_roster_api': 1, 'duty_roster_review_api': 1, 'duty_planner_api':1, 'vacation_api':1,
         'duty_assignment_api':1, 'next_duty_shift':shift_data(DutyShift.objects.filter(organization=organization,start__gt=timezone.now()).select_related('technician').order_by('start').first()), 'technician':technician_id(request.user),
         'can_manage_access':role(request.user) in ('ADMIN','DIRECTOR'),
         'can_manage':manager(request.user),'can_export_chat':admin_user(request.user),'is_superuser':request.user.is_superuser,
@@ -336,13 +339,13 @@ class TicketViewSet(TenantViewSet):
     def accept(self, request, pk=None):
         from .ticket_flow import accept_ticket
         self.get_object()
-        return Response(self.get_serializer(accept_ticket(request.user, pk)).data)
+        return Response(self.get_serializer(accept_ticket(request.user, pk, push_context=request.data.get('push_context'))).data)
 
     @action(detail=True, methods=['post'], url_path='acknowledge-entrapment')
     def acknowledge_entrapment(self, request, pk=None):
         from .ticket_flow import acknowledge_entrapment
         self.get_object()
-        return Response(self.get_serializer(acknowledge_entrapment(request.user, pk)).data)
+        return Response(self.get_serializer(acknowledge_entrapment(request.user, pk, push_context=request.data.get('push_context'))).data)
 
     @action(detail=True, methods=['post'])
     def complete(self, request, pk=None):
