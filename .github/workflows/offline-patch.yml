@@ -47,6 +47,9 @@ jobs:
           python3 -m unittest discover -s tests -p test_github_updater.py -v
           python3 -m unittest discover -s tests -p test_github_bridge.py -v
           python3 -m unittest discover -s tests -p test_image_compaction.py -v
+          python3 -m unittest discover -s tests -p test_rollback_image_retention.py -v
+          python3 -m unittest discover -s tests -p test_backup_retention.py -v
+          python3 -m unittest discover -s tests -p test_prebuilt_image.py -v
           bash -n deploy/offline/install-auto-update.sh
           node --test web/tests/pwa-worker.test.cjs
       - name: Prepare exact source update and check its manifest
@@ -72,7 +75,19 @@ jobs:
           printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
           archive="LiftControl-v${version}-update"
           patch_dir="/tmp/patch/$archive"
-          python deploy/offline/package.py --wheel-dir /tmp/lc-wheels --commit "$GITHUB_SHA" --output "/tmp/$archive.zip"
+          image_tag="liftcontrol-api:prebuilt-$GITHUB_SHA"
+          image_asset="/tmp/LiftControl-v$version-server-image.tar.gz"
+          mkdir /tmp/prebuilt-backend
+          git archive "$GITHUB_SHA" backend | tar -x --strip-components=1 -C /tmp/prebuilt-backend
+          rm -rf /tmp/prebuilt-backend/static/web/assets
+          cp -a web/dist/assets /tmp/prebuilt-backend/static/web/
+          cp web/dist/index.html /tmp/prebuilt-backend/templates/index.html
+          docker build --platform linux/amd64 --build-arg BUILD_COMMIT="$GITHUB_SHA" -t "$image_tag" /tmp/prebuilt-backend
+          docker save "$image_tag" | gzip -1 > "$image_asset"
+          python deploy/offline/package.py --wheel-dir /tmp/lc-wheels --commit "$GITHUB_SHA" \
+            --image-archive "$image_asset" --image-id "$(docker image inspect "$image_tag" --format '{{.Id}}')" \
+            --image-bytes "$(docker image inspect "$image_tag" --format '{{.Size}}')" --output "/tmp/$archive.zip"
+          docker image rm "$image_tag"
           unzip -q "/tmp/$archive.zip" -d /tmp/patch
           cd "$patch_dir"
           test "$(cat VERSION.txt)" = "$version"
@@ -80,6 +95,8 @@ jobs:
           printf 'RELEASE_VERSION=%s\nRELEASE_PATCH_DIR=%s\n' "$version" "$patch_dir" >> "$GITHUB_ENV"
           sha256sum --check --strict PATCH.sha256
           bash -n update-panel.sh
+          cp "$image_asset" "$patch_dir/"
+          python "$patch_dir/load-release-image.py" "$patch_dir" "$version" "$GITHUB_SHA" liftcontrol-api:patched09
       - name: Build the actual 0.8 baseline
         run: |
           mkdir /tmp/baseline
@@ -87,10 +104,6 @@ jobs:
           docker build -t liftcontrol-api:baseline08 /tmp/baseline/backend
       - name: Verify image compaction and isolation from live application data
         run: sudo --preserve-env=DOCKER_HOST env "PATH=$PATH" python3 deploy/offline/verify-compaction.py --image liftcontrol-api:baseline08 --package "$RELEASE_PATCH_DIR"
-      - name: Apply the patch with networking disabled
-        run: |
-          docker build --pull=false --network none --build-arg BASE_IMAGE=liftcontrol-api:baseline08 --build-arg BUILD_COMMIT="$GITHUB_SHA" -t liftcontrol-api:patched09 "$RELEASE_PATCH_DIR"
-          test "$(docker inspect liftcontrol-api:patched09 --format '{{.Config.User}}')" = '10001:10001'
       - name: Verify migration preserves installed business data
         run: |
           mkdir /tmp/patch-database
@@ -105,13 +118,17 @@ jobs:
           git archive 549bfeba8589a731e968b751884e4c48c9fb8e1e backend | tar -x -C /tmp/baseline0138
           docker build -t liftcontrol-api:baseline0138 /tmp/baseline0138/backend
       - name: Verify real installer and restore database with media
-        run: sudo --preserve-env=GITHUB_ACTIONS,DOCKER_HOST env "PATH=$PATH" python3 deploy/offline/verify-installer.py --baseline-image liftcontrol-api:baseline0138 --package "$RELEASE_PATCH_DIR"
+        run: |
+          docker image rm liftcontrol-api:patched09
+          sudo --preserve-env=GITHUB_ACTIONS,DOCKER_HOST env "PATH=$PATH" python3 deploy/offline/verify-installer.py --baseline-image liftcontrol-api:baseline0138 --package "$RELEASE_PATCH_DIR"
 
-      - name: Upload verified compact server update
+      - name: Upload verified server update and image
         uses: actions/upload-artifact@v4
         with:
           name: LiftControl-v${{ env.RELEASE_VERSION }}-server
-          path: /tmp/LiftControl-v${{ env.RELEASE_VERSION }}-update.zip
+          path: |
+            /tmp/LiftControl-v${{ env.RELEASE_VERSION }}-update.zip
+            /tmp/LiftControl-v${{ env.RELEASE_VERSION }}-server-image.tar.gz
           if-no-files-found: error
           retention-days: 30
 
@@ -174,6 +191,9 @@ jobs:
           archive="LiftControl-v$RELEASE_VERSION-update.zip"
           test -s "$archive"
           unzip -p "$archive" "LiftControl-v$RELEASE_VERSION-update/SOURCE_COMMIT.txt" | grep -Fx "$GITHUB_SHA"
+          image="LiftControl-v$RELEASE_VERSION-server-image.tar.gz"
+          expected=$(unzip -p "$archive" "LiftControl-v$RELEASE_VERSION-update/SERVER_IMAGE.json" | jq -er .sha256)
+          printf '%s  %s\n' "$expected" "$image" | sha256sum -c
           sha256sum "$archive" > "$archive.sha256"
       - name: Sign build provenance
         if: steps.gate.outputs.publish == 'true'
@@ -196,5 +216,5 @@ jobs:
           set -euo pipefail
           archive="LiftControl-v$RELEASE_VERSION-update.zip"
           tag="v$RELEASE_VERSION"
-          gh release create "$tag" "$archive" "$archive.sha256" "$archive.intoto.jsonl" --target "$GITHUB_SHA" --draft --title "Рабочая панель $RELEASE_VERSION — сервер и PWA" --notes "Сервер и PWA. Проверенный пакет с подписанной аттестацией. APK заморожен. Перед включением автообновлений проверьте на стенде."
+          gh release create "$tag" "$archive" "$archive.sha256" "$archive.intoto.jsonl" "LiftControl-v$RELEASE_VERSION-server-image.tar.gz" --target "$GITHUB_SHA" --draft --title "Рабочая панель $RELEASE_VERSION — сервер и PWA" --notes "Сервер и PWA. Проверенный пакет с подписанной аттестацией. APK заморожен. Перед включением автообновлений проверьте на стенде."
           gh release edit "$tag" --draft=false --latest

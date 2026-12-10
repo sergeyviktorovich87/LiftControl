@@ -1,6 +1,7 @@
 """Package a network-free update for an installed LiftControl server."""
 import argparse
 import hashlib
+import json
 from pathlib import Path
 import re
 import shutil
@@ -22,7 +23,12 @@ def main():
     parser.add_argument('--commit',required=True)
     parser.add_argument('--output',required=True)
     parser.add_argument('--wheel-dir',type=Path,required=True)
+    parser.add_argument('--image-archive', type=Path)
+    parser.add_argument('--image-id')
+    parser.add_argument('--image-bytes', type=int)
     args=parser.parse_args()
+    if args.image_archive and (not re.fullmatch(r'sha256:[0-9a-f]{64}', args.image_id or '') or not args.image_bytes):
+        parser.error('A prebuilt archive requires its image ID and size')
     if not re.fullmatch(r'[0-9a-f]{40}',args.commit): raise ValueError('Use an exact source commit')
     web=ROOT/'web/dist'
     if '/static/web/assets/' not in (web/'index.html').read_text():
@@ -48,7 +54,7 @@ def main():
         fonts=payload/'fonts'; fonts.mkdir()
         shutil.copyfile(FONT_DIR/'DejaVuSans.ttf',fonts/'DejaVuSans.ttf')
         shutil.copyfile('/usr/share/doc/fonts-dejavu-core/copyright',fonts/'DejaVu-LICENSE.txt')
-        for filename in ('Dockerfile','update-panel.sh','UPDATE.md','compose.media.yaml','compose.uploads.yaml','compose.fcm-updates.yaml','compose.inspections.yaml','copy-media.py','backup-media.py','compact-image.py','github-updater.py','install-auto-update.sh','liftcontrol-github-update.service','liftcontrol-github-update.timer','github-update-bridge.py','liftcontrol-github-bridge.service','liftcontrol-github-bridge.timer'):
+        for filename in ('Dockerfile','update-panel.sh','UPDATE.md','compose.media.yaml','compose.uploads.yaml','compose.fcm-updates.yaml','compose.inspections.yaml','copy-media.py','backup-media.py','compact-image.py','load-release-image.py','retire-rollback-images.py','github-updater.py','install-auto-update.sh','liftcontrol-github-update.service','liftcontrol-github-update.timer','github-update-bridge.py','liftcontrol-github-bridge.service','liftcontrol-github-bridge.timer'):
             shutil.copyfile(ROOT/'deploy/offline'/filename,package/filename)
         for filename in ('access.py','setup-public.sh','renew-public.sh','status-public.sh','rollback-public.sh'):
             shutil.copyfile(ROOT/'deploy/public'/filename,package/filename)
@@ -57,6 +63,13 @@ def main():
         shutil.copyfile(ROOT/'docs/GITHUB_UPDATES.md',package/'GITHUB_UPDATES.md')
         (package/'SOURCE_COMMIT.txt').write_text(args.commit+'\n')
         (package/'VERSION.txt').write_text(version+'\n')
+        if args.image_archive:
+            with args.image_archive.open('rb') as stream:
+                checksum = hashlib.file_digest(stream, 'sha256').hexdigest()
+            (package/'SERVER_IMAGE.json').write_text(json.dumps({
+                'sha256': checksum, 'bytes': args.image_archive.stat().st_size,
+                'image_id': args.image_id, 'image_bytes': args.image_bytes,
+            }, sort_keys=True) + '\n')
         files=sorted(path for path in package.rglob('*') if path.is_file())
         manifest=''.join(hashlib.sha256(path.read_bytes()).hexdigest()+'  '+path.relative_to(package).as_posix()+'\n' for path in files)
         (package/'PATCH.sha256').write_text(manifest)
