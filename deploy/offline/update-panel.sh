@@ -5,7 +5,7 @@ umask 077
 [[ $EUID -eq 0 ]] || { echo 'Запустите: sudo bash update-panel.sh'; exit 1; }
 release_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 cd "$release_dir"
-for file in Dockerfile PATCH.sha256 SOURCE_COMMIT.txt VERSION.txt payload/requirements.txt compose.updates.yaml compose.media.yaml compose.uploads.yaml compose.fcm-updates.yaml compose.inspections.yaml copy-media.py backup-media.py compact-image.py; do
+for file in Dockerfile PATCH.sha256 SOURCE_COMMIT.txt VERSION.txt payload/requirements.txt compose.updates.yaml compose.media.yaml compose.uploads.yaml compose.fcm-updates.yaml compose.inspections.yaml copy-media.py backup-media.py compact-image.py retire-rollback-images.py; do
   test -s "$file" || { echo "Отсутствует $file"; exit 1; }
 done
 sha256sum --check --strict PATCH.sha256
@@ -39,21 +39,20 @@ source_commit=$(tr -d '\r\n' < "$release_dir/SOURCE_COMMIT.txt")
 [[ "$source_commit" =~ ^[a-f0-9]{40}$ ]] || { echo 'Некорректный номер исходной сборки.'; exit 1; }
 stamp=$(date -u +%Y%m%d-%H%M%S)
 backup="/opt/liftcontrol/backups/before-offline-$stamp"
-mkdir -p "$backup"
 previous_image=$(docker inspect "$container" --format '{{.Image}}')
 previous_image=$(docker image inspect "$previous_image" --format '{{.Id}}')
 previous_tag="liftcontrol-api:before-offline-$stamp"
-docker tag "$previous_image" "$previous_tag"
-printf 'services:\n  api:\n    image: %s\n' "$previous_tag" > "$backup/compose.rollback.yaml"
+base_tag="liftcontrol-api:update-base-$stamp"
+candidate_tag="liftcontrol-api:update-candidate-$stamp"
+compact_tag=''
 workers=()
+declare -A worker_images rollback_tags
+rollback_tags["$previous_image"]="$previous_tag"
 for worker_name in push-worker native-push-worker inspection-reminder-worker; do
   worker=$("${base[@]}" ps -q "$worker_name" 2>/dev/null || true)
   if [[ -n "$worker" ]]; then
     workers+=("$worker_name")
-    worker_image=$(docker inspect "$worker" --format '{{.Image}}')
-    worker_tag="liftcontrol-api:$worker_name-before-update-$stamp"
-    docker tag "$worker_image" "$worker_tag"
-    printf '  %s:\n    image: %s\n' "$worker_name" "$worker_tag" >> "$backup/compose.rollback.yaml"
+    worker_images["$worker_name"]=$(docker inspect "$worker" --format '{{.Image}}')
   fi
 done
 previous=("${base[@]}")
@@ -62,14 +61,15 @@ created_updates=0
 created_media=0
 created_uploads=0
 updated_fcm=0
-build_base=''
+remove_preparation_images() {
+  local tag
+  for tag in "$candidate_tag" "$base_tag" "$compact_tag"; do
+    [[ -z "$tag" ]] || docker image rm "$tag" >/dev/null 2>&1 || true
+  done
+}
 recover() {
   result=$?
-  if [[ -n "$build_base" && "$build_base" != "$previous_image" ]]; then
-    # This preparation image is ours; retain every installed/rollback
-    # image and never prune Docker's shared cache or volumes.
-    docker image rm "$build_base" >/dev/null 2>&1 || true
-  fi
+  remove_preparation_images
   if [[ $result -ne 0 ]]; then
     docker tag "$previous_image" liftcontrol-api:0.6 || true
     if [[ $created_updates -eq 1 ]]; then rm -f /opt/liftcontrol/compose.updates.yaml; fi
@@ -113,14 +113,31 @@ assert any(v.get("type")=="bind" and v.get("source")=="/opt/liftcontrol/updates"
 # The original previous_tag is preserved for rollback and media migration.
 build_base=$(python3 "$release_dir/compact-image.py" "$previous_image")
 [[ "$build_base" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo 'Неверный подготовленный образ.'; exit 1; }
-build_base_tag="$previous_tag"
-if [[ "$build_base" != "$previous_image" ]]; then
-  build_base_tag=$(docker image inspect "$build_base" --format '{{index .RepoTags 0}}')
-  [[ "$build_base_tag" =~ ^(docker.io/library/)?liftcontrol-api:compact-[a-f0-9]{32}$ ]] || { echo 'Неверная метка подготовленного образа.'; exit 1; }
+if [[ "$build_base" == "$previous_image" ]]; then
+  docker tag "$previous_image" "$base_tag"
+  build_base_tag="$base_tag"
+else
+  compact_tag=$(docker image inspect "$build_base" --format '{{index .RepoTags 0}}')
+  [[ "$compact_tag" =~ ^(docker.io/library/)?liftcontrol-api:compact-[a-f0-9]{32}$ ]] || { compact_tag=''; echo 'Неверная метка подготовленного образа.'; exit 1; }
+  build_base_tag="$compact_tag"
 fi
-docker build --pull=false --network none --build-arg "BASE_IMAGE=$build_base_tag" --build-arg "BUILD_COMMIT=$source_commit" -t liftcontrol-api:0.6 "$release_dir"
+docker build --pull=false --network none --build-arg "BASE_IMAGE=$build_base_tag" --build-arg "BUILD_COMMIT=$source_commit" -t "$candidate_tag" "$release_dir"
 docker run --rm --read-only --network none --cap-drop ALL --security-opt no-new-privileges \
-  -e DJANGO_DEBUG=True --entrypoint python liftcontrol-api:0.6 manage.py check
+  -e DJANGO_DEBUG=True --entrypoint python "$candidate_tag" manage.py check
+# Persist a rollback point only after build and application preflight succeed.
+mkdir -p "$backup"
+docker tag "$previous_image" "$previous_tag"
+printf 'services:\n  api:\n    image: %s\n' "$previous_tag" > "$backup/compose.rollback.yaml"
+for worker_name in "${workers[@]}"; do
+  worker_image=${worker_images[$worker_name]}
+  worker_tag=${rollback_tags[$worker_image]:-}
+  if [[ -z "$worker_tag" ]]; then
+    worker_tag="liftcontrol-api:$worker_name-before-update-$stamp"
+    docker tag "$worker_image" "$worker_tag"
+    rollback_tags["$worker_image"]="$worker_tag"
+  fi
+  printf '  %s:\n    image: %s\n' "$worker_name" "$worker_tag" >> "$backup/compose.rollback.yaml"
+done
 # Open entrapment tickets do not block an authorized update. Keep their records
 # and status intact; only the normal brief API restart occurs.
 stopped=1
@@ -167,6 +184,7 @@ services=json.load(sys.stdin)["services"]
 for name in ("api","migrate"):
     assert any(v.get("type")=="bind" and v.get("source")=="/srv/liftcontrol-data/media" and v.get("target")=="/app/private_media" for v in services[name].get("volumes",[])), "Неверный каталог медиа"
 '
+docker tag "$candidate_tag" liftcontrol-api:0.6
 "${base[@]}" --profile maintenance run --rm --no-deps -T migrate
 "${base[@]}" exec -T db psql -U postgres -d liftcontrol -v ON_ERROR_STOP=1 <<'SQL'
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA app TO liftapp;
@@ -190,6 +208,7 @@ done
 # The new API is serving traffic. Later timer/program maintenance must not roll
 # it back to a filesystem snapshot that no longer includes new uploads.
 trap - EXIT
+remove_preparation_images
 if [[ ! -s compose.inspections.yaml ]]; then
   install -o root -g root -m 0644 "$release_dir/compose.inspections.yaml" compose.inspections.yaml
   base+=(-f compose.inspections.yaml)
@@ -213,6 +232,9 @@ if [[ -s compose.public.yaml && -s public/nginx/default.conf ]]; then
   python3 "$release_dir/access.py" upload-limit
 fi
 cp "$release_dir/SOURCE_COMMIT.txt" "$backup/installed-source.txt"
+if ! python3 "$release_dir/retire-rollback-images.py" /opt/liftcontrol/backups; then
+  echo 'ROLLBACK_RETENTION_FAILED: проверьте свободное место и журнал Docker.' >&2
+fi
 if command -v systemctl >/dev/null && [[ -d /run/systemd/system ]]; then
   cat > /etc/systemd/system/liftcontrol-media-backup.service <<'SERVICE'
 [Unit]

@@ -41,9 +41,10 @@ def require_space(paths, required):
         if device in checked:
             continue
         checked.add(device)
-        if shutil.disk_usage(path).free < required:
-            raise RuntimeError('IMAGE_COMPACTION_SPACE: нужно свободно минимум %.1f ГиБ на %s; '
-                               'рабочий API не остановлен.' % (required / 1024 ** 3, path))
+        available = shutil.disk_usage(path).free
+        if available < required:
+            raise RuntimeError('IMAGE_COMPACTION_SPACE: доступно %.2f ГиБ, нужно %.2f ГиБ на %s; '
+                               'рабочий API не остановлен.' % (available / 1024 ** 3, required / 1024 ** 3, path))
 
 
 def archive_config(source, diff_id):
