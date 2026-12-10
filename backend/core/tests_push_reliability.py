@@ -28,6 +28,22 @@ class PushReliabilityTests(TestCase):
         with patch('pywebpush.webpush') as transport:
             self.assertEqual(deliver_one(row,self.config),'SENT')
         payload=json.loads(transport.call_args.kwargs['data']);self.assertIn('receipt_token',payload);self.assertIn('Тестовый адрес',payload['body']);self.assertLessEqual(len(transport.call_args.kwargs['data'].encode('utf8')),3000);self.assertGreater(transport.call_args.kwargs['ttl'],300)
+    def test_tray_accept_requires_matching_user_and_current_ticket(self):
+        ticket = self.ticket()
+        self.client.force_authenticate(self.worker)
+        url = f'/api/tickets/{ticket.pk}/accept/'
+        context = {'recipient':self.admin.pk,'updated_at':ticket.updated_at.isoformat()}
+        self.assertEqual(self.client.post(url,{'push_context':context},format='json').status_code,403)
+        context['recipient'] = self.worker.pk
+        Ticket.objects.filter(pk=ticket.pk).update(updated_at=ticket.updated_at+timedelta(seconds=1))
+        self.assertEqual(self.client.post(url,{'push_context':context},format='json').status_code,400)
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.status,'NEW')
+        context['updated_at'] = ticket.updated_at.isoformat()
+        self.assertEqual(self.client.post(url,{'push_context':context},format='json').status_code,200)
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.status,'IN_PROGRESS')
+
     def test_poisoned_row_does_not_starve_other_ticket_and_recovers_lease(self):
         first=self.ticket();second=self.ticket();calls=[]
         def send(row,config):

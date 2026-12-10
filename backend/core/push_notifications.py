@@ -140,7 +140,7 @@ def deliver_one(item, config):
         'body': ticket_text(event),
         'url': f'/?organization={item.organization_id}&ticket={ticket.pk}#tickets',
         'organization_id':item.organization_id, 'ticket_id':ticket.pk,
-        'organization_name':ticket.organization.name,
+        'organization_name':ticket.organization.name,'recipient_id':sub.user_id,
         'event_id': event.pk if event else item.pk, 'status': ticket.status,
         'kind': 'created' if item.kind == 'escalated' else item.kind, 'priority': ticket.priority,
         'tag': f'org-{item.organization_id}-ticket-{ticket.pk}',

@@ -336,13 +336,13 @@ class TicketViewSet(TenantViewSet):
     def accept(self, request, pk=None):
         from .ticket_flow import accept_ticket
         self.get_object()
-        return Response(self.get_serializer(accept_ticket(request.user, pk)).data)
+        return Response(self.get_serializer(accept_ticket(request.user, pk, push_context=request.data.get('push_context'))).data)
 
     @action(detail=True, methods=['post'], url_path='acknowledge-entrapment')
     def acknowledge_entrapment(self, request, pk=None):
         from .ticket_flow import acknowledge_entrapment
         self.get_object()
-        return Response(self.get_serializer(acknowledge_entrapment(request.user, pk)).data)
+        return Response(self.get_serializer(acknowledge_entrapment(request.user, pk, push_context=request.data.get('push_context'))).data)
 
     @action(detail=True, methods=['post'])
     def complete(self, request, pk=None):

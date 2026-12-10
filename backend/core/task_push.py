@@ -66,7 +66,7 @@ def send_one(row):
     config = push_config()
     titles = {'created':'Новое личное задание','assigned':'Вам назначено задание','accepted':'Личное задание принято',
               'completed':'Личное задание выполнено','canceled':'Личное задание отменено'}
-    payload = {**data,'event_id':row.event_id,'title':titles[row.event.action],'body': task_text(row.event)}
+    payload = {**data,'recipient_id':user.pk,'event_id':row.event_id,'title':titles[row.event.action],'body': task_text(row.event)}
     sub = row.subscription
     from .webpush_transport import send
     from .webpush_health import receipt_token

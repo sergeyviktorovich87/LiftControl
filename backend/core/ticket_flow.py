@@ -5,6 +5,7 @@ import re
 from django.db import transaction
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
+from .push_actions import check_push_context
 from .access import org, role, technician_id, audit
 from .models import DutyShift, Membership, Ticket, TicketComment, TicketEvent, PushSubscription, PushDelivery
 
@@ -188,8 +189,9 @@ def create_ticket(user, validated, *, offline_at=None):
 
 
 @transaction.atomic
-def accept_ticket(user, ticket_id):
+def accept_ticket(user, ticket_id, *, push_context=None):
     ticket = Ticket.objects.select_for_update(of=('self',)).select_related('elevator').get(pk=ticket_id, organization=org(user))
+    check_push_context(user, ticket, push_context)
     if not can_accept_ticket(user, ticket):
         raise PermissionDenied('Новую заявку принимает назначенный механик. Заявку без исполнителя может принять дежурный.')
     ticket.assigned_to_id = technician_id(user)
@@ -214,8 +216,9 @@ def can_acknowledge_entrapment(user, ticket):
 
 
 @transaction.atomic
-def acknowledge_entrapment(user, ticket_id):
+def acknowledge_entrapment(user, ticket_id, *, push_context=None):
     ticket = Ticket.objects.select_for_update().get(pk=ticket_id, organization=org(user))
+    check_push_context(user, ticket, push_context)
     if not can_acknowledge_entrapment(user, ticket):
         raise PermissionDenied('Активное застревание подтверждает текущий дежурный.')
     if not entrapment_acknowledged(ticket):
