@@ -108,20 +108,24 @@ a=json.load(sys.stdin)["services"]["api"]
 assert a.get("environment",{}).get("LIFTCONTROL_UPDATES_DIR")=="/updates", "Неверный каталог обновлений"
 assert any(v.get("type")=="bind" and v.get("source")=="/opt/liftcontrol/updates" and v.get("target")=="/updates" and v.get("read_only") is True for v in a.get("volumes",[])), "Нужен каталог обновлений только для чтения"
 '
-# Repeated offline patches must not inherit an unbounded overlay chain. Prepare
-# a flat base from the immutable old IMAGE while the installed API keeps running.
-# The original previous_tag is preserved for rollback and media migration.
-build_base=$(python3 "$release_dir/compact-image.py" "$previous_image")
-[[ "$build_base" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo 'Неверный подготовленный образ.'; exit 1; }
-if [[ "$build_base" == "$previous_image" ]]; then
-  docker tag "$previous_image" "$base_tag"
-  build_base_tag="$base_tag"
+if [[ -f "$release_dir/SERVER_IMAGE.json" ]]; then
+  python3 "$release_dir/load-release-image.py" "$release_dir" "$target" "$source_commit" "$candidate_tag"
 else
-  compact_tag=$(docker image inspect "$build_base" --format '{{index .RepoTags 0}}')
-  [[ "$compact_tag" =~ ^(docker.io/library/)?liftcontrol-api:compact-[a-f0-9]{32}$ ]] || { compact_tag=''; echo 'Неверная метка подготовленного образа.'; exit 1; }
-  build_base_tag="$compact_tag"
+  # Repeated offline patches must not inherit an unbounded overlay chain. Prepare
+  # a flat base from the immutable old IMAGE while the installed API keeps running.
+  # The original previous_tag is preserved for rollback and media migration.
+  build_base=$(python3 "$release_dir/compact-image.py" "$previous_image")
+  [[ "$build_base" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo 'Неверный подготовленный образ.'; exit 1; }
+  if [[ "$build_base" == "$previous_image" ]]; then
+    docker tag "$previous_image" "$base_tag"
+    build_base_tag="$base_tag"
+  else
+    compact_tag=$(docker image inspect "$build_base" --format '{{index .RepoTags 0}}')
+    [[ "$compact_tag" =~ ^(docker.io/library/)?liftcontrol-api:compact-[a-f0-9]{32}$ ]] || { compact_tag=''; echo 'Неверная метка подготовленного образа.'; exit 1; }
+    build_base_tag="$compact_tag"
+  fi
+  docker build --pull=false --network none --build-arg "BASE_IMAGE=$build_base_tag" --build-arg "BUILD_COMMIT=$source_commit" -t "$candidate_tag" "$release_dir"
 fi
-docker build --pull=false --network none --build-arg "BASE_IMAGE=$build_base_tag" --build-arg "BUILD_COMMIT=$source_commit" -t "$candidate_tag" "$release_dir"
 docker run --rm --read-only --network none --cap-drop ALL --security-opt no-new-privileges \
   -e DJANGO_DEBUG=True --entrypoint python "$candidate_tag" manage.py check
 # Persist a rollback point only after build and application preflight succeed.
