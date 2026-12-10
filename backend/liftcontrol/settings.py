@@ -160,3 +160,8 @@ LOGOUT_REDIRECT_URL = "/login/"
 SESSION_COOKIE_SAMESITE = "Lax"
 CSRF_COOKIE_SAMESITE = "Lax"
 
+
+ORG_BACKUP_ROOT = Path(os.getenv('ORG_BACKUP_ROOT', str(BASE_DIR / 'organization_backups')))
+ORG_BACKUP_RESERVE = int(os.getenv('ORG_BACKUP_RESERVE', str(256 * 1024 * 1024)))
+
+ORG_BACKUP_MIRROR = os.getenv('ORG_BACKUP_MIRROR', '')

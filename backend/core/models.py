@@ -976,3 +976,27 @@ class PlanningPushDelivery(models.Model):
     next_attempt_at = models.DateTimeField(default=timezone.now, db_index=True)
     class Meta:
         constraints = [models.UniqueConstraint(fields=['notification','subscription'], name='planning_push_once')]
+
+
+class OrganizationBackup(models.Model):
+    organization = models.ForeignKey(Organization, on_delete=models.PROTECT)
+    operator = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    occurrence = models.DateField(null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    status = models.CharField(max_length=16, default='queued')
+    sha256 = models.CharField(max_length=64, blank=True)
+    size = models.PositiveBigIntegerField(default=0)
+    protected = models.BooleanField(default=False)
+    mirror_status = models.CharField(max_length=16, default='disabled')
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['organization', 'occurrence'], name='backup_daily_once')]
+
+
+class OrganizationBackupSchedule(models.Model):
+    enabled = models.BooleanField(default=False)
+    all_organizations = models.BooleanField(default=True)
+    organizations = models.ManyToManyField(Organization, blank=True)
+    local_time = models.TimeField(default='03:00')
+    timezone = models.CharField(max_length=64, default='Asia/Yakutsk')
+    retention_days = models.PositiveIntegerField(default=30)
