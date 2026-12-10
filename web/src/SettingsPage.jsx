@@ -3,6 +3,7 @@ import {UserRound,Bell,Palette,Building2,Users,Smartphone,Activity,ChevronRight,
 import {PREVIEW,diagnosticEvents,download,record} from './api';
 import {roles} from './demo';
 import {version} from '../package.json';
+import OrganizationBackups from './OrganizationBackups';
 import OrganizationControls from './OrganizationControls';
 import NotificationPreferences from './NotificationPreferences';
 import PushControls from './PushControls';
@@ -20,12 +21,13 @@ const sections=[
  {id:'home',title:'Главная страница',description:'Обновление ленты и частые заявки',icon:House,homeAdmin:true},
  {id:'organizations',title:'Организации',description:'Выбор компании и приглашения',icon:Building2},
  {id:'team',title:'Сотрудники и доступ',description:'Добавление сотрудников и права',icon:Users,manager:true},
+ {id:'backups',title:'Резервные копии',description:'Архивы организаций и расписание',icon:Download,platform:true},
  {id:'application',title:'Приложение и обновления',description:'PWA и обновление из GitHub',icon:Smartphone},
  {id:'diagnostics',title:'Диагностика',description:'Журнал для решения проблем',icon:Activity},
 ];
 function route(){return location.hash.startsWith('#settings/')?location.hash.slice('#settings/'.length).split('/')[0]:'';}
 export default function SettingsPage({user,data,onChanged,appearance,onAppearance,onNotice,onLogout,onPreviewRole}){
- const visible=sections.filter(section=>(!section.manager||user.can_manage_access)&&(!section.homeAdmin||user.can_configure_home===true));
+ const visible=sections.filter(section=>(!section.platform||user.is_superuser&&!PREVIEW)&&(!section.manager||user.can_manage_access)&&(!section.homeAdmin||user.can_configure_home===true));
  const resolve=id=>visible.some(section=>section.id===id)?id:'profile';
  const [active,setActive]=useState(()=>resolve(route())),[detail,setDetail]=useState(()=>!!route());
  const [visited,setVisited]=useState(()=>new Set([resolve(route())]));
@@ -36,7 +38,7 @@ export default function SettingsPage({user,data,onChanged,appearance,onAppearanc
   change();
   window.addEventListener('hashchange',change);window.addEventListener('popstate',change);
   return()=>{window.removeEventListener('hashchange',change);window.removeEventListener('popstate',change);};
- },[user.can_manage_access,user.can_configure_home]);
+ },[user.is_superuser,user.can_manage_access,user.can_configure_home]);
  useEffect(()=>{
   if(initial.current){initial.current=false;return;}
   if(detail)heading.current?.focus({preventScroll:true});
@@ -72,6 +74,7 @@ export default function SettingsPage({user,data,onChanged,appearance,onAppearanc
      {panel('appearance',<AppearanceSettings user={user} value={appearance} onSave={onAppearance} onNotice={onNotice}/>)}
      {panel('organizations',<OrganizationControls section="organizations" user={user} data={data} onChanged={onChanged}/>)}
      {user.can_manage_access&&panel('team',<><OrganizationControls section="team" user={user} data={data} onChanged={onChanged}/>{!PREVIEW&&user.is_superuser&&<div className="setting-row"><div><h2>Расширенное управление доступом</h2><p>Служебное управление учётными записями владельцем сервера.</p><a className="button" href="/admin/auth/user/"><ShieldCheck size={17}/>Управление доступом</a></div></div>}</>)}
+     {user.is_superuser&&!PREVIEW&&active==='backups'&&panel('backups',<OrganizationBackups/>)}
      {panel('application',<><PwaControls user={user}/><UpdateControls user={user}/></>)}
      {panel('diagnostics',<div className="setting-row"><div><h2>Диагностические логи</h2><p>При проблеме скачайте журнал и передайте его для разбора. В журнале — до 200 событий текущего сеанса, без паролей, фотографий и текста сообщений.</p><div className="settings-diagnostic-info"><Activity size={20}/><span>{user.organization} · {version}<small>{PREVIEW?'Демонстрационный режим':'Веб-панель и PWA'}</small></span></div><div className="actions"><button onClick={()=>download('diagnostics.json',JSON.stringify({version,preview:PREVIEW,events:diagnosticEvents},null,2))}><Download size={17}/>Скачать</button><button onClick={copyLogs}><Copy size={17}/>Копировать</button></div></div></div>)}
     </div>

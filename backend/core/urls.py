@@ -3,10 +3,14 @@ from rest_framework.routers import DefaultRouter
 from . import views, organizations, mobile_auth, native_push, updates, system_updates
 from . import notification_preferences, mobile_sync, self_push, ticket_delivery, duty_analytics, roster, vacations, duty_planning, planning_push
 from . import mechanics, webpush_health
+from . import backup_api
 from .work_orders import TaskViewSet
 router = DefaultRouter()
 router.register('tasks',TaskViewSet)
 mobile_urls = [
+    path("platform/backups/", backup_api.Backups.as_view()),
+    path("platform/backup-schedule/", backup_api.Schedule.as_view()),
+    path("platform/backups/<int:pk>/", backup_api.Artifact.as_view()),
     path('mobile/sync/', mobile_sync.synchronize),
     path('mobile/ticket-delivery/', ticket_delivery.acknowledge),
     path('mobile/ticket-delivery/push/', ticket_delivery.acknowledge_push),

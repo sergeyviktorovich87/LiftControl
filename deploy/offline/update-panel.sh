@@ -5,7 +5,7 @@ umask 077
 [[ $EUID -eq 0 ]] || { echo 'Запустите: sudo bash update-panel.sh'; exit 1; }
 release_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 cd "$release_dir"
-for file in Dockerfile PATCH.sha256 SOURCE_COMMIT.txt VERSION.txt payload/requirements.txt compose.updates.yaml compose.media.yaml compose.uploads.yaml compose.fcm-updates.yaml compose.inspections.yaml copy-media.py backup-media.py compact-image.py; do
+for file in Dockerfile PATCH.sha256 SOURCE_COMMIT.txt VERSION.txt payload/requirements.txt compose.updates.yaml compose.media.yaml compose.uploads.yaml compose.fcm-updates.yaml compose.inspections.yaml compose.backups.yaml copy-media.py backup-media.py compact-image.py; do
   test -s "$file" || { echo "Отсутствует $file"; exit 1; }
 done
 sha256sum --check --strict PATCH.sha256
@@ -14,7 +14,7 @@ exec 9>/opt/liftcontrol/.panel-update.lock
 flock -n 9 || { echo 'Другое обновление уже выполняется.'; exit 1; }
 base=(docker compose -f compose.yaml -f compose.api.yaml -f compose.v04.yaml)
 test -s compose.v06.yaml || { echo 'Сначала нужна установленная версия 0.6.'; exit 1; }
-for overlay in compose.v05.yaml compose.v06.yaml compose.push.yaml compose.public.yaml compose.updates.yaml compose.fcm.yaml compose.fcm-updates.yaml compose.media.yaml compose.uploads.yaml compose.inspections.yaml; do
+for overlay in compose.v05.yaml compose.v06.yaml compose.push.yaml compose.public.yaml compose.updates.yaml compose.fcm.yaml compose.fcm-updates.yaml compose.media.yaml compose.uploads.yaml compose.inspections.yaml compose.backups.yaml; do
   [[ ! -s "$overlay" ]] || base+=(-f "$overlay")
 done
 "${base[@]}" config -q
@@ -46,7 +46,7 @@ previous_tag="liftcontrol-api:before-offline-$stamp"
 docker tag "$previous_image" "$previous_tag"
 printf 'services:\n  api:\n    image: %s\n' "$previous_tag" > "$backup/compose.rollback.yaml"
 workers=()
-for worker_name in push-worker native-push-worker inspection-reminder-worker; do
+for worker_name in push-worker native-push-worker inspection-reminder-worker organization-backup-worker; do
   worker=$("${base[@]}" ps -q "$worker_name" 2>/dev/null || true)
   if [[ -n "$worker" ]]; then
     workers+=("$worker_name")
@@ -59,6 +59,7 @@ done
 previous=("${base[@]}")
 stopped=0
 created_updates=0
+created_backups=0
 created_media=0
 created_uploads=0
 updated_fcm=0
@@ -73,6 +74,7 @@ recover() {
   if [[ $result -ne 0 ]]; then
     docker tag "$previous_image" liftcontrol-api:0.6 || true
     if [[ $created_updates -eq 1 ]]; then rm -f /opt/liftcontrol/compose.updates.yaml; fi
+    if [[ $created_backups -eq 1 ]]; then rm -f /opt/liftcontrol/compose.backups.yaml; fi
     if [[ $created_media -eq 1 ]]; then rm -f /opt/liftcontrol/compose.media.yaml; fi
     if [[ $created_uploads -eq 1 ]]; then rm -f /opt/liftcontrol/compose.uploads.yaml; fi
     if [[ $updated_fcm -eq 1 ]]; then
@@ -150,6 +152,12 @@ if [[ "$old_media" != /srv/liftcontrol-data/media ]]; then
     --volumes-from "$container":ro -v /srv/liftcontrol-data/media:/new-media \
     -v "$release_dir/copy-media.py":/run/copy-media.py:ro --entrypoint python "$previous_tag" /run/copy-media.py | tee "$backup/media-copy.log"
 fi
+install -d -o 10001 -g 10001 -m 0700 /srv/liftcontrol-data/organization-backups
+if [[ ! -s compose.backups.yaml ]]; then
+  install -o root -g root -m 0644 "$release_dir/compose.backups.yaml" compose.backups.yaml
+  created_backups=1
+  base+=(-f compose.backups.yaml)
+fi
 if [[ ! -s compose.media.yaml ]]; then
   install -o root -g root -m 0644 "$release_dir/compose.media.yaml" compose.media.yaml
   created_media=1
@@ -194,7 +202,7 @@ if [[ ! -s compose.inspections.yaml ]]; then
   install -o root -g root -m 0644 "$release_dir/compose.inspections.yaml" compose.inspections.yaml
   base+=(-f compose.inspections.yaml)
 fi
-for worker_name in push-worker native-push-worker inspection-reminder-worker; do
+for worker_name in push-worker native-push-worker inspection-reminder-worker organization-backup-worker; do
   if "${base[@]}" config --services | grep -qx "$worker_name"; then "${base[@]}" up -d --no-build --no-deps --force-recreate "$worker_name"; fi
 done
 # Keep the installed certificate renewal program compatible with the new API.

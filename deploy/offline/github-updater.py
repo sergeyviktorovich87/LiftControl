@@ -151,7 +151,7 @@ def api_container():
     for overlay in ('compose.v05.yaml', 'compose.v06.yaml', 'compose.push.yaml',
                     'compose.public.yaml', 'compose.updates.yaml', 'compose.fcm.yaml',
                     'compose.fcm-updates.yaml', 'compose.media.yaml', 'compose.uploads.yaml',
-                    'compose.inspections.yaml'):
+                    'compose.inspections.yaml','compose.backups.yaml'):
         if (ROOT / overlay).is_file():
             base.extend(['-f', overlay])
     result = run(base + ['ps', '-q', 'api'], cwd=ROOT, capture_output=True, text=True)
