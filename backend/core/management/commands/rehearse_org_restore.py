@@ -13,7 +13,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import connections, models, transaction
 
 from core.models import OrganizationBackup
-from core.organization_archive import SCOPES, archive_path, digest
+from core.organization_archive import SCOPES, archive_path, digest, scope_filter
 
 
 def rebuild(job, folder):
@@ -64,7 +64,7 @@ def rebuild(job, folder):
                 get_user_model().objects.using(alias).create(pk=pk,username=f'archived-{pk}',password='!',is_active=False)
             for name, scope in SCOPES.items():
                 table = apps.get_model('core',name).objects.using(alias)
-                if table.exclude(**{scope:org_id}).exists():
+                if table.exclude(scope_filter(table.model,org_id)).exists():
                     raise CommandError('Обнаружены данные другой организации.')
             db.check_constraints()
             if len(media_names) != manifest['files']:

@@ -63,19 +63,24 @@ def mirror_archive(job, checksum):
         temporary.unlink(missing_ok=True)
 
 
+def scope_filter(model, org_id, prefix=''):
+    query = models.Q(**{prefix + SCOPES[model.__name__]: org_id})
+    if model.__name__ == 'CommissioningMessage':
+        query |= models.Q(**{prefix + 'project__organization_id': org_id})
+    return query
+
+
 def validate_relations(model, rows, org_id):
     for field in (*model._meta.fields, *model._meta.many_to_many):
         related = field.related_model
         if related is None or related._meta.app_label != 'core':
             continue
-        target = SCOPES[related.__name__]
-        query = {f'{field.name}__{target}': org_id}
         if field.many_to_many:
             through = field.remote_field.through.objects.filter(
                 **{field.m2m_field_name() + '__in': rows})
-            outside = through.exclude(**{field.m2m_reverse_field_name() + '__' + target: org_id}).exists()
+            outside = through.exclude(scope_filter(related, org_id, field.m2m_reverse_field_name() + '__')).exists()
         else:
-            outside = rows.filter(**{field.name + '__isnull': False}).exclude(**query).exists()
+            outside = rows.filter(**{field.name + '__isnull': False}).exclude(scope_filter(related, org_id, field.name + '__')).exists()
         if outside:
             raise ValueError('foreign_record')
 
@@ -99,9 +104,9 @@ def create_archive(job):
             if connection.vendor == 'postgresql':
                 with connection.cursor() as cursor:
                     cursor.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
-            for name, scope in SCOPES.items():
+            for name in SCOPES:
                 model = apps.get_model('core', name)
-                rows = model.objects.filter(**{scope: org_id}).order_by('pk')
+                rows = model.objects.filter(scope_filter(model, org_id)).order_by('pk')
                 validate_relations(model, rows, org_id)
                 with archive.open(f'data/{name}.jsonl', 'w', force_zip64=True) as output:
                     count = 0

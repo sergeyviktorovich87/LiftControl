@@ -3,12 +3,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 from django.core.management import call_command
+from django.core.management.base import CommandError
 import sqlite3
 import uuid
 from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.test import TransactionTestCase, override_settings
-from .models import Organization, Membership, OrganizationBackup, Document
+from .models import Organization, Membership, OrganizationBackup, Document, CommissioningMessage, CommissioningProject
 from .management.commands.run_org_backups import tick
 from .organization_archive import archive_path
 
@@ -32,6 +33,8 @@ class OrganizationBackups(TransactionTestCase):
 
     def test_separate_files_and_shared_person(self):
         for org in (self.a,self.b):
+            project = CommissioningProject.objects.create(organization=org,name=org.name)
+            CommissioningMessage.objects.create(project=project,author=self.staff,text=org.name)
             filename = f'{org.pk}/original'
             path = self.media / filename
             path.parent.mkdir(parents=True)
@@ -47,6 +50,7 @@ class OrganizationBackups(TransactionTestCase):
                 self.assertEqual(archive.read(f'media/{job.organization_id}/original'),job.organization.name.encode())
                 self.assertEqual(len(json.loads(archive.read('manifest.json'))['counts']),len([n for n in archive.namelist() if n.startswith('data/')]))
                 self.assertEqual(json.loads(archive.read('data/Membership.jsonl'))['fields']['user'],self.staff.pk)
+                self.assertEqual(json.loads(archive.read('data/CommissioningMessage.jsonl'))['fields']['text'],job.organization.name)
                 self.assertFalse(any(entry.flag_bits & 1 for entry in archive.infolist()))
                 self.assertEqual(len([name for name in archive.namelist() if name.startswith('media/')]),1)
             self.assertEqual(self.client.get(self.url+f'{job.pk}/').status_code,200)
@@ -81,3 +85,20 @@ class OrganizationBackups(TransactionTestCase):
         tick()
         tick()
         self.assertEqual(list(OrganizationBackup.objects.values_list('organization_id',flat=True)),[self.a.pk])
+
+    def test_corrupt_archive_blocks_rehearsal(self):
+        job = OrganizationBackup.objects.create(organization=self.a,operator=self.owner)
+        tick()
+        archive_path(job).write_bytes(b'broken')
+        destination = self.media.parent / 'rehearsal'
+        with self.assertRaises(CommandError):
+            call_command('rehearse_org_restore',job.pk,destination)
+        self.assertFalse(destination.exists())
+
+    def test_external_failure_preserves_local_copy(self):
+        job = OrganizationBackup.objects.create(organization=self.a,operator=self.owner)
+        with override_settings(ORG_BACKUP_MIRROR=self.media.parent/'unmounted'):
+            tick()
+        job.refresh_from_db()
+        self.assertEqual((job.status,job.mirror_status),('ready','failed'))
+        self.assertTrue(archive_path(job).exists())
