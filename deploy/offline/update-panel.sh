@@ -11,7 +11,8 @@ done
 sha256sum --check --strict PATCH.sha256
 cd /opt/liftcontrol
 exec 9>/opt/liftcontrol/.panel-update.lock
-flock -n 9 || { echo 'Другое обновление уже выполняется.'; exit 1; }
+# Allow a short worker recovery check to finish before starting the deployment.
+flock -w 45 9 || { echo 'Обновление или проверка служб уже выполняется.'; exit 1; }
 base=(docker compose -f compose.yaml -f compose.api.yaml -f compose.v04.yaml)
 test -s compose.v06.yaml || { echo 'Сначала нужна установленная версия 0.6.'; exit 1; }
 for overlay in compose.v05.yaml compose.v06.yaml compose.push.yaml compose.public.yaml compose.updates.yaml compose.fcm.yaml compose.fcm-updates.yaml compose.media.yaml compose.uploads.yaml compose.inspections.yaml; do

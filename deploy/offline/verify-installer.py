@@ -106,6 +106,10 @@ secrets:
         run(*command,'exec','-T','api','python','manage.py','shell','-c',"from core.models import Ticket; Ticket.objects.update(priority='ENTRAPMENT')",cwd=root)
         installed=json.load(urllib.request.urlopen('http://127.0.0.1:18080/api/health/'))['version']
         run('bash',str(package/'update-panel.sh'),cwd=package,env=dict(os.environ,LIFTCONTROL_AUTO_EXPECTED_VERSION=installed))
+        if Path('/run/systemd/system').is_dir():
+            run('systemctl', 'is-enabled', 'liftcontrol-workers.timer')
+            # Exercise the checker directly against the isolated CI Docker socket.
+            run('systemctl', 'stop', 'liftcontrol-workers.timer', 'liftcontrol-workers.service')
         current=command+['-f',str(root/'compose.updates.yaml'),'-f',str(root/'compose.media.yaml'),
                          '-f',str(root/'compose.uploads.yaml'),'-f',str(root/'compose.inspections.yaml')]
         run(*current,'exec','-T','inspection-reminder-worker','python','manage.py',
