@@ -69,7 +69,7 @@ def me(request):
         'notification_live_api':1, 'notification_counts_api':1, 'notification_push_read_api':1, 'lift_documents_api':1, 'commissioning_notification_tabs':1,
         'chat_design_api':1, 'nameplates_api':1, 'home_condition_api':1, 'message_receipts_api':1, 'notification_content_api':1, 'ticket_delivery_api':1, 'duty_analytics_api':1, 'mechanics_api':1,
         'can_manage_lift_documents': admin_user(request.user),
-        'home_feed_api':1, 'can_configure_home':admin_user(request.user),
+        'home_feed_api':1, 'ticket_history_api':1, 'can_configure_home':admin_user(request.user),
         'media_api':1,'offline_sync_api':1,'self_push_api':1, 'offline_grant':offline_grant(request.user),
         'on_duty':is_on_duty(request.user),'can_create_ticket':can_create_ticket(request.user),
         'id':request.user.id,'name':request.user.get_full_name() or request.user.username,'role':role(request.user),'field_ops_api':1,

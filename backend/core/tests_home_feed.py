@@ -3,7 +3,7 @@ from unittest.mock import patch
 from django.utils import timezone
 from django.test import TestCase
 from . import tests_home_condition as fixture
-from .models import HomePreference,Membership,Technician,Ticket,AuditEvent
+from .models import Elevator,HomePreference,Membership,Technician,Ticket,AuditEvent
 
 
 class HomeFeedTests(TestCase):
@@ -96,3 +96,28 @@ class HomeFeedTests(TestCase):
         self.assertEqual(self.feed(search='not found').data['count'],0)
         self.assertEqual(self.feed(search='x'*151).status_code,400)
         self.assertEqual(self.client.get('/api/home/feed/',HTTP_X_ORGANIZATION_ID=str(self.other.pk)).status_code,403)
+
+    def test_history_includes_previous_days_with_status_search_and_paging(self):
+        older = self.ticket(status='DONE', title='Старые двери')
+        Ticket.objects.filter(pk=older.pk).update(created_at=timezone.now()-timedelta(days=30))
+        alarm = self.ticket(priority='ENTRAPMENT')
+        for _ in range(20):
+            self.ticket(status='CANCELED')
+        history = self.feed(view='history').data
+        self.assertEqual((history['count'], history['page_size']), (22,20))
+        self.assertNotEqual(history['results'][0]['id'],alarm.pk)
+        self.assertEqual([row['id'] for row in self.feed(view='history',page=2).data['results']], [alarm.pk,older.pk])
+        self.assertEqual([row['id'] for row in self.feed(view='history',state='done',search='двери').data['results']], [older.pk])
+        self.assertEqual(self.feed(view='history',state='canceled').data['count'],20)
+        self.assertEqual(self.feed(view='history',priority='ENTRAPMENT').data['count'],1)
+        self.assertEqual(self.feed(view='history',assignee='oops').status_code,400)
+
+    def test_history_search_returns_one_result_for_matching_extra_lifts(self):
+        ticket = self.ticket()
+        for index in (1, 2):
+            extra = Elevator.objects.create(organization=self.org, building=self.building,
+                                            inventory_number=f'СТАРЫЙ-{index}')
+            ticket.extra_elevators.add(extra)
+        result = self.feed(view='history',search='старый').data
+        self.assertEqual(result['count'],1)
+        self.assertEqual(result['results'][0]['id'],ticket.pk)

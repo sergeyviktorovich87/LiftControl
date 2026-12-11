@@ -22,9 +22,9 @@ const assert=require('node:assert/strict');
   const open=async hash=>{await page.goto(origin+'/'+hash);};
   const appearance=()=>page.getByRole('region',{name:'Личные настройки оформления',exact:true});
   const fit=async label=>{assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Page overflow '+label);const bad=await page.locator('.appearance-controls').evaluateAll(roots=>roots.flatMap(root=>[...root.querySelectorAll('button,input,select')].filter(e=>e.getClientRects().length).filter(e=>{const b=e.getBoundingClientRect();return b.left< -1||b.right>innerWidth+1;}).map(e=>e.getAttribute('aria-label')||e.textContent)));assert.deepEqual(bad,[],'Controls overflow '+label);};
-  await open('#tickets');await page.locator('.ticket-mobile-address').first().waitFor();
+  await open('#tickets');await page.locator('.tickets-history-list .home-ticket-address b').first().waitFor();
   assert.equal(await page.title(),'Эверест');assert(!(await page.locator('body').innerText()).includes('Лифт Контроль'));
-  const before=await page.locator('.ticket-mobile-address').first().evaluate(e=>parseFloat(getComputedStyle(e).fontSize));
+  const before=await page.locator('.tickets-history-list .home-ticket-address b').first().evaluate(e=>parseFloat(getComputedStyle(e).fontSize));
   await open('#settings/appearance');await appearance().waitFor();
   await appearance().getByRole('button',{name:'Тёмная',exact:true}).click();
   await page.getByRole('button',{name:'Цвет: Синий',exact:true}).click();
@@ -36,9 +36,9 @@ const assert=require('node:assert/strict');
   await page.getByRole('button',{name:'Применить',exact:true}).click();
   assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
   assert.equal(await page.locator('html').evaluate(e=>e.style.getPropertyValue('--ui-font-scale')),'1.25');
-  await open('#tickets');await page.locator('.ticket-mobile-address').first().waitFor();
-  const after=await page.locator('.ticket-mobile-address').first().evaluate(e=>parseFloat(getComputedStyle(e).fontSize));assert(Math.abs(after/before-1.25)<.01,'Text size applies to existing ticket rows');
-  await page.reload();await page.locator('.ticket-mobile-address').first().waitFor();assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
+  await open('#tickets');await page.locator('.tickets-history-list .home-ticket-address b').first().waitFor();
+  const after=await page.locator('.tickets-history-list .home-ticket-address b').first().evaluate(e=>parseFloat(getComputedStyle(e).fontSize));assert(Math.abs(after/before-1.25)<.01,'Text size applies to existing ticket rows');
+  await page.reload();await page.locator('.tickets-history-list .home-ticket-address b').first().waitFor();assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
   await page.evaluate(()=>document.fonts.load('16px Roboto','Люди в кабине 123'));assert(await page.evaluate(()=>document.fonts.check('16px Roboto','Люди в кабине 123')));
   const variants=[{font:'inter',scale:90,density:'compact',mode:'light',color:'#ffffff'},{font:'roboto',scale:140,density:'spacious',mode:'dark',color:'#ffff00'},{font:'pt',scale:140,density:'compact',mode:'light',color:'#2563eb'},{font:'system',scale:125,density:'normal',mode:'auto',color:'#7c3aed'}];
   for(const variant of variants){
@@ -47,7 +47,7 @@ const assert=require('node:assert/strict');
     await page.setViewportSize({width,height:960});await open('#settings/appearance');await appearance().waitFor();await fit(JSON.stringify({...variant,width}));
     await open('#tickets');await page.getByRole('heading',{name:'Заявки',exact:true}).waitFor();await fit('tickets '+width);
     if(width===320&&variant.scale===90){await page.locator('html').evaluate(e=>e.classList.add('pwa-fixed-scale'));assert(await page.getByRole('searchbox',{name:'Поиск заявок',exact:true}).evaluate(e=>parseFloat(getComputedStyle(e).fontSize)>=16),'Touch inputs keep 16px minimum at small scale');}
-    if(width===390){const ratios=await page.evaluate(()=>{const rgb=c=>(c.match(/[\d.]+/g)||[]).slice(0,3).map(Number).map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);const lum=c=>rgb(c).reduce((sum,n,i)=>sum+n*[.2126,.7152,.0722][i],0);const ratio=(a,b)=>(Math.max(lum(a),lum(b))+.05)/(Math.min(lum(a),lum(b))+.05);const button=document.querySelector('.tickets-filter-tabs button[aria-pressed=true]'),row=document.querySelector('.ticket-mobile-row.is-entrapment'),meta=row.querySelector('.ticket-mobile-meta');return [ratio(getComputedStyle(button).color,getComputedStyle(button).backgroundColor),ratio(getComputedStyle(meta).color,getComputedStyle(row).backgroundColor)];});assert(ratios.every(v=>v>=4.5),'Rendered controls and emergency metadata contrast '+ratios);}
+    if(width===390){const ratios=await page.evaluate(()=>{const canvas=document.createElement('canvas');canvas.width=canvas.height=1;const ctx=canvas.getContext('2d');const rgb=c=>{ctx.clearRect(0,0,1,1);ctx.fillStyle=c;ctx.fillRect(0,0,1,1);return Array.from(ctx.getImageData(0,0,1,1).data).slice(0,3).map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;});};const lum=c=>rgb(c).reduce((sum,n,i)=>sum+n*[.2126,.7152,.0722][i],0);const ratio=(a,b)=>(Math.max(lum(a),lum(b))+.05)/(Math.min(lum(a),lum(b))+.05);const button=document.querySelector('.tickets-states button[aria-pressed=true]'),row=document.querySelector('.tickets-history-list .home-ticket-critical'),meta=row.querySelector('.home-ticket-address');return [ratio(getComputedStyle(button).color,getComputedStyle(button).backgroundColor),ratio(getComputedStyle(meta).color,getComputedStyle(row).backgroundColor)];});assert(ratios.every(v=>v>=4.5),'Rendered controls and emergency metadata contrast '+ratios);}
     if(width===390&&variant.font==='roboto')await page.screenshot({path:'/tmp/organization-appearance-mobile.png',fullPage:true});
    }
   }
