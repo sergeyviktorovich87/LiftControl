@@ -1,15 +1,9 @@
 import {useLiveRefresh} from './liveRefresh';
-import React, {useCallback, useEffect, useState} from 'react';
-import {FileText, Trash2} from 'lucide-react';
+import React, {useEffect, useState} from 'react';
+import {FileText} from 'lucide-react';
 import {api} from './api';
 import {Field} from './components';
 import Documentation from './Documentation';
-
-const categories = {
-  CONTRACT: 'Договоры',
-  ORDER: 'Приказы о назначении',
-  INSPECTION: 'Освидетельствование',
-};
 
 export function entranceLabel(lift) {
   const entrance = lift.entrance?.trim();
@@ -22,112 +16,76 @@ function dateLabel(date) {
   return date ? date.split('-').reverse().join('.') : 'Не назначено';
 }
 
-function fileRows(rows, remove, busy) {
-  return rows.map(row => <div className="list-row" key={row.id}>
-    <a data-file-kind="pdf" href={row.url} target="_blank" rel="noreferrer"><FileText size={16}/> {row.title}</a>
-    {remove&&<button type="button" disabled={busy} onClick={()=>remove(row)} aria-label={'Удалить '+row.title}>
-      <Trash2 size={16}/>
-    </button>}
-  </div>);
-}
+export function LiftInspections({lift, user, onDateChanged}) {
+  const [inspection, setInspection] = useState(null);
+  const [loadError, setLoadError] = useState('');
+  const [saveError, setSaveError] = useState('');
+  const [draft, setDraft] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const path = 'lift-inspections/' + lift.id + '/';
+  const organization = user.organization_id;
+  const canEdit = user.can_manage_lift_documents && lift.active && !lift.deleted_at;
+  const today = new Intl.DateTimeFormat('sv-SE', {timeZone: user.timezone}).format(new Date());
 
-export function LiftInspections({lift}) {
-  const [inspection,setInspection] = useState(null), [error,setError] = useState('');
-  const [attempt,setAttempt] = useState(0);
-  useEffect(()=>{
-    const abort = new AbortController();
-    api('lift-inspections/'+lift.id+'/',{signal:abort.signal})
-      .then(value=>{if(!abort.signal.aborted)setInspection(value);})
-      .catch(err=>{if(!abort.signal.aborted)setError(err.message);});
-    return ()=>abort.abort();
-  },[lift.id,attempt]);
-  useLiveRefresh(async signal=>{const value=await api('lift-inspections/'+lift.id+'/',{signal});if(!signal.aborted)setInspection(value);},lift.id);
-  const acts = inspection?.acts ?? [];
-  return <section>
-    {error ? <>
-      <p role="alert" className="error">{error}</p>
-      <button type="button" onClick={()=>{setError('');setAttempt(value=>value+1);}}>Повторить</button>
-    </> : !inspection ? <p role="status">Загрузка актов…</p> : <>
-      <p>Следующее освидетельствование <strong>{dateLabel(inspection.date)}</strong></p>
-      {fileRows(acts)}
-      {!acts.length&&<p className="empty">Актов пока нет.</p>}
-    </>}
-  </section>;
-}
-
-function LiftDocumentList({lift,category,user}) {
-  const [rows,setRows] = useState([]), [date,setDate] = useState(''), [next,setNext] = useState(null);
-  const [busy,setBusy] = useState(false), [loading,setLoading] = useState(true), [error,setError] = useState('');
-  const path = 'lift-inspections/'+lift.id+'/';
-  const today = new Intl.DateTimeFormat('sv-SE',{timeZone:user.timezone}).format(new Date());
-  const load = useCallback(async (signal,quiet=false)=>{
-    const requests = [api('lift-documents/?elevator='+lift.id+'&category='+category,{signal}),
-      category==='INSPECTION' ? api(path,{signal}) : null];
-    const [documents,inspection] = await Promise.all(requests);
-    if (signal?.aborted) return;
-    setRows(documents);
-    setNext(inspection?.date ?? null);
-    if(!quiet)setDate(inspection?.date ?? '');
-  },[category,lift.id,path]);
-  useEffect(()=>{
-    const abort = new AbortController();
-    load(abort.signal)
-      .catch(err=>{if(!abort.signal.aborted)setError(err.message);})
-      .finally(()=>{if(!abort.signal.aborted)setLoading(false);});
-    return ()=>abort.abort();
-  },[load]);
-
-  useLiveRefresh(signal=>busy?null:load(signal,true),user.organization_id+':'+lift.id+':'+category);
-
-  async function run(action) {
-    setBusy(true);
-    setError('');
-    try {await action();await load();}
-    catch(err) {setError(err.message);}
-    finally {setBusy(false);}
+  async function load(signal) {
+    const value = await api(path, {signal, organization});
+    if (signal.aborted) return;
+    setInspection(value);
+    setLoadError('');
   }
 
-  function upload(event) {
-    event.preventDefault();
-    const form = event.currentTarget;
-    const body = new FormData(form);
-    body.set('elevator',String(lift.id));
-    body.set('category',category);
-    run(async()=>{
-      await api('lift-documents/',{method:'POST',body});
-      form.reset();
+  useEffect(() => {
+    const abort = new AbortController();
+    load(abort.signal).catch(error => {
+      if (!abort.signal.aborted) setLoadError(error.message);
     });
-  }
+    return () => abort.abort();
+  }, [path, organization, attempt]);
+  useLiveRefresh(load, organization + ':' + lift.id, !saving);
 
-  function remove(row) {
-    if (window.confirm('Удалить PDF «'+row.title+'»?')) {
-      run(()=>api('lift-documents/'+row.id+'/',{method:'DELETE'}));
+  async function saveDate(date) {
+    setSaving(true);
+    setSaveError('');
+    try {
+      const updated = await api(path, {method: 'PATCH', organization, body: {date}});
+      setInspection(updated);
+      setDraft(null);
+      onDateChanged(lift.id, updated.date);
+    } catch (error) {
+      setSaveError(error.message);
+    } finally {
+      setSaving(false);
     }
   }
 
-  function saveDate(value) {
-    return run(()=>api(path,{method:'PATCH',body:{date:value}}));
-  }
+  if (loadError) return <section>
+    <p role="alert" className="error">{loadError}</p>
+    <button type="button" onClick={() => {setLoadError(''); setAttempt(value => value + 1);}}>Повторить</button>
+  </section>;
+  if (!inspection) return <p role="status">Загрузка актов…</p>;
 
-  return <section className="panel settings-panel">
-    <h2>{categories[category]}</h2>
-    {category==='INSPECTION'&&<>
-      <p>Следующее освидетельствование <strong>{dateLabel(next)}</strong></p>
-      {lift.active&&<form className="actions" onSubmit={event=>{event.preventDefault();saveDate(date);}}>
-        <Field label="Дата освидетельствования"><input required type="date" min={today}
-          value={date} onChange={event=>setDate(event.target.value)} disabled={busy||loading}/></Field>
-        <button disabled={busy||loading||!date}>Сохранить дату</button>
-        {next&&<button type="button" disabled={busy||loading} onClick={()=>saveDate(null)}>Снять дату</button>}
-      </form>}
-    </>}
-    {error&&<p role="alert" className="error">{error}</p>}
-    <form className="actions" onSubmit={upload}>
-      <Field label="Название"><input name="title" required maxLength={200}/></Field>
-      <Field label="Файл PDF"><input name="file" required type="file" accept="application/pdf,.pdf"/></Field>
-      <button className="primary" disabled={busy||loading}>Добавить PDF</button>
-    </form>
-    {fileRows(rows,remove,busy)}
-    {!loading&&rows.length===0&&<p>Документов пока нет.</p>}
+  const date = draft ?? inspection.date ?? '';
+  return <section>
+    <p role="status">Следующее освидетельствование <strong>{dateLabel(inspection.date)}</strong></p>
+    {canEdit && <form className="actions lift-inspection-form" onSubmit={event => {
+      event.preventDefault();
+      saveDate(date);
+    }}>
+      <Field label="Дата следующего освидетельствования">
+        <input type="date" required min={today} value={date} disabled={saving}
+          onChange={event => setDraft(event.target.value)} />
+      </Field>
+      <button type="submit" className="primary" disabled={saving || !date || date === inspection.date}>
+        {inspection.date ? 'Сохранить дату' : 'Назначить дату'}
+      </button>
+      {inspection.date && <button type="button" disabled={saving} onClick={() => saveDate(null)}>Снять дату</button>}
+    </form>}
+    {saveError && <p role="alert" className="error">{saveError}</p>}
+    {inspection.acts.map(row => <div className="list-row" key={row.id}>
+      <a data-file-kind="pdf" href={row.url} target="_blank" rel="noreferrer"><FileText size={16}/> {row.title}</a>
+    </div>)}
+    {!inspection.acts.length && <p className="empty">Актов пока нет.</p>}
   </section>;
 }
 

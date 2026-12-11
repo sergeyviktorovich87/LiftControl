@@ -246,7 +246,8 @@ export default function App(){
    : modal?.type==='object-tickets'
    ? <ObjectTickets scope={modal.item} data={data} user={user} onClose={()=>closeModal(modal.viewKey)} onOpen={item=>open('tickets',item)}/>
    : modal&&modal.type==='lift'
-   ? <LiftCard backLabel={index?'Предыдущая карточка':heading} key={modal.item.id+':'+(modal.initialTab||'overview')} initialTab={modal.initialTab} lift={data.elevators.find(row=>row.id===modal.item.id)||modal.item} data={data} user={user} onClose={()=>closeModal(modal.viewKey)} onEdit={open}/>
+   ? <LiftCard backLabel={index?'Предыдущая карточка':heading} key={modal.item.id+':'+(modal.initialTab||'overview')} initialTab={modal.initialTab} lift={data.elevators.find(row=>row.id===modal.item.id)||modal.item} data={data} user={user} onClose={()=>closeModal(modal.viewKey)} onEdit={open}
+         onInspectionDateChanged={(id,date)=>setData(current=>({...current,elevators:current.elevators.map(row=>row.id===id?{...row,next_inspection_on:date}:row)}))}/>
    : modal&&modal.type==='tickets'&&!PREVIEW
      ? <TicketWorkflow key={'ticket-'+(modal.item?.id||'new')} item={modal.item} data={data} user={user}
          onClose={()=>closeModal(modal.viewKey)} onSaved={load} onDiscuss={()=>discuss('ticket',modal.item)} onOpenLift={id=>{const lift=elevator(id);if(lift)open('lift',lift);else api('elevators/'+id+'/').then(row=>open('lift',row)).catch(e=>setError(e.message));}}/>

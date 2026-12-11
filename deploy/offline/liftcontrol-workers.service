@@ -1,0 +1,10 @@
+[Unit]
+Description=Check and recover LiftControl notification and reminder workers
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+UMask=0077
+TimeoutStartSec=240
+ExecStart=/usr/bin/python3 /opt/liftcontrol/check-workers.py

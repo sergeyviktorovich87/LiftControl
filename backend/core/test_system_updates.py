@@ -1,3 +1,4 @@
+import time
 from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.test import TestCase
@@ -47,3 +48,21 @@ class SystemUpdateTests(TestCase):
         self.client.force_login(self.owner)
         status.return_value=None
         self.assertEqual(self.client.post('/api/updates/system/',{'action':'check'},format='json').status_code,400)
+
+    @patch('core.system_updates.read_host_report')
+    def test_worker_report_is_owner_only_and_marks_old_status(self, read_report):
+        updated = int(time.time()) - 200
+        workers = {
+            'push-worker': {'state':'stopped', 'exit_code':137, 'oom':True, 'detail':'ignored'},
+            'native-push-worker': {'state':'disabled'},
+            'inspection-reminder-worker': {'state':'running'},
+        }
+        read_report.side_effect = lambda name: {'updated':updated, 'workers':workers} if name == 'host-worker-status.json' else None
+        self.client.force_login(self.admin)
+        self.assertEqual(self.client.get('/api/updates/system/').status_code,403)
+        self.client.force_login(self.owner)
+        report = self.client.get('/api/updates/system/').json()['worker_status']
+        self.assertTrue(report['stale'])
+        self.assertEqual(report['workers']['push-worker'], {'state':'stopped', 'exit_code':137, 'oom':True})
+        workers['push-worker']['state'] = 'unexpected'
+        self.assertIsNone(self.client.get('/api/updates/system/').json()['worker_status'])

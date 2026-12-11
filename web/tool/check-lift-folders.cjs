@@ -17,6 +17,17 @@ const origin=process.env.LIFT_FOLDERS_ORIGIN||'http://127.0.0.1:5173';
   else if(path==='buildings/')value=buildings;
   else if(path==='elevators/')value=elevators;
   else if(path==='technicians/')value=[{id:1,full_name:'Механик',active:true}];
+  else if(path==='lift-inspections/1/'){
+   const lift=elevators[0];
+   if(req.method()==='PATCH'){
+    assert.equal(role,'ADMIN');
+    assert.equal(req.headers()['x-organization-id'],'1');
+    assert.equal(req.headers()['x-csrftoken'],'fixture');
+    lift.next_inspection_on=req.postDataJSON().date;
+    writes.push({inspectionDate:lift.next_inspection_on});
+   }
+   value={date:lift.next_inspection_on||null,acts:documents.filter(doc=>doc.category==='INSPECTION')};
+  }
   else if(path==='lift-document-folders/'){
    if(req.method()==='POST'){
     const body=req.postDataJSON();writes.push(body);
@@ -58,14 +69,47 @@ const origin=process.env.LIFT_FOLDERS_ORIGIN||'http://127.0.0.1:5173';
  await explorer.locator('.doc-filename').filter({hasText:'Новый акт.pdf'}).waitFor();
  assert(writes.some(w=>w.upload&&w.folder===3&&w.category==='INSPECTION'));
  await page.setViewportSize({width:1440,height:1000});await page.screenshot({path:'/tmp/lift-legal-folders-desktop.png',fullPage:true});
- role='MECHANIC';await page.goto(origin+'/#objects');await page.getByRole('textbox',{name:'Поиск лифтов',exact:true}).fill('TEST-1');await page.getByRole('button').filter({hasText:'TEST-1'}).click();
+ const openLift=async()=>{
+  await page.goto(origin+'/?test-role='+role+'#objects');
+  await page.getByRole('textbox',{name:'Поиск лифтов',exact:true}).fill('TEST-1');
+  await page.getByRole('button').filter({hasText:'TEST-1'}).click();
+ };
+ await page.setViewportSize({width:320,height:740});
+ await openLift();
+ const overview=page.getByRole('dialog',{name:'Карточка лифта',exact:true});
+ const inspections=page.getByRole('dialog',{name:'Освидетельствование',exact:true});
+ await overview.getByRole('button',{name:'Освидетельствование',exact:true}).click();
+ const dateInput=inspections.getByLabel('Дата следующего освидетельствования');
+ await dateInput.waitFor();
+ assert(await dateInput.evaluate(input=>input.getBoundingClientRect().right<=innerWidth));
+ const dateInDays=days=>new Date(Date.now()+days*86400000).toISOString().slice(0,10);
+ const displayedDate=date=>date.split('-').reverse().join('.');
+ const firstDate=dateInDays(10),nextDate=dateInDays(12);
+ await dateInput.fill(firstDate);
+ await inspections.getByRole('button',{name:'Назначить дату',exact:true}).click();
+ await inspections.getByRole('status').getByText(displayedDate(firstDate),{exact:true}).waitFor();
+ await inspections.getByRole('button',{name:'Назад: Карточка лифта'}).click();
+ await overview.getByText(displayedDate(firstDate),{exact:false}).waitFor();
+ await overview.getByRole('button',{name:'Освидетельствование',exact:true}).click();
+ await dateInput.fill(nextDate);
+ await inspections.getByRole('button',{name:'Сохранить дату',exact:true}).click();
+ await inspections.getByRole('status').getByText(displayedDate(nextDate),{exact:true}).waitFor();
+ await inspections.getByRole('button',{name:'Снять дату',exact:true}).click();
+ await inspections.getByRole('status').getByText('Не назначено',{exact:true}).waitFor();
+ assert.deepEqual(writes.filter(w=>Object.hasOwn(w,'inspectionDate')).map(w=>w.inspectionDate),[firstDate,nextDate,null]);
+ role='MECHANIC';
+ await openLift();
+ await overview.getByRole('button',{name:'Освидетельствование',exact:true}).click();
+ await inspections.getByRole('link',{name:'Акт.pdf',exact:true}).waitFor();
+ assert.equal(await dateInput.count(),0);
+ await inspections.getByRole('button',{name:'Назад: Карточка лифта'}).click();
  const card=page.getByRole('dialog');await card.waitFor();await card.getByRole('button',{name:'Документы',exact:false}).click();await page.getByRole('button',{name:/Акты, договоры и приказы/}).click();
  const attached=card.locator('.legal-explorer');await attached.locator('.doc-filename').filter({hasText:'Ленина, 12'}).click();
  await attached.locator('.doc-filename').filter({hasText:'Дополнительные акты'}).click();await attached.locator('.doc-filename').filter({hasText:'Новый акт.pdf'}).waitFor();
  assert.equal(await attached.getByRole('button',{name:'Новая папка',exact:true}).count(),0);assert.equal(await attached.getByRole('button',{name:'Удалить',exact:true}).count(),0);
  assert.equal(await attached.getByText('Прежний договор.pdf',{exact:true}).count(),0);
  await page.setViewportSize({width:320,height:740});await layout('read-only lift card 320');
- assert.deepEqual(errors,[]);console.log('PASS legal folders: explicit multi-lift picker, inheritance, upload, read-only card, no tags, 320–2560px');
+ assert.deepEqual(errors,[]);console.log('PASS legal folders: explicit multi-lift picker, inheritance, upload, read-only card, inspection dates, no tags, 320–2560px');
  await browser.close();
  }catch(e){if(page&&!page.isClosed())await page.screenshot({path:'/tmp/lift-legal-folders-failed.png',fullPage:true});await browser.close();throw e;}
 })().catch(e=>{console.error(e);process.exit(1);});

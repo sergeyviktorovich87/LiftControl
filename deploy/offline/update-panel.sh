@@ -5,13 +5,14 @@ umask 077
 [[ $EUID -eq 0 ]] || { echo 'Запустите: sudo bash update-panel.sh'; exit 1; }
 release_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 cd "$release_dir"
-for file in Dockerfile PATCH.sha256 SOURCE_COMMIT.txt VERSION.txt payload/requirements.txt compose.updates.yaml compose.media.yaml compose.uploads.yaml compose.fcm-updates.yaml compose.inspections.yaml copy-media.py backup-media.py compact-image.py retire-rollback-images.py; do
+for file in Dockerfile PATCH.sha256 SOURCE_COMMIT.txt VERSION.txt payload/requirements.txt compose.updates.yaml compose.media.yaml compose.uploads.yaml compose.fcm-updates.yaml compose.inspections.yaml copy-media.py backup-media.py compact-image.py retire-rollback-images.py check-workers.py liftcontrol-workers.service liftcontrol-workers.timer; do
   test -s "$file" || { echo "Отсутствует $file"; exit 1; }
 done
 sha256sum --check --strict PATCH.sha256
 cd /opt/liftcontrol
 exec 9>/opt/liftcontrol/.panel-update.lock
-flock -n 9 || { echo 'Другое обновление уже выполняется.'; exit 1; }
+# Allow a short worker recovery check to finish before starting the deployment.
+flock -w 45 9 || { echo 'Обновление или проверка служб уже выполняется.'; exit 1; }
 base=(docker compose -f compose.yaml -f compose.api.yaml -f compose.v04.yaml)
 test -s compose.v06.yaml || { echo 'Сначала нужна установленная версия 0.6.'; exit 1; }
 for overlay in compose.v05.yaml compose.v06.yaml compose.push.yaml compose.public.yaml compose.updates.yaml compose.fcm.yaml compose.fcm-updates.yaml compose.media.yaml compose.uploads.yaml compose.inspections.yaml; do
@@ -48,8 +49,10 @@ compact_tag=''
 workers=()
 declare -A worker_images rollback_tags
 rollback_tags["$previous_image"]="$previous_tag"
+previous_services=$("${base[@]}" config --services)
 for worker_name in push-worker native-push-worker inspection-reminder-worker; do
-  worker=$("${base[@]}" ps -q "$worker_name" 2>/dev/null || true)
+  grep -qx "$worker_name" <<< "$previous_services" || continue
+  worker=$("${base[@]}" ps --all --quiet "$worker_name")
   if [[ -n "$worker" ]]; then
     workers+=("$worker_name")
     worker_images["$worker_name"]=$(docker inspect "$worker" --format '{{.Image}}')
@@ -81,7 +84,10 @@ recover() {
   fi
   if [[ $result -ne 0 && $stopped -eq 1 ]]; then
     "${previous[@]}" -f "$backup/compose.rollback.yaml" up -d --no-build --no-deps --force-recreate api || true
-    for worker_name in "${workers[@]}"; do "${previous[@]}" -f "$backup/compose.rollback.yaml" up -d --no-build --no-deps --force-recreate "$worker_name" || true; done
+    for worker_name in "${workers[@]}"; do
+      "${previous[@]}" -f "$backup/compose.rollback.yaml" up -d --no-build --no-deps --force-recreate "$worker_name" ||
+        echo "WORKER_ROLLBACK_FAILED $worker_name" >&2
+    done
     echo "Обновление не завершилось. Предыдущий образ возвращён; копия базы: $backup/database.dump"
   fi
 }
@@ -142,6 +148,12 @@ for worker_name in "${workers[@]}"; do
   fi
   printf '  %s:\n    image: %s\n' "$worker_name" "$worker_tag" >> "$backup/compose.rollback.yaml"
 done
+install -o root -g root -m 0700 "$release_dir/check-workers.py" /opt/liftcontrol/check-workers.py
+if command -v systemctl >/dev/null && [[ -d /run/systemd/system ]]; then
+  install -m 0644 "$release_dir/liftcontrol-workers.service" "$release_dir/liftcontrol-workers.timer" /etc/systemd/system/
+  systemctl daemon-reload
+  systemctl enable --now liftcontrol-workers.timer
+fi
 # Open entrapment tickets do not block an authorized update. Keep their records
 # and status intact; only the normal brief API restart occurs.
 stopped=1
@@ -217,9 +229,22 @@ if [[ ! -s compose.inspections.yaml ]]; then
   install -o root -g root -m 0644 "$release_dir/compose.inspections.yaml" compose.inspections.yaml
   base+=(-f compose.inspections.yaml)
 fi
+configured_services=$("${base[@]}" config --services)
+worker_start_failed=0
 for worker_name in push-worker native-push-worker inspection-reminder-worker; do
-  if "${base[@]}" config --services | grep -qx "$worker_name"; then "${base[@]}" up -d --no-build --no-deps --force-recreate "$worker_name"; fi
+  if grep -qx "$worker_name" <<< "$configured_services"; then
+    "${base[@]}" up -d --no-build --no-deps --force-recreate "$worker_name" || {
+      echo "WORKER_START_FAILED $worker_name" >&2
+      worker_start_failed=1
+    }
+  fi
 done
+if ! python3 /opt/liftcontrol/check-workers.py --after-update; then
+  worker_start_failed=1
+fi
+if [[ $worker_start_failed -ne 0 ]]; then
+  echo 'POST_UPDATE_WORKERS_FAILED: API запущен. Проверьте journalctl -u liftcontrol-workers.service.' >&2
+fi
 # Keep the installed certificate renewal program compatible with the new API.
 # Refresh the public access programs before applying the upload limit.
 if [[ -s public/access.py ]]; then
@@ -268,6 +293,9 @@ TIMER
       echo 'UPDATE_BRIDGE_SETUP_FAILED: panel is installed; rerun install-auto-update.sh on the host.' >&2
     fi
   fi
+fi
+if [[ $worker_start_failed -ne 0 ]]; then
+  exit 1
 fi
 echo "Панель и API $target установлены. Лифты, заявки, аккаунты и фото сохранены."
 echo 'Файлы: /srv/liftcontrol-data/media; резервные копии: /srv/liftcontrol-data/backups'

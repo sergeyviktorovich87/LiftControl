@@ -16,7 +16,7 @@ function MenuRow({icon:Icon,title,description,count,onClick}){
 function MaintenancePlan({lift,rows,onEdit}){
  return <>{lift.active&&!lift.deleted_at&&<button type="button" onClick={()=>onEdit('maintenance',{elevator:lift.id,technician:lift.assigned_technician})}><Plus size={17}/>Запланировать работу</button>}{rows.map(row=><button type="button" className="list-row" key={row.id} onClick={()=>onEdit('maintenance',row)}><span><b>{maintenanceNames[row.kind]||row.kind} · {fmt(row.planned_date)}</b><small>{row.technician_name||'Исполнитель не назначен'}</small></span><ChevronRight size={18}/></button>)}{!rows.length&&<p className="empty">Запланированных работ нет.</p>}</>;
 }
-export default function LiftCard({lift,data,user,onClose,onEdit,initialTab,backLabel='Объекты'}){
+export default function LiftCard({lift,data,user,onClose,onEdit,onInspectionDateChanged,initialTab,backLabel='Объекты'}){
  const initial={ 'lift-files':'legal',documents:'technical'}[initialTab]||initialTab;
  const [screens,setScreens]=useState(['overview',...(initial&&initial!=='overview'?[initial]:[])]),[error,setError]=useState('');
  const open=screen=>setScreens(old=>[...old,screen]);
@@ -47,10 +47,10 @@ export default function LiftCard({lift,data,user,onClose,onEdit,initialTab,backL
   </>:<><p className="lift-screen-context">{lift.address} · {entranceLabel(lift)}</p>
    {screen==='tickets'&&<>{!lift.deleted_at&&lift.active&&(PREVIEW||user.can_create_ticket)&&<button type="button" className="primary" onClick={()=>onEdit('tickets',{building:lift.building,elevator:lift.id})}><Plus size={18}/>Новая заявка</button>}{tickets.map(ticket=><button className="list-row lift-ticket" type="button" key={ticket.id} onClick={()=>onEdit('tickets',ticket)}><span><b>#{ticket.id} · {ticket.title}</b><small>{ticket.description}</small></span><Badge value={ticket.status}/>{ticket.priority==='ENTRAPMENT'&&<Badge value="ENTRAPMENT">Застревание</Badge>}<ChevronRight size={17}/></button>)}{!tickets.length&&<p className="empty">Заявок по этому лифту пока нет.</p>}</>}
    {screen==='service'&&<div className="lift-menu"><MenuRow icon={CalendarDays} title="План ТО" description="Предстоящие работы" count={maintenance.filter(row=>!row.completed_at).length} onClick={()=>open('plan')}/><MenuRow icon={ClipboardList} title="Журнал ТО" description="Выполненные работы и печать PDF" onClick={()=>open('journal')}/></div>}
-   {screen==='documents'&&<><div className="lift-menu"><MenuRow icon={CalendarDays} title="Освидетельствование" description="Акты и даты проверок" onClick={()=>open('inspections')}/><MenuRow icon={BookOpen} title="Паспорт и инструкции" description="Схемы и документация по оборудованию" onClick={()=>open('technical')}/><MenuRow icon={Folder} title="Акты, договоры и приказы" description="Документы, прикреплённые к этому лифту" onClick={()=>open('legal')}/></div><p className="lift-doc-hint">Из карточки доступны просмотр и скачивание. Управление документами — в разделе администратора.</p></>}
+   {screen==='documents'&&<><div className="lift-menu"><MenuRow icon={CalendarDays} title="Освидетельствование" description="Акты и даты проверок" onClick={()=>open('inspections')}/><MenuRow icon={BookOpen} title="Паспорт и инструкции" description="Схемы и документация по оборудованию" onClick={()=>open('technical')}/><MenuRow icon={Folder} title="Акты, договоры и приказы" description="Документы, прикреплённые к этому лифту" onClick={()=>open('legal')}/></div><p className="lift-doc-hint">Управление файлами — в разделе «Документы» бокового меню.</p></>}
    {screen==='plan'&&<MaintenancePlan lift={lift} rows={maintenance.filter(row=>!row.completed_at)} onEdit={onEdit}/>}
    {screen==='journal'&&<MaintenanceJournal lift={lift} onOpenSource={openJournalSource}/>}
-   {screen==='inspections'&&<LiftInspections lift={lift}/>}
+   {screen==='inspections'&&<LiftInspections lift={lift} user={user} onDateChanged={onInspectionDateChanged}/>}
    {screen==='media'&&<MediaLibrary user={user} elevator={lift.id} onTicket={id=>onEdit('tickets',data.tickets.find(row=>row.id===id)||{id})}/>}
    {screen==='legal'&&<Documentation user={user} data={data} lift={lift} legal/>}
    {screen==='technical'&&<Documentation user={user} data={data} lift={lift}/>}
