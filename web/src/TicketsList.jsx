@@ -82,7 +82,7 @@ export default function TicketsList({data,user,search,setSearch,canCreate,onCrea
    {statuses.map(([id,label])=><button type="button" key={id} aria-pressed={state===id} onClick={()=>change(setState,id)}>{label}</button>)}
   </div>
   {filters&&<div className="tickets-extra-filters">
-   <label>Статус<select value={state} onChange={e=>change(setState,e.target.value)}>{[...statuses,...detailedStatuses].map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
+   <label>Статус<select aria-label="Статус" value={state} onChange={e=>change(setState,e.target.value)}>{[...statuses,...detailedStatuses].map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
    <label>Исполнитель<select aria-label="Исполнитель в списке заявок" value={assignee} onChange={e=>change(setAssignee,e.target.value)}><option value="">Все исполнители</option>{data.technicians.map(person=><option key={person.id} value={person.id}>{person.full_name}</option>)}</select></label>
    <label>Тип заявки<select aria-label="Тип в списке заявок" value={priority} onChange={e=>change(setPriority,e.target.value)}><option value="">Все типы</option>{priorities.map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
    {canMine&&<label className="tickets-only-mine"><input type="checkbox" checked={mine} onChange={e=>change(setMine,e.target.checked)}/>Только мои заявки</label>}

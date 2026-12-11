@@ -39,7 +39,7 @@ const origin=process.env.TICKET_ORIGIN||'http://127.0.0.1:5173';
    else if(path==='tickets/248/identify-lift/'){assert.equal(body.elevator,10);ticket.elevator=10;ticket.elevator_label=ticket.elevator_factory_number='AM-2041';value=flags();}
    await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(value)});
   });
-  await page.goto(origin+'/#tickets');await page.getByRole('button',{name:'Открыть',exact:true}).click();const dialog=page.getByRole('dialog',{name:'Заявка #248',exact:true});await dialog.getByRole('heading',{name:ticket.title,exact:true}).waitFor();
+  await page.goto(origin+'/#tickets');await page.locator('.tickets-history-list .home-ticket').click();const dialog=page.getByRole('dialog',{name:'Заявка #248',exact:true});await dialog.getByRole('heading',{name:ticket.title,exact:true}).waitFor();
   assert.equal(await dialog.getByLabel('Выполненные работы',{exact:true}).count(),0,'No initial result form');assert.equal(await dialog.getByLabel('Обязательная причина',{exact:true}).count(),0,'No initial cancellation form');
   assert((await dialog.locator('.ticket-timeline-row').first().innerText()).includes('На месте. Проверяю'));assert.equal(await dialog.locator('.ticket-timeline-row').count(),3,'Comments and events are one timeline without duplicate comment markers');
   const layout=async label=>{const outside=await page.locator('.ticket-detail-page').evaluate(root=>[...root.querySelectorAll('button,input,select,textarea')].filter(e=>e.getClientRects().length).filter(e=>{const r=e.getBoundingClientRect();return r.left< -1||r.right>innerWidth+1;}).map(e=>e.textContent||e.getAttribute('aria-label')));assert.deepEqual(outside,[],label);};
