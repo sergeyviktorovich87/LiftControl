@@ -27,30 +27,59 @@ STATES = frozenset(('idle','checking','available','current','installing','instal
 ACTIVE = frozenset(('checking','installing'))
 
 
-def read_status():
-    path = Path(os.getenv('LIFTCONTROL_UPDATES_DIR', '/updates')) / 'host-update-status.json'
+def read_host_report(filename):
+    path = Path(os.getenv('LIFTCONTROL_UPDATES_DIR', '/updates')) / filename
     try:
         with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as source:
             info = os.fstat(source.fileno())
             if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022 or info.st_size > 4096:
                 return None
             raw = json.loads(source.read(4097))
-        if not isinstance(raw, dict) or raw.get('state') not in STATES:
-            return None
-        updated = raw.get('updated')
-        if type(updated) is not int or updated > time.time()+60:
-            return None
-        target = raw.get('target', '')
-        if not isinstance(target, str) or (target and not VERSION_RE.fullmatch(target)):
-            return None
-        request_id = raw.get('request_id', 0)
-        if type(request_id) is not int or request_id < 0:
-            return None
-        return {'state':raw['state'], 'target':target, 'updated':updated,
-                'request_id':request_id, 'auto_enabled':raw.get('auto_enabled') is True,
-                'reachable':time.time()-updated < (3600 if raw['state'] in ACTIVE else 120)}
+        return raw if isinstance(raw, dict) else None
     except (OSError, ValueError, TypeError):
         return None
+
+
+def read_status():
+    raw = read_host_report('host-update-status.json')
+    if not raw or not isinstance(raw.get('state'), str) or raw['state'] not in STATES:
+        return None
+    updated = raw.get('updated')
+    if type(updated) is not int or updated > time.time()+60:
+        return None
+    target = raw.get('target', '')
+    if not isinstance(target, str) or (target and not VERSION_RE.fullmatch(target)):
+        return None
+    request_id = raw.get('request_id', 0)
+    if type(request_id) is not int or request_id < 0:
+        return None
+    return {'state':raw['state'], 'target':target, 'updated':updated,
+            'request_id':request_id, 'auto_enabled':raw.get('auto_enabled') is True,
+            'reachable':time.time()-updated < (3600 if raw['state'] in ACTIVE else 120)}
+
+
+def read_worker_status():
+    report = read_host_report('host-worker-status.json')
+    if not report:
+        return None
+    now = time.time()
+    updated = report.get('updated')
+    workers = report.get('workers')
+    if type(updated) is not int or updated > now + 60 or not isinstance(workers, dict):
+        return None
+    names = ('push-worker', 'native-push-worker', 'inspection-reminder-worker')
+    states = ('running', 'disabled', 'stopped', 'missing', 'starting', 'restarting',
+              'unhealthy', 'paused', 'image_mismatch', 'error')
+    result = {}
+    for name in names:
+        worker = workers.get(name)
+        if not isinstance(worker, dict) or worker.get('state') not in states:
+            return None
+        row = {'state': worker['state'], 'oom': worker.get('oom') is True}
+        if type(worker.get('exit_code')) is int:
+            row['exit_code'] = worker['exit_code']
+        result[name] = row
+    return {'updated': updated, 'stale': now - updated > 180, 'workers': result}
 
 
 def recent_request(after=0):
@@ -69,7 +98,7 @@ def system_update(request):
     current = read_status()
     if request.method == 'GET':
         pending = recent_request(current['request_id'] if current else 0)
-        return Response({'installed':VERSION, 'host':current,
+        return Response({'installed':VERSION, 'host':current, 'worker_status':read_worker_status(),
                          'pending':pending.pk if pending else None})
     if not current or not current['reachable']:
         raise ValidationError('Служба обновления VPS недоступна.')

@@ -1,5 +1,6 @@
 import React,{useEffect,useState} from 'react';
 import {api,PREVIEW} from './api';
+import WorkerStatus from './WorkerStatus';
 const labels={idle:'Проверка ещё не выполнена',checking:'Проверяем GitHub…',available:'Доступна новая версия',current:'Установлена последняя версия',installing:'Устанавливаем обновление…',installed:'Обновление установлено',deferred:'Предыдущая установка была отложена. Проверьте обновления заново.',migration_approval:'Изменение базы: требуется подтверждение через терминал',blocked:'Предыдущая установка не удалась. Проверьте журнал сервера.',failed:'Ошибка обновления. Проверьте журнал сервера.',changed:'Релиз изменился. Проверьте обновления заново.'};
 export default function UpdateControls({user}){
  const [value,setValue]=useState(null),[legacy,setLegacy]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[sent,setSent]=useState(0);
@@ -22,7 +23,8 @@ export default function UpdateControls({user}){
  <p>Доступная версия: <b>{host?.target||'—'}</b></p>
  <p role="status">{!host?.reachable?'Служба VPS недоступна или ещё не настроена.':sent||value?.pending?'Запрос передан службе VPS.':labels[host.state]}</p>
  <small>Подписанный релиз, резервная копия и проверка после установки. Миграции требуют отдельного разрешения.</small>
- <div className="actions"><button disabled={!ready} onClick={()=>send('check')}>Проверить обновления</button><button className="primary" disabled={!ready||host?.state!=='available'} onClick={()=>send('install',host.target)}>Установить обновление</button></div></>}
+ <div className="actions"><button disabled={!ready} onClick={()=>send('check')}>Проверить обновления</button><button className="primary" disabled={!ready||host?.state!=='available'} onClick={()=>send('install',host.target)}>Установить обновление</button></div>
+ <WorkerStatus report={error ? null : value?.worker_status} installing={host?.state==='installing'&&host?.reachable}/></>}
  {!owner&&<small>Обновлением всей системы управляет владелец сервера.</small>}
  {error&&<p className="error" role="alert">{error}</p>}
  </div></div>;
