@@ -3,7 +3,7 @@ from unittest.mock import patch
 from django.utils import timezone
 from django.test import TestCase
 from . import tests_home_condition as fixture
-from .models import HomePreference,Membership,Technician,Ticket,AuditEvent
+from .models import Elevator,HomePreference,Membership,Technician,Ticket,AuditEvent
 
 
 class HomeFeedTests(TestCase):
@@ -111,3 +111,13 @@ class HomeFeedTests(TestCase):
         self.assertEqual(self.feed(view='history',state='canceled').data['count'],20)
         self.assertEqual(self.feed(view='history',priority='ENTRAPMENT').data['count'],1)
         self.assertEqual(self.feed(view='history',assignee='oops').status_code,400)
+
+    def test_history_search_returns_one_result_for_matching_extra_lifts(self):
+        ticket = self.ticket()
+        for index in (1, 2):
+            extra = Elevator.objects.create(organization=self.org, building=self.building,
+                                            inventory_number=f'СТАРЫЙ-{index}')
+            ticket.extra_elevators.add(extra)
+        result = self.feed(view='history',search='старый').data
+        self.assertEqual(result['count'],1)
+        self.assertEqual(result['results'][0]['id'],ticket.pk)

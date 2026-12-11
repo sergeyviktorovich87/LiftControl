@@ -2,14 +2,14 @@
 from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 from django.db import transaction, connection
-from django.db.models import Case, When, Value, IntegerField, Q, Func, TextField, F
+from django.db.models import Case, When, Value, IntegerField, Q, Func, TextField, F, Exists, OuterRef
 from django.db.models.functions import TruncDate
 from django.utils import timezone
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 from .access import MemberAccess, admin_user, audit, org, technician_id
-from .models import HomePreference, Organization, Ticket
+from .models import Elevator, HomePreference, Organization, Ticket
 
 DEFAULTS = {'refresh_seconds':30, 'attention_count':6, 'attention_days':7}
 LIMITS = {'refresh_seconds':(10,300), 'attention_count':(2,100), 'attention_days':(1,90)}
@@ -140,6 +140,15 @@ def feed(request):
             connection.connection.create_function('lc_casefold_join',-1,lambda *values:' '.join(str(value or '') for value in values).casefold(),deterministic=True)
             rows=rows.annotate(home_search=Func(*(F(name) for name in names),function='lc_casefold_join',output_field=TextField()))
             match=Q(home_search__contains=search.casefold())
+        if view == 'history':
+            extra = Elevator.objects.filter(organization=company, additional_tickets=OuterRef('pk'))
+            lift_fields = ('entrance','inventory_number','factory_number')
+            if connection.vendor == 'sqlite':
+                extra = extra.annotate(history_search=Func(*lift_fields, function='lc_casefold_join', output_field=TextField()))
+                extra = extra.filter(history_search__contains=search.casefold())
+            else:
+                extra = extra.filter(Q(entrance__icontains=search)|Q(inventory_number__icontains=search)|Q(factory_number__icontains=search))
+            match |= Q(Exists(extra))
         if search.isascii() and search.isdigit() and len(search)<15:match|=Q(pk=int(search))
         rows=rows.filter(match)
     try:page=int(request.query_params.get('page','1'))

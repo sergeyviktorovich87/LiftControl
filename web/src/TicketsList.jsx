@@ -30,6 +30,7 @@ function localHistory(data,user,{search,state,assignee,priority,mine,page}){
   if(mine&&Number(ticket.assigned_to||(!ticket.second_elevator&&ticket.priority!=='ENTRAPMENT'&&lift?.assigned_technician))!==Number(user.technician))return false;
   const fields=[ticket.id,ticket.address,ticket.title,ticket.description,ticket.entrance_hint,ticket.elevator_label,
    ticket.elevator_factory_number,lift?.entrance,lift?.inventory_number,lift?.factory_number,
+   ticket.second_elevator_label,...(ticket.extra_elevator_labels||[]),
    ticket.technician_name,people.get(ticket.assigned_to)];
   return fields.join(' ').toLocaleLowerCase('ru').includes(search.toLocaleLowerCase('ru'));
  }).sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at)||b.id-a.id);
