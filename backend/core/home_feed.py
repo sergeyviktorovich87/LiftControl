@@ -70,6 +70,18 @@ def day_numbers(rows, company, zone, now):
     return numbers
 
 
+HISTORY_STATES = {
+    'new': Q(status__in=('NEW','ASSIGNED')),
+    'progress': Q(status='IN_PROGRESS'),
+    'done': Q(status='DONE'),
+    'canceled': Q(status='CANCELED'),
+}
+REPAIR_MARKED = Q(has_repair_decision=True, status__in=('NEW','IN_PROGRESS')) & ~Q(priority='ENTRAPMENT')
+HISTORY_STATES['new'] &= ~REPAIR_MARKED
+HISTORY_STATES['progress'] &= ~REPAIR_MARKED
+HISTORY_STATES['repair'] = Q(status__in=('STOPPED','LONG_REPAIR')) | REPAIR_MARKED
+
+
 @api_view(['GET'])
 @permission_classes([MemberAccess])
 def feed(request):
@@ -88,11 +100,23 @@ def feed(request):
     alarms=active.filter(priority='ENTRAPMENT')
     view=request.query_params.get('view','today')
     state=request.query_params.get('state','all')
-    if view not in ('today','older','alarms') or state not in ('all','open','done'):
+    states = ('all','open',*HISTORY_STATES) if view == 'history' else ('all','open','done')
+    if view not in ('today','older','alarms','history') or state not in states:
         raise ValidationError('Неизвестный фильтр заявок.')
-    rows={'today':today,'older':older,'alarms':alarms}[view]
+    rows={'today':today,'older':older,'alarms':alarms,'history':all_rows}[view]
     if state=='open':rows=rows.exclude(status__in=CLOSED)
-    elif state=='done':rows=rows.filter(status='DONE')
+    elif state in HISTORY_STATES:rows=rows.filter(HISTORY_STATES[state])
+    if view == 'history':
+        priority = request.query_params.get('priority')
+        assignee = request.query_params.get('assignee')
+        if priority:
+            if priority not in Ticket.Priority.values:
+                raise ValidationError('Неизвестный приоритет заявки.')
+            rows = rows.filter(priority=priority)
+        if assignee:
+            if not assignee.isascii() or not assignee.isdecimal() or len(assignee)>15 or int(assignee)<1:
+                raise ValidationError('Некорректный исполнитель.')
+            rows = rows.filter(assigned_to_id=int(assignee))
     if request.query_params.get('mine')=='1':
         person=technician_id(request.user)
         if not person:
@@ -103,26 +127,32 @@ def feed(request):
     search=request.query_params.get('search','').strip()
     if len(search)>150:raise ValidationError('Поиск ограничен 150 символами.')
     if search:
-        match=Q(title__icontains=search)|Q(description__icontains=search)|Q(building__address__icontains=search)|Q(elevator__building__address__icontains=search)|Q(elevator__entrance__icontains=search)|Q(elevator__inventory_number__icontains=search)|Q(elevator__factory_number__icontains=search)|Q(assigned_to__full_name__icontains=search)
-        # SQLite's built-in LIKE only folds ASCII; keep Cyrillic searches
-        # consistent with PostgreSQL without loading unpaginated rows in Python.
+        names = ('title','description','building__address','elevator__building__address',
+                 'entrance_hint','elevator__entrance','elevator__inventory_number','elevator__factory_number',
+                 'second_elevator__entrance','second_elevator__inventory_number','second_elevator__factory_number',
+                 'assigned_to__full_name')
+        match = Q()
+        for name in names:
+            match |= Q(**{name+'__icontains':search})
+        # SQLite LIKE folds ASCII only. Preserve Cyrillic search in local installs.
         if connection.vendor=='sqlite':
             connection.ensure_connection()
             connection.connection.create_function('lc_casefold_join',-1,lambda *values:' '.join(str(value or '') for value in values).casefold(),deterministic=True)
-            fields=[F(name) for name in ('title','description','building__address','elevator__building__address','elevator__entrance','elevator__inventory_number','elevator__factory_number','assigned_to__full_name')]
-            rows=rows.annotate(home_search=Func(*fields,function='lc_casefold_join',output_field=TextField()))
+            rows=rows.annotate(home_search=Func(*(F(name) for name in names),function='lc_casefold_join',output_field=TextField()))
             match=Q(home_search__contains=search.casefold())
         if search.isascii() and search.isdigit() and len(search)<15:match|=Q(pk=int(search))
         rows=rows.filter(match)
     try:page=int(request.query_params.get('page','1'))
     except (ValueError,TypeError):raise ValidationError('Некорректная страница.')
     if not 1<=page<=100000:raise ValidationError('Некорректная страница.')
-    count=rows.count();page=min(page,max(1,(count+9)//10))
+    size = 20 if view == 'history' else 10
+    count=rows.count();page=min(page,max(1,(count+size-1)//size))
+    ordering = ('-created_at','-pk') if view == 'history' else ('-home_day','home_urgency','-created_at','-pk')
     rows = list(rows.annotate(
         home_day=TruncDate('created_at', tzinfo=zone),
         home_urgency=Case(When(Q(priority='ENTRAPMENT') & ~Q(status__in=CLOSED), then=Value(0)),
                           default=Value(1), output_field=IntegerField()),
-    ).order_by('-home_day', 'home_urgency', '-created_at', '-pk')[(page-1)*10:page*10])
+    ).order_by(*ordering)[(page-1)*size:page*size])
     numbers = day_numbers(rows, company, zone, now)
     tickets = TicketSerializer(rows, many=True, context={'request': request}).data
     for row, ticket in zip(rows, tickets):
@@ -130,7 +160,7 @@ def feed(request):
         ticket['day'] = row.home_day.isoformat()
 
     return Response({'date':day,'since':start,'until':end,'through':now,'timezone':company.timezone,
-        'preferences':preferences(company),'count':count,'page':page,'page_size':10,
+        'preferences':preferences(company),'count':count,'page':page,'page_size':size,
         'counts':{'all':today.count(),'open':today.exclude(status__in=CLOSED).count(),
                   'done':today.filter(status='DONE').count(),'older':older.count(),'alarms':alarms.count()},
         'results':tickets},
