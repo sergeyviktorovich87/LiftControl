@@ -2,7 +2,6 @@ import React,{useEffect,useState} from 'react';
 import {Wrench,TriangleAlert,ChevronRight} from 'lucide-react';
 import {api} from './api';
 import {Badge,Dialog} from './components';
-import HomeInterventions from './HomeInterventions';
 import './home-condition.css';
 const daysLabel=value=>new Intl.NumberFormat('ru-RU',{style:'unit',unit:'day',unitDisplay:'long'}).format(value);
 const where=row=>[row.entrance?(row.entrance_kind==='LIFT'?'Лифт №':'Подъезд ')+row.entrance:null,row.number].filter(Boolean).join(' · ');
@@ -28,9 +27,8 @@ export default function HomeSidebar({user,state,error,onRetry,onOpen,onLift,data
   {error&&<p className="error" role="alert">{error}<button onClick={onRetry}>Повторить</button></p>}
   {!state&&!error&&<p role="status">Загрузка состояния лифтов…</p>}
   <Block title="В ремонте" description="Пока ремонт не завершён" rows={state?.repairs} repair onOpen={repair} zone={user.timezone}/>
-  <Block title="Требуют внимания" description={`От ${state?.preferences?.attention_count||6} заявок за ${daysLabel(state?.preferences?.attention_days||7)}`} rows={state?.attention} onOpen={setSelection}/>
+  <Block title="Лифты с повторными заявками" description={`От ${state?.preferences?.attention_count||6} заявок за ${daysLabel(state?.preferences?.attention_days||7)}`} rows={state?.attention} onOpen={setSelection}/>
   {historyError&&!selection&&<p className="error" role="alert">{historyError}</p>}
-  {user.can_manage&&state?.interventions?.length>0&&<details className="daily-interventions"><summary>Нужно вмешаться · {state.interventions.length}</summary><HomeInterventions rows={state.interventions} through={state.through} onOpen={repair} onRetry={onRetry}/></details>}
   {selection&&<Dialog title={`Заявки за ${daysLabel(days)}`} onClose={()=>setSelection(null)}><div className="home-attention-heading"><h3>{selection.address}</h3><p>{where(selection)}</p><small>По этому лифту, без отменённых заявок.</small></div>{!history&&!historyError&&<p role="status">Загрузка заявок…</p>}{historyError&&<p className="error" role="alert">{historyError}</p>}{history?.tickets.map(ticket=><button type="button" className="home-attention-ticket" key={ticket.id} onClick={()=>onOpen(ticket)}><span><b>№{ticket.id} · {ticket.title}</b><small>{new Date(ticket.created_at).toLocaleString('ru-RU',{timeZone:user.timezone})}</small></span><Badge value={ticket.status}/><ChevronRight size={16}/></button>)}</Dialog>}
  </aside>;
 }

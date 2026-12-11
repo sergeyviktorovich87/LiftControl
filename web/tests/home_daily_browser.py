@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from zoneinfo import ZoneInfo
 from urllib.request import urlopen
 
 ROOT=Path(__file__).resolve().parents[2]
@@ -15,7 +16,7 @@ sys.path.insert(0,str(ROOT/'backend'))
 ORIGIN='http://127.0.0.1:18092'
 
 
-async def verify(company,sessions):
+async def verify(company,sessions,accepted_time):
     from playwright.async_api import async_playwright,expect
     async with async_playwright() as p:
         engines=[('chromium',p.chromium,{'executable_path':os.environ['LIFTCONTROL_CHROMIUM_PATH']} if os.getenv('LIFTCONTROL_CHROMIUM_PATH') else {})]
@@ -30,6 +31,12 @@ async def verify(company,sessions):
                 await page.goto(f'{ORIGIN}/?organization={company}#home')
                 await expect(page.get_by_role('heading',name='Заявки за сегодня',exact=True)).to_be_visible()
                 await expect(page.locator('.daily-ticket')).to_have_count(10)
+                duty=page.get_by_role('button',name='Дежурный: Проверочный механик',exact=True)
+                await expect(duty.locator('.topbar-duty-avatar')).to_have_text('ПМ')
+                await expect(duty.locator('.duty-acceptance.accepted time')).to_have_text('Принята в '+accepted_time)
+                if width<=760:
+                    assert (await duty.bounding_box())['y'] > (await page.locator('.topbar-organization').bounding_box())['y']
+                await expect(page.locator('.daily-interventions')).to_have_count(0)
                 await expect(page.get_by_role('searchbox')).to_have_count(0)
                 await expect(page.locator('.home-ticket-day h3 time')).to_have_count(1)
                 first=page.locator('.daily-ticket').first
@@ -38,12 +45,15 @@ async def verify(company,sessions):
                 await expect(first.locator('.home-ticket-place')).to_have_text('Подъезд 2')
                 await expect(first.locator('.badge')).to_have_text('Лифт в ремонте')
                 await expect(page.get_by_role('button',name='Все',exact=True)).to_have_attribute('aria-pressed','true')
-                attention=page.get_by_role('region',name='Требуют внимания',exact=True)
+                attention=page.get_by_role('region',name='Лифты с повторными заявками',exact=True)
                 if width<=1050:await attention.locator('.daily-condition-heading').click()
                 await attention.locator('.home-condition-row').first.click()
                 history=page.get_by_role('dialog',name=re.compile('Заявки за '))
                 await expect(history.locator('.home-attention-ticket').first).to_be_visible()
                 await history.get_by_role('button',name='Закрыть',exact=True).click()
+                await page.get_by_role('button',name='Открытые',exact=True).click()
+                await expect(page.locator('.daily-ticket').filter(has_text='Сегодня 10').locator('.badge')).to_have_text('Не принята')
+                await expect(page.locator('.daily-ticket').filter(has_text='Выполненная сегодня')).to_have_count(0)
                 await page.get_by_role('button',name='Выполненные',exact=True).click()
                 await expect(page.locator('.daily-ticket')).to_have_count(1)
                 await expect(page.locator('.daily-ticket')).to_contain_text('Выполненная сегодня')
@@ -128,10 +138,14 @@ def main():
         from django.core.management import call_command
         from django.test import Client
         from django.utils import timezone
-        from core.models import Organization,Building,Elevator,Technician,Membership,Ticket,TicketEvent,HomePreference
+        from core.models import Organization,Building,Elevator,Technician,Membership,Ticket,TicketEvent,HomePreference,DutyShift
         call_command('migrate',verbosity=0)
         company=Organization.objects.create(name='Главная — проверка',timezone='Asia/Chita')
         person=Technician.objects.create(organization=company,full_name='Проверочный механик')
+        now=timezone.now()
+        DutyShift.objects.create(organization=company,technician=person,start=now-timedelta(hours=1),
+                                 end=now+timedelta(hours=1),acknowledged_at=now)
+        accepted_time=now.astimezone(ZoneInfo(company.timezone)).strftime('%H:%M')
         building=Building.objects.create(organization=company,address='Учебная улица, 10')
         lift=Elevator.objects.create(organization=company,building=building,entrance='2',inventory_number='HOME-2')
         for index in range(12):
@@ -154,7 +168,7 @@ def main():
                     try:urlopen(ORIGIN+'/api/health/',timeout=1).close();break
                     except OSError:time.sleep(.2)
                 else:raise RuntimeError('Server timeout')
-                asyncio.run(verify(company.pk,sessions))
+                asyncio.run(verify(company.pk,sessions,accepted_time))
             except Exception:
                 log.seek(0);print(log.read(),file=sys.stderr);raise
             finally:process.terminate();process.wait(timeout=10)
