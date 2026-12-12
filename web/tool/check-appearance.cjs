@@ -27,25 +27,25 @@ const assert=require('node:assert/strict');
   const before=await page.locator('.tickets-history-list .home-ticket-address b').first().evaluate(e=>parseFloat(getComputedStyle(e).fontSize));
   await open('#settings/appearance');await appearance().waitFor();
   const checkDefaults=async()=>{
-   for(const name of ['Светлая','Цвет: Синий','Обычно','Набережная'])
+   for(const name of ['Тёмная','Цвет: Синий','Обычно','Набережная'])
     assert.equal(await appearance().getByRole('button',{name,exact:true}).getAttribute('aria-pressed'),'true');
-   assert.equal(await page.getByRole('slider',{name:'Размер текста',exact:true}).inputValue(),'130');
+   assert.equal(await page.getByRole('slider',{name:'Размер текста',exact:true}).inputValue(),'100');
    assert.equal(await page.getByRole('slider',{name:'Прозрачность фона',exact:true}).inputValue(),'75');
   };
   await checkDefaults();
-  await appearance().getByRole('button',{name:'Тёмная',exact:true}).click();
+  await appearance().getByRole('button',{name:'Светлая',exact:true}).click();
   await page.getByRole('button',{name:'Цвет: Синий',exact:true}).click();
   await page.getByLabel('Шрифт интерфейса',{exact:true}).selectOption('roboto');
   const slider=page.getByRole('slider',{name:'Размер текста',exact:true});await slider.press('Home');for(let i=0;i<7;i++)await slider.press('ArrowRight');
   await appearance().getByRole('button',{name:'Компактно',exact:true}).click();await page.getByRole('switch',{name:'Повышенный контраст',exact:true}).check();
-  assert.equal(await page.locator('html').getAttribute('data-theme'),'light','Draft affects only preview');
+  assert.equal(await page.locator('html').getAttribute('data-theme'),'dark','Draft affects only preview');
   assert.equal(await page.locator('[data-appearance-preview]').evaluate(e=>e.style.getPropertyValue('--ui-font-scale')),'1.25');
   await page.getByRole('button',{name:'Применить',exact:true}).click();
-  assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
+  assert.equal(await page.locator('html').getAttribute('data-theme'),'light');
   assert.equal(await page.locator('html').evaluate(e=>e.style.getPropertyValue('--ui-font-scale')),'1.25');
   await open('#tickets');await page.locator('.tickets-history-list .home-ticket-address b').first().waitFor();
-  const after=await page.locator('.tickets-history-list .home-ticket-address b').first().evaluate(e=>parseFloat(getComputedStyle(e).fontSize));assert(Math.abs(after/before-1.25/1.3)<.01,'Text size applies to existing ticket rows');
-  await page.reload();await page.locator('.tickets-history-list .home-ticket-address b').first().waitFor();assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
+  const after=await page.locator('.tickets-history-list .home-ticket-address b').first().evaluate(e=>parseFloat(getComputedStyle(e).fontSize));assert(Math.abs(after/before-1.25)<.01,'Text size applies to existing ticket rows');
+  await page.reload();await page.locator('.tickets-history-list .home-ticket-address b').first().waitFor();assert.equal(await page.locator('html').getAttribute('data-theme'),'light');
   await page.evaluate(()=>document.fonts.load('16px Roboto','Люди в кабине 123'));assert(await page.evaluate(()=>document.fonts.check('16px Roboto','Люди в кабине 123')));
   const variants=[{font:'inter',scale:90,density:'compact',mode:'light',color:'#ffffff'},{font:'roboto',scale:140,density:'spacious',mode:'dark',color:'#ffff00'},{font:'pt',scale:140,density:'compact',mode:'light',color:'#2563eb'},{font:'system',scale:125,density:'normal',mode:'auto',color:'#7c3aed'}];
   for(const variant of variants){
@@ -60,12 +60,12 @@ const assert=require('node:assert/strict');
   }
   await page.setViewportSize({width:1440,height:1100});await open('#settings/appearance');await appearance().waitFor();await page.screenshot({path:'/tmp/organization-appearance-desktop.png',fullPage:true});
   await page.getByRole('combobox',{name:'Организация',exact:true}).selectOption('2');await page.waitForURL('**/?organization=2#home');
-  await page.waitForFunction(()=>document.title.startsWith('Организация с очень'));assert.equal(await page.locator('html').evaluate(e=>e.style.getPropertyValue('--ui-font-scale')),'1.3','Other organization has separate preferences');
+  await page.waitForFunction(()=>document.title.startsWith('Организация с очень'));assert.equal(await page.locator('html').evaluate(e=>e.style.getPropertyValue('--ui-font-scale')),'1','Other organization has separate preferences');
   assert((await page.locator('link[rel=manifest]').getAttribute('href')).includes('organization=2'));assert.equal(await page.locator('link[rel=manifest]').getAttribute('crossorigin'),'use-credentials');
   await page.setViewportSize({width:320,height:960});await open('#settings/appearance');await appearance().waitFor();await fit('Long organization name');
-  organization=1;userId=2;await page.reload();await appearance().waitFor();assert.equal(await page.locator('html').evaluate(e=>e.style.getPropertyValue('--ui-font-scale')),'1.3','Another user cannot inherit saved preferences');
+  organization=1;userId=2;await page.reload();await appearance().waitFor();assert.equal(await page.locator('html').evaluate(e=>e.style.getPropertyValue('--ui-font-scale')),'1','Another user cannot inherit saved preferences');
   userId=1;await page.reload();await appearance().waitFor();assert.equal(await page.locator('html').evaluate(e=>e.style.getPropertyValue('--ui-font-scale')),'1.25');
-  await page.getByRole('button',{name:'Сбросить',exact:true}).click();await checkDefaults();await page.getByRole('button',{name:'Применить',exact:true}).click();assert.equal(await page.locator('html').getAttribute('data-theme'),'light');assert.equal(await page.locator('html').evaluate(e=>e.style.getPropertyValue('--ui-font-scale')),'1.3');
+  await page.getByRole('button',{name:'Сбросить',exact:true}).click();await checkDefaults();await page.getByRole('button',{name:'Применить',exact:true}).click();assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');assert.equal(await page.locator('html').evaluate(e=>e.style.getPropertyValue('--ui-font-scale')),'1');
   const wallpaperPreview=page.locator('.appearance-preview .wallpaper-backdrop');
   const wallpaper=page.locator('#root > .workspace-wallpaper');
   const transparency=page.getByRole('slider',{name:'Прозрачность фона'});
