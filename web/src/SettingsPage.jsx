@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {UserRound,Bell,Palette,Building2,Users,Smartphone,Activity,ChevronRight,ArrowLeft,Download,Copy,LogOut,ShieldCheck,House} from 'lucide-react';
+import {UserRound,Bell,Palette,Building2,Users,Smartphone,Activity,ChevronRight,ArrowLeft,Download,Copy,LogOut,ShieldCheck,House,CalendarDays} from 'lucide-react';
 import {PREVIEW,diagnosticEvents,download,record} from './api';
 import {roles} from './demo';
 import {version} from '../package.json';
@@ -12,12 +12,14 @@ import UpdateControls from './UpdateControls';
 import './settings.css';
 import HomePreferences from './HomePreferences';
 import AppearanceSettings from './AppearanceSettings';
+import RoutingCalendar from './RoutingCalendar';
 
 const sections=[
  {id:'profile',title:'Профиль',description:'Ваша учётная запись и выход',icon:UserRound},
  {id:'notifications',title:'Уведомления',description:'Включение, звуки и тихие часы',icon:Bell},
  {id:'appearance',title:'Оформление',description:'Цвета, шрифт, размер текста и плотность',icon:Palette},
  {id:'home',title:'Главная страница',description:'Обновление ленты и частые заявки',icon:House,homeAdmin:true},
+ {id:'work-schedule',title:'Рабочий график организации',description:'Рабочая неделя, исключения и назначение заявок',icon:CalendarDays,routing:true},
  {id:'organizations',title:'Организации',description:'Выбор компании и приглашения',icon:Building2},
  {id:'team',title:'Сотрудники и доступ',description:'Добавление сотрудников и права',icon:Users,manager:true},
  {id:'application',title:'Приложение и обновления',description:'PWA и обновление из GitHub',icon:Smartphone},
@@ -25,7 +27,8 @@ const sections=[
 ];
 function route(){return location.hash.startsWith('#settings/')?location.hash.slice('#settings/'.length).split('/')[0]:'';}
 export default function SettingsPage({user,data,onChanged,appearance,onAppearance,onNotice,onLogout,onPreviewRole}){
- const visible=sections.filter(section=>(!section.manager||user.can_manage_access)&&(!section.homeAdmin||user.can_configure_home===true));
+ const canConfigureRouting=!!(user.can_manage&&user.ticket_routing);
+ const visible=sections.filter(section=>(!section.manager||user.can_manage_access)&&(!section.homeAdmin||user.can_configure_home===true)&&(!section.routing||canConfigureRouting));
  const resolve=id=>visible.some(section=>section.id===id)?id:'profile';
  const [active,setActive]=useState(()=>resolve(route())),[detail,setDetail]=useState(()=>!!route());
  const [visited,setVisited]=useState(()=>new Set([resolve(route())]));
@@ -36,7 +39,7 @@ export default function SettingsPage({user,data,onChanged,appearance,onAppearanc
   change();
   window.addEventListener('hashchange',change);window.addEventListener('popstate',change);
   return()=>{window.removeEventListener('hashchange',change);window.removeEventListener('popstate',change);};
- },[user.can_manage_access,user.can_configure_home]);
+ },[user.can_manage_access,user.can_configure_home,canConfigureRouting]);
  useEffect(()=>{
   if(initial.current){initial.current=false;return;}
   if(detail)heading.current?.focus({preventScroll:true});
@@ -70,6 +73,7 @@ export default function SettingsPage({user,data,onChanged,appearance,onAppearanc
      {panel('notifications',<><PushControls user={user}/><SoundControls user={user}/><NotificationPreferences key={user.organization_id} user={user}/></>)}
      {user.can_configure_home===true&&panel('home',<HomePreferences key={user.organization_id} user={user}/>)}
      {panel('appearance',<AppearanceSettings user={user} value={appearance} onSave={onAppearance} onNotice={onNotice}/>)}
+     {canConfigureRouting&&panel('work-schedule',<RoutingCalendar user={user} onSaved={()=>onChanged(true)}/>)}
      {panel('organizations',<OrganizationControls section="organizations" user={user} data={data} onChanged={onChanged}/>)}
      {user.can_manage_access&&panel('team',<><OrganizationControls section="team" user={user} data={data} onChanged={onChanged}/>{!PREVIEW&&user.is_superuser&&<div className="setting-row"><div><h2>Расширенное управление доступом</h2><p>Служебное управление учётными записями владельцем сервера.</p><a className="button" href="/admin/auth/user/"><ShieldCheck size={17}/>Управление доступом</a></div></div>}</>)}
      {panel('application',<><PwaControls user={user}/><UpdateControls user={user}/></>)}

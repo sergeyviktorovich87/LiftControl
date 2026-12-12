@@ -1,12 +1,12 @@
 const {chromium}=require('playwright');
 const assert=require('node:assert/strict');
 const origin=process.env.SETTINGS_TEST_ORIGIN||'http://127.0.0.1:5173';
-const sectionTitles={profile:'Профиль',notifications:'Уведомления',appearance:'Оформление',organizations:'Организации',team:'Сотрудники и доступ',application:'Приложение и обновления',diagnostics:'Диагностика'};
+const sectionTitles={profile:'Профиль',notifications:'Уведомления',appearance:'Оформление','work-schedule':'Рабочий график организации',organizations:'Организации',team:'Сотрудники и доступ',application:'Приложение и обновления',diagnostics:'Диагностика'};
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.SETTINGS_CHROME_EXECUTABLE||'/usr/bin/chromium',args:['--no-sandbox']});
  try{
  for(const role of ['ADMIN','MECHANIC','ADJUSTER']){
-  const context=await browser.newContext({viewport:{width:1440,height:1000},locale:'ru-RU',permissions:['clipboard-read','clipboard-write']});
+  const context=await browser.newContext({viewport:{width:1440,height:1000},hasTouch:role==='MECHANIC',locale:'ru-RU',permissions:['clipboard-read','clipboard-write']});
   if(role==='MECHANIC')await context.addInitScript(()=>Object.defineProperty(navigator,'standalone',{get:()=>true}));
   await context.addInitScript(()=>{
    let subscription=null;const worker={pushManager:{getSubscription:async()=>subscription,subscribe:async()=>subscription={endpoint:'https://fcm.googleapis.com/fcm/send/test',toJSON:()=>({endpoint:'https://fcm.googleapis.com/fcm/send/test',keys:{p256dh:'abcdefghijklm',auth:'abcdefghijklm'}}),unsubscribe:async()=>{subscription=null;return true;}}},showNotification:async()=>{}};
@@ -20,6 +20,8 @@ const sectionTitles={profile:'Профиль',notifications:'Уведомлен�
   const admin=role==='ADMIN';
   const organizations=[{id:1,name:organization,role},{id:2,name:'Эверест — монтаж и обслуживание',role:admin?'ADMIN':'MECHANIC'}];
   const profile={id:1,name:'Сергей Александрович',role,organization,organization_id:1,organizations,timezone:'Asia/Chita',csrf:'settings-fixture',can_manage:admin,can_manage_access:admin,is_superuser:admin,can_commissioning:false,commissioning_only:role==='ADJUSTER'};
+  if(role!=='ADJUSTER')profile.ticket_routing={reason:'lift',available:false};
+  let routing={enabled:false,start:'09:00',end:'18:00',weekends:[5,6],days_off:[],working_dates:[]};
   let preferences={only_mine:false,quiet_enabled:true,quiet_start:'22:00',quiet_end:'08:00',muted_weekdays:[5,6]};
   let host={state:'current',reachable:true,target:'0.13.22',request_id:0,auto_enabled:true};
   const members=[{id:1,user:1,name:'Сергей Александрович',role:'ADMIN',active:true},{id:2,user:2,name:longName,role:'MECHANIC',active:true,technician:2,can_commissioning:true,password_setup_pending:true}];
@@ -30,6 +32,14 @@ const sectionTitles={profile:'Профиль',notifications:'Уведомлен�
    let value=[];
    if(request.method()!=='GET')posted.push({path,body:request.postDataJSON()});
    if(path==='me/')value=profile;
+   else if(path==='duty/routing/'){
+    if(request.method()==='PUT'){
+     const {previous,policy}=request.postDataJSON();
+     assert.deepEqual(previous,routing);
+     routing=policy;
+    }
+    value=routing;
+   }
    else if(path==='organizations/')value={csrf:'settings-fixture',organizations};
    else if(path==='organizations/1/'&&request.method()==='PATCH'){
     const {name,timezone}=request.postDataJSON();
@@ -62,7 +72,7 @@ const sectionTitles={profile:'Профиль',notifications:'Уведомлен�
   const root=page.locator('.settings-page'),nav=page.getByRole('navigation',{name:'Разделы настроек'});
   const open=async id=>{
    if(!await nav.isVisible())await root.getByRole('button',{name:'Все настройки',exact:true}).click();
-   await nav.getByRole('button').filter({hasText:sectionTitles[id]}).click();
+   await nav.getByRole('button').filter({has:page.getByText(sectionTitles[id],{exact:true})}).click();
    await root.locator(`.settings-section[aria-label="${sectionTitles[id]}"]`).waitFor();
   };
   const layout=async label=>{
@@ -78,10 +88,25 @@ const sectionTitles={profile:'Профиль',notifications:'Уведомлен�
    });
    assert(!result.overflow&&result.outside.length===0&&result.overlap.length===0,label+': '+JSON.stringify(result));
   };
-  const ids=Object.keys(sectionTitles).filter(id=>admin||id!=='team');
+  const ids=Object.keys(sectionTitles).filter(id=>admin||!['team','work-schedule'].includes(id));
   for(const [width,height] of [[2560,1440],[1440,1000],[1024,768],[768,1024],[412,915],[360,780],[320,640]]){
    await page.setViewportSize({width,height});
    for(const id of ids){await open(id);await layout(role+' '+width+' '+id);}
+  }
+  if(admin){
+   await open('work-schedule');
+   await page.getByLabel('Начало рабочего дня').fill('08:30');
+   await page.getByRole('button',{name:'Сб',exact:true}).click();
+   await page.getByLabel('Вне рабочего времени — все заявки дежурному').check();
+   await page.getByLabel('Дополнительные выходные и праздники').fill('2026-12-31');
+   await page.getByRole('button',{name:'Добавить дату',exact:true}).first().click();
+   await page.getByRole('button',{name:'Сохранить график',exact:true}).click();
+   await page.getByRole('status').filter({hasText:'Рабочий график сохранён'}).waitFor();
+   assert.deepEqual(routing,{enabled:true,start:'08:30',end:'18:00',weekends:[6],days_off:['2026-12-31'],working_dates:[]});
+   await page.reload();
+   assert.equal(await page.getByLabel('Начало рабочего дня').inputValue(),'08:30');
+  }else{
+   assert.equal(await nav.getByRole('button').filter({hasText:sectionTitles['work-schedule']}).count(),0);
   }
   await open('organizations');
   const editOrganization=root.getByRole('button',{name:'Редактировать организацию',exact:true});
@@ -167,8 +192,36 @@ const sectionTitles={profile:'Профиль',notifications:'Уведомлен�
    await page.setViewportSize({width:320,height:740});
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,'Compact staff directory 320');
   }
+  if(role==='MECHANIC'){
+   await page.setViewportSize({width:390,height:844});
+   await page.goto(origin+'/#home');
+   await page.evaluate(()=>localStorage.removeItem('liftcontrol:pwa-swipe-hint-seen'));
+   await page.reload();
+   const hint=page.locator('.pwa-swipe-hint');
+   await hint.waitFor();
+   assert.equal(await page.getByRole('button',{name:'Открыть боковое меню'}).count(),0);
+   const name=await page.locator('.topbar-organization').boundingBox();
+   assert(Math.abs(name.x+name.width/2-195)<1,'Organization is centered despite the two shortcuts');
+   await hint.waitFor({state:'detached'});
+   await page.reload();
+   await page.locator('.topbar-swipe').waitFor();
+   const session=await context.newCDPSession(page);
+   const touch=(type,x,y)=>session.send('Input.dispatchTouchEvent',{type,touchPoints:type==='touchEnd'?[]:[{x,y}]});
+   await touch('touchStart',18,260);
+   await touch('touchMove',20,316);
+   await touch('touchEnd');
+   assert.equal(await page.locator('.sidebar.open').count(),0,'Vertical scrolling does not open the menu');
+   await touch('touchStart',18,260);
+   await touch('touchMove',48,261);
+   await touch('touchMove',127,262);
+   await touch('touchEnd');
+   await page.locator('.sidebar.open').waitFor();
+   await page.getByRole('button',{name:'Настройки',exact:true}).click();
+   await page.getByRole('heading',{name:'Настройки',exact:true}).waitFor();
+   assert.equal(await hint.count(),0,'The hint does not return on subsequent launches');
+  }
   assert.deepEqual(errors,[],role+' browser errors');
-  console.log('PASS settings: '+role+'; 7 sections and viewport sizes 320–2560; no overflow or overlapping controls');
+  console.log('PASS settings: '+role+'; viewport sizes 320–2560; no overflow or overlapping controls');
   await context.close();
  }
  await browser.close();

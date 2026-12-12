@@ -12,6 +12,7 @@ import Vacations from './Vacations';
 import PartsList from './PartsList';
 import HomeTickets from './HomeTickets';
 import TopbarDuty from './TopbarDuty';
+import PwaSwipeHint,{usePwaSwipeMenu} from './PwaSwipeHint';
 import StaffDirectory from './StaffDirectory';
 import {useNotificationSounds} from './notificationSounds';
 import SettingsPage from './SettingsPage';
@@ -56,6 +57,7 @@ function MenuBackLayer({onClose}){useBackLayer(onClose);return null;}
 export default function App(){
  const [user,setUser]=useState(null),[data,setData]=useState(initialData),[page,setPage]=useState(nav.some(n=>n[0]===pageFromHash())?pageFromHash():'home'),[menu,setMenu]=useState(false),[search,setSearch]=useState(''),[error,setError]=useState(''),[loading,setLoading]=useState(true),[modals,setModals]=useState([]),[notice,setNotice]=useState('');
  const [appearance,saveAppearance]=useAppearance(user);
+ const swipeMenu=usePwaSwipeMenu();
  const modal=modals.at(-1);
  const setModal=useCallback(value=>setModals(old=>{const next=typeof value==='function'?value(old.at(-1)):value;return next?[{...next,viewKey:crypto.randomUUID()}]:[];}),[]);
  const closeModal=key=>{
@@ -105,7 +107,38 @@ export default function App(){
  },[user?.organization,user?.organization_id]);
  useEffect(()=>{const handler=()=>{if(backNavigation.hasLayers()){if(backNavigation.isRestoring()||backNavigation.currentUrl()===location.href)return;backNavigation.clear();}const next=pageFromHash();if(nav.some(n=>n[0]===next)&&(!commissioningPages.includes(next)||user?.can_commissioning)&&(next!=='lift-documents'||user?.can_manage_lift_documents)&&(!user?.commissioning_only||[...commissioningPages,'notifications','settings','vacations'].includes(next))){setPage(next);setSearch('');setMenu(false);setModal(null);}};window.addEventListener('hashchange',handler);return()=>window.removeEventListener('hashchange',handler);},[user?.commissioning_only,user?.can_commissioning,user?.can_manage_lift_documents]);
  useEffect(()=>{if(!menu)return;const prev=document.activeElement;sidebar.current?.querySelector('.active')?.focus();const unlock=lockBodyScroll();return()=>{unlock();prev?.focus();};},[menu]);
- useEffect(()=>{let start=null;const begin=e=>{if(innerWidth>860||e.touches.length!==1||modal)return;const t=e.touches[0];if(t.clientX<=28||menu&&e.target.closest('.sidebar'))start={x:t.clientX,y:t.clientY};};const move=e=>{if(!start||e.touches.length!==1)return;const t=e.touches[0],dx=t.clientX-start.x,dy=t.clientY-start.y;if(Math.abs(dy)>35&&Math.abs(dy)>Math.abs(dx)){start=null;return;}if(Math.abs(dx)>20&&Math.abs(dx)>Math.abs(dy)*1.6){if(e.cancelable)e.preventDefault();if(!menu&&dx>65){setMenu(true);start=null;}else if(menu&&dx< -65){setMenu(false);start=null;}}};const end=()=>start=null;document.addEventListener('touchstart',begin,{passive:true});document.addEventListener('touchmove',move,{passive:false});document.addEventListener('touchend',end);document.addEventListener('touchcancel',end);return()=>{document.removeEventListener('touchstart',begin);document.removeEventListener('touchmove',move);document.removeEventListener('touchend',end);document.removeEventListener('touchcancel',end);};},[menu,modal]);
+ useEffect(()=>{
+  if(!user?.id||modal)return;
+  let start=null;
+  const end=()=>{start=null;};
+  const begin=e=>{
+   end();
+   if(innerWidth>860||e.touches.length!==1||e.target.closest('[aria-modal=true]'))return;
+   const {clientX:x,clientY:y}=e.touches[0];
+   if(menu?e.target.closest('.sidebar'):x<=28)start={x,y};
+  };
+  const move=e=>{
+   if(!start||e.touches.length!==1)return;
+   const {clientX,clientY}=e.touches[0];
+   const horizontal=(clientX-start.x)*(menu?-1:1);
+   const vertical=Math.abs(clientY-start.y);
+   if(vertical>20&&vertical>horizontal||horizontal< -20){end();return;}
+   if(horizontal>20&&horizontal>vertical*1.6){
+    if(e.cancelable)e.preventDefault();
+    if(horizontal>65){setMenu(!menu);end();}
+   }
+  };
+  document.addEventListener('touchstart',begin,{passive:true});
+  document.addEventListener('touchmove',move,{passive:false});
+  document.addEventListener('touchend',end);
+  document.addEventListener('touchcancel',end);
+  return()=>{
+   document.removeEventListener('touchstart',begin);
+   document.removeEventListener('touchmove',move);
+   document.removeEventListener('touchend',end);
+   document.removeEventListener('touchcancel',end);
+  };
+ },[menu,modal,user?.id]);
  useLiveRefresh(async signal=>{
    const names=user.commissioning_only?[]:Object.keys(initialData);
    const result=await loadSections(names,signal);
@@ -198,9 +231,16 @@ export default function App(){
  const heading=nav.find(n=>n[0]===page)?.[1]||'Главная';
  if(!user&&loading)return <div className="boot"><ArrowUp/><h1>Рабочая панель</h1><p>Загрузка рабочего пространства…</p></div>;
  if(!user)return <div className="boot"><h1>Вход в рабочую панель</h1><p className="error">{error||'Нет доступа к организации.'}</p><a className="button primary" href="/login/">Войти</a><button onClick={load}>Повторить</button><section className="panel settings-panel"><OrganizationControls/></section></div>;
- return <>{menu&&<MenuBackLayer onClose={()=>setMenu(false)}/>}<MediaViewer key={countScope}/><div className={'shade '+(menu?'open':'')} onClick={()=>setMenu(false)}/><aside ref={sidebar} className={'sidebar '+(menu?'open':'')} aria-label="Боковое меню" onKeyDown={e=>{if(e.key==='Escape')setMenu(false);}}><a className="brand" href="#home" onClick={event=>{event.preventDefault();go('home');}}><span className="brand-icon">{user.organization.trim().slice(0,1)}</span><span><b>{user.organization}</b><small>ЛИФТОВАЯ ОРГАНИЗАЦИЯ</small></span></a>{user.organizations?.length>1&&<select className="organization-brand-select" aria-label="Организация" value={user.organization_id} onChange={e=>switchOrganization(e.target.value).catch(err=>setError(err.message))}>{user.organizations.map(o=><option value={o.id} key={o.id}>{o.name}</option>)}</select>}<button className="side-profile" onClick={()=>{go('settings');location.hash='settings/profile';}}><span className="avatar">{user.name.slice(0,1)}</span><span><b>{user.name}</b><small>{user.role==='MECHANIC'&&user.on_duty?'Дежурный механик':(roles[user.role]||user.role)}</small>{PREVIEW&&<em>Демонстрационный профиль</em>}</span><ChevronRight size={16}/></button><span className="nav-caption">УПРАВЛЕНИЕ</span><nav>{nav.filter(n=>!['settings','commissioning-chat'].includes(n[0])&&(n[0]!=='lift-documents'||user.can_manage_lift_documents)&&(n[0]!=='vacations'||user.vacation_api)&&(n[0]==='commissioning'?user.can_commissioning:(n[0]==='notifications'||n[0]==='vacations'||!user.commissioning_only))).map(([id,label,Icon])=><button className={page===id||(id==='commissioning'&&page==='commissioning-chat')?'active':''} key={id} onClick={()=>go(id)}><Icon size={20}/><span>{label}</span><UnreadBadge count={sectionCount(id)}/></button>)}</nav><div className="side-bottom"><button className={page==='settings'?'active':''} onClick={()=>go('settings')}><Settings size={20}/>Настройки</button><small>{PREVIEW?'Предпросмотр интерфейса':user.organization} · {webPackage.version}</small></div></aside>
+ return <><PwaSwipeHint enabled={swipeMenu&&!menu&&!modal}/>{menu&&<MenuBackLayer onClose={()=>setMenu(false)}/>}<MediaViewer key={countScope}/><div className={'shade '+(menu?'open':'')} onClick={()=>setMenu(false)}/><aside ref={sidebar} className={'sidebar '+(menu?'open':'')} aria-label="Боковое меню" onKeyDown={e=>{if(e.key==='Escape')setMenu(false);}}><a className="brand" href="#home" onClick={event=>{event.preventDefault();go('home');}}><span className="brand-icon">{user.organization.trim().slice(0,1)}</span><span><b>{user.organization}</b><small>ЛИФТОВАЯ ОРГАНИЗАЦИЯ</small></span></a>{user.organizations?.length>1&&<select className="organization-brand-select" aria-label="Организация" value={user.organization_id} onChange={e=>switchOrganization(e.target.value).catch(err=>setError(err.message))}>{user.organizations.map(o=><option value={o.id} key={o.id}>{o.name}</option>)}</select>}<button className="side-profile" onClick={()=>{go('settings');location.hash='settings/profile';}}><span className="avatar">{user.name.slice(0,1)}</span><span><b>{user.name}</b><small>{user.role==='MECHANIC'&&user.on_duty?'Дежурный механик':(roles[user.role]||user.role)}</small>{PREVIEW&&<em>Демонстрационный профиль</em>}</span><ChevronRight size={16}/></button><span className="nav-caption">УПРАВЛЕНИЕ</span><nav>{nav.filter(n=>!['settings','commissioning-chat'].includes(n[0])&&(n[0]!=='lift-documents'||user.can_manage_lift_documents)&&(n[0]!=='vacations'||user.vacation_api)&&(n[0]==='commissioning'?user.can_commissioning:(n[0]==='notifications'||n[0]==='vacations'||!user.commissioning_only))).map(([id,label,Icon])=><button className={page===id||(id==='commissioning'&&page==='commissioning-chat')?'active':''} key={id} onClick={()=>go(id)}><Icon size={20}/><span>{label}</span><UnreadBadge count={sectionCount(id)}/></button>)}</nav><div className="side-bottom"><button className={page==='settings'?'active':''} onClick={()=>go('settings')}><Settings size={20}/>Настройки</button><small>{PREVIEW?'Предпросмотр интерфейса':user.organization} · {webPackage.version}</small></div></aside>
  <div className={fullPageChat?'shell chat-shell':page==='home'?'shell home-shell':'shell'} inert={menu&&innerWidth<=860?true:undefined}>{page==='home'&&<WallpaperBackdrop value={appearance}/>}
- {!fullPageChat&&<header className="topbar">{page!=='home'&&<button type="button" className="page-back-button" onClick={pageBack} aria-label="Назад к предыдущему разделу"><ArrowLeft size={21}/><span>Назад</span></button>}<button ref={menuButton} className="icon-button hamburger" aria-label="Открыть боковое меню" aria-expanded={menu} onClick={()=>setMenu(true)}><Menu size={23}/></button><span className="topbar-organization">{user.organization}</span>{!user.commissioning_only?<TopbarDuty user={user} onOpen={()=>go('duty')}/>:<span className="topbar-spacer"/>}{!PREVIEW&&<button className="icon-button quick-chat unread-shortcut" aria-label="Центр уведомлений" title="Центр уведомлений" onClick={()=>go('notifications')}><Bell size={23}/><UnreadBadge count={counts.unread}/></button>}{(!inCommissioning||user.can_commissioning&&user.notification_counts_api===1)&&<button className="icon-button quick-chat unread-shortcut" aria-label={inCommissioning?'Открыть чат наладчиков':'Открыть чат'} title={inCommissioning?'Чат наладчиков':'Чат'} onClick={()=>go(inCommissioning?'commissioning-chat':'chat')}><MessageSquare size={23}/><UnreadBadge count={inCommissioning?counts.commissioning_chat:sectionCount('chat')}/></button>}</header>}<main>{!fullPageChat&&staleSections.length>0&&<p className="notice" role="status">Не удалось обновить: {staleSections.map(key=>sectionTitles[key]).join(', ')}.</p>}
+ {!fullPageChat&&<header className={'topbar'+(swipeMenu?' topbar-swipe':'')}>
+  {page!=='home'&&<button type="button" className="page-back-button" onClick={pageBack} aria-label="Назад к предыдущему разделу"><ArrowLeft size={21}/><span>Назад</span></button>}
+  {!swipeMenu&&<button ref={menuButton} className="icon-button hamburger" aria-label="Открыть боковое меню" aria-expanded={menu} onClick={()=>setMenu(true)}><Menu size={23}/></button>}
+  <span className="topbar-organization" title={user.organization}>{user.organization}</span>
+  {!user.commissioning_only?<TopbarDuty user={user} onOpen={()=>go('duty')}/>:<span className="topbar-spacer"/>}
+  {!PREVIEW&&<button className="icon-button quick-chat unread-shortcut" aria-label="Центр уведомлений" title="Центр уведомлений" onClick={()=>go('notifications')}><Bell size={23}/><UnreadBadge count={counts.unread}/></button>}
+  {(!inCommissioning||user.can_commissioning&&user.notification_counts_api===1)&&<button className="icon-button quick-chat unread-shortcut" aria-label={inCommissioning?'Открыть чат наладчиков':'Открыть чат'} title={inCommissioning?'Чат наладчиков':'Чат'} onClick={()=>go(inCommissioning?'commissioning-chat':'chat')}><MessageSquare size={23}/><UnreadBadge count={inCommissioning?counts.commissioning_chat:sectionCount('chat')}/></button>}
+ </header>}<main>{!fullPageChat&&staleSections.length>0&&<p className="notice" role="status">Не удалось обновить: {staleSections.map(key=>sectionTitles[key]).join(', ')}.</p>}
  {error&&<div className="error" role="alert">{error} <button onClick={load}>Повторить</button> <a href="/login/">Войти</a></div>}
  {!PREVIEW&&['home','tickets'].includes(page)&&<DutyStatus key={"duty-status:"+user.organization_id} user={user} data={data} onChanged={load} compact allowSwapRequest={false}/>}
  {page==='home'&&<HomeTickets key={countScope} user={{...user,can_create_ticket:PREVIEW||user.can_create_ticket}} data={data} onOpen={t=>open('tickets',t)} onCreate={()=>open('tickets')} onRefresh={load} refreshing={loading} onAll={()=>go('tickets')} onLift={id=>{const lift=elevator(id);if(lift)open('lift',lift);}}/>}
@@ -209,12 +249,12 @@ export default function App(){
  {page==='duty'&&<Duty key={user.organization_id} data={data} user={user} onChanged={load}/>}
  {page==='tickets'&&<TicketsList key={user.organization_id} {...{data,user,search,setSearch}} canCreate={PREVIEW||user.can_create_ticket} onCreate={()=>open('tickets')} onOpen={item=>open('tickets',item)}/>}
  {page==='parts'&&<PartsList key={countScope} user={user} data={data} onCreate={()=>open('parts')} onOpen={part=>open('parts',part)} onRefresh={load} refreshing={loading}/>}
- {page==='chat'&&!user.commissioning_only&&<ChatMedia key={countScope} user={user} onBack={pageBack} onOpenMenu={()=>setMenu(true)} menuButton={menuButton} drafts={chatDrafts.current} outbox={outbox} onRead={countsChanged} data={data} initialMessage={notificationTarget?.type==='chat'?notificationTarget.id:null} onMessageOpened={()=>setNotificationTarget(null)} initialReference={chatQuote} onReferenceChange={setChatQuote} onOpenReference={openReference}/>}
+ {page==='chat'&&!user.commissioning_only&&<ChatMedia key={countScope} user={user} onBack={pageBack} onOpenMenu={swipeMenu?undefined:()=>setMenu(true)} menuButton={menuButton} drafts={chatDrafts.current} outbox={outbox} onRead={countsChanged} data={data} initialMessage={notificationTarget?.type==='chat'?notificationTarget.id:null} onMessageOpened={()=>setNotificationTarget(null)} initialReference={chatQuote} onReferenceChange={setChatQuote} onOpenReference={openReference}/>}
  {page==='tasks'&&<Tasks data={data} user={user} initialTask={notificationTarget?.type==='task'?notificationTarget.id:null} onTaskOpened={()=>setNotificationTarget(null)} onChanged={load} createRequested={taskCreateRequested} onCreateHandled={()=>setTaskCreateRequested(false)}/>}
  {page==='technicians'&&user.mechanics_api===1&&<Mechanics key={user.organization_id} user={user} data={data} onAdd={()=>{go('settings');location.hash='settings/team/add';}} onEdit={t=>open('technicians',t)} onArchive={t=>open('archive-technicians',t)} onOpenLift={lift=>open('lift',lift)} onChanged={refreshAssignments}/>}
  {page==='technicians'&&user.mechanics_api!==1&&<><Heading kicker="КОМАНДА" title="Механики" description="Сотрудники и закреплённые лифты"><label><input type="checkbox" checked={showArchived} onChange={e=>setShowArchived(e.target.checked)}/>Показывать архив</label>{user.can_manage_access&&<button onClick={()=>{go('settings');location.hash='settings/team/add';}}><Plus size={17}/>Добавить сотрудника</button>}</Heading><StaffDirectory technicians={data.technicians.filter(t=>(showArchived||t.active)&&matches(t.full_name))} elevators={data.elevators} canManage={user.can_manage_access} onEdit={t=>open('technicians',t)} onArchive={t=>open('archive-technicians',t)}/></>}
  {page==='commissioning'&&user.can_commissioning&&<Commissioning key={user.organization_id} user={user} onOpenChat={user.notification_counts_api===1?()=>go('commissioning-chat'):null} chatCount={counts.commissioning_chat} initialProject={notificationTarget?.type==='commissioning'?notificationTarget.id:null} onProjectOpened={()=>setNotificationTarget(null)}/>}
- {page==='commissioning-chat'&&user.can_commissioning&&<ChatMedia key={'commissioning-'+user.organization_id} user={user} commissioning onOpenMenu={()=>setMenu(true)} menuButton={menuButton} drafts={chatDrafts.current} outbox={commissioningOutbox} onRead={countsChanged} onBack={pageBack} initialMessage={notificationTarget?.type==='commissioning_chat'?notificationTarget.id:null} onMessageOpened={()=>setNotificationTarget(null)}/>}
+ {page==='commissioning-chat'&&user.can_commissioning&&<ChatMedia key={'commissioning-'+user.organization_id} user={user} commissioning onOpenMenu={swipeMenu?undefined:()=>setMenu(true)} menuButton={menuButton} drafts={chatDrafts.current} outbox={commissioningOutbox} onRead={countsChanged} onBack={pageBack} initialMessage={notificationTarget?.type==='commissioning_chat'?notificationTarget.id:null} onMessageOpened={()=>setNotificationTarget(null)}/>}
   {page==='notifications'&&<Notifications key={user.organization_id} user={user} initialEntrapment={counts.entrapment>0} onRead={countsChanged} onOpen={async(type,id)=>{
    if(type==='ticket'||type==='ticket_delivery'){
      go('tickets');setModal({type:'tickets',item:data.tickets.find(t=>t.id===id)||{id}});
