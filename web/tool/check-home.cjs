@@ -48,6 +48,17 @@ const origin=process.env.HOME_TEST_ORIGIN||'http://127.0.0.1:5173';
   assert.equal(await home.getByText('Завершённая заявка',{exact:true}).count(),0);
   assert.equal(await home.getByText('Отменённая заявка',{exact:true}).count(),0);
   await page.locator('.topbar-duty .duty-acceptance.pending').getByText('Смена не принята',{exact:true}).waitFor();
+  if(manager){
+   profile.duty_shift.avatar_url='/api/staff/1/avatar/?organization=1&v=test';
+   await page.route('**/api/staff/1/avatar/**',route=>route.fulfill({
+    contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><path fill="blue" d="M0 0h1v1H0z"/></svg>',
+   }));
+   await page.reload();
+   await page.waitForFunction(()=>document.querySelector('.topbar-duty-avatar img')?.naturalWidth===1);
+  }else{
+   assert.equal(await page.locator('.topbar-duty-avatar img').count(),0);
+   assert((await page.locator('.topbar-duty-avatar').textContent()).trim());
+  }
   for(const [width,height] of [[2560,1440],[1440,1000],[1024,768],[768,1024],[540,900],[412,915],[360,780],[320,740]]){
    await page.setViewportSize({width,height});await layout(role+' '+width);
   }

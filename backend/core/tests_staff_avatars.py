@@ -1,12 +1,14 @@
+from datetime import timedelta
 from io import BytesIO
 
 from PIL import Image
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
+from django.utils import timezone
 from rest_framework.test import APIClient
 
-from .models import AuditEvent, Membership, Organization, Technician
+from .models import AuditEvent, DutyShift, Membership, Organization, Technician
 
 
 class StaffAvatarTests(TestCase):
@@ -90,3 +92,22 @@ class StaffAvatarTests(TestCase):
         self.assertEqual(self.request('post', self.admin, own_path, {'photo': fake}).status_code, 400)
         self.assertEqual(self.request('post', self.adjuster, own_path, {'photo': self.photo()}).status_code, 200)
         self.assertEqual(self.request('get', self.adjuster, own_path).status_code, 200)
+
+    def test_current_duty_uses_profile_avatar_and_updates_after_replacement(self):
+        now = timezone.now()
+        DutyShift.objects.create(
+            organization=self.company, technician=self.mechanic,
+            start=now-timedelta(hours=1), end=now+timedelta(hours=1),
+        )
+        self.assertIsNone(self.request('get', self.dispatcher, '/api/me/').data['duty_shift']['avatar_url'])
+        self.assertEqual(self.request('post', self.worker, '/api/me/avatar/', {'photo': self.photo()}).status_code, 200)
+        current = self.request('get', self.dispatcher, '/api/me/').data['duty_shift']['avatar_url']
+        self.assertTrue(current.startswith(f'/api/staff/{self.worker.pk}/avatar/?organization={self.company.pk}'))
+        self.assertEqual(self.request('get', self.dispatcher, current).status_code, 200)
+        self.request('post', self.worker, '/api/me/avatar/', {'photo': self.photo('red')})
+        replaced = self.request('get', self.dispatcher, '/api/me/').data['duty_shift']['avatar_url']
+        self.assertNotEqual(current, replaced)
+        self.assertIsNone(self.request('get', self.foreign, '/api/me/', company=self.other).data['duty_shift'])
+        self.assertEqual(self.request('get', self.foreign, replaced, company=self.other).status_code, 404)
+        self.request('delete', self.worker, '/api/me/avatar/')
+        self.assertIsNone(self.request('get', self.dispatcher, '/api/me/').data['duty_shift']['avatar_url'])
