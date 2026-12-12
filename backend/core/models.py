@@ -254,7 +254,11 @@ class Membership(models.Model):
 
 
 def private_path(instance, filename):
-    return f'{instance.organization_id}/{uuid.uuid4().hex}'
+    suffix = ''
+    if isinstance(instance, (Document, LiftDocument)):
+        from .document_files import document_extension
+        suffix = document_extension(filename)
+    return f'{instance.organization_id}/{uuid.uuid4().hex}{suffix}'
 
 
 class TicketPhoto(models.Model):

@@ -128,3 +128,25 @@ class LiftDocumentTests(TestCase):
         ordinary = self.client.get('/api/notifications/?category=ordinary').data
         self.assertEqual([item['target_id'] for item in ordinary['results']], [101])
         self.assertEqual(self.client.get('/api/notifications/counts/').data['entrapment'], 1)
+
+    def test_non_pdf_act_downloads_without_inline_rendering_and_keeps_permissions(self):
+        with TemporaryDirectory() as folder, override_settings(MEDIA_ROOT=folder):
+            self.sign_in(self.admin)
+            content = b'<script>throw new Error("test");</script>'
+            response = self.client.post('/api/lift-documents/', {
+                'elevator': self.lift.pk, 'category': 'INSPECTION', 'title': 'Отчёт',
+                'file': SimpleUploadedFile('report.html', content, content_type='text/html'),
+            }, format='multipart')
+            self.assertEqual(response.status_code, 201, response.data)
+            self.assertFalse(response.data['is_pdf'])
+            self.sign_in(self.mechanic)
+            acts = self.client.get(f'/api/lift-inspections/{self.lift.pk}/').data['acts']
+            self.assertFalse(acts[0]['is_pdf'])
+            reply = self.client.get(response.data['url'] + '&preview=1')
+            self.assertEqual(reply['Content-Type'], 'application/octet-stream')
+            self.assertIn('attachment', reply['Content-Disposition'])
+            self.assertIn('.html', reply['Content-Disposition'])
+            self.assertEqual(reply['Content-Security-Policy'], "default-src 'none'; sandbox")
+            self.assertEqual(b''.join(reply.streaming_content), content)
+            self.sign_in(self.admin, self.foreign)
+            self.assertEqual(self.client.get(response.data['url']).status_code, 404)

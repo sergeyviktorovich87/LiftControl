@@ -6,9 +6,25 @@ import {record} from './api';
 import useBackLayer from './useBackLayer';
 import './media-viewer.css';
 function safeFileUrl(value){try{const url=new URL(value,location.href);return url.origin===location.origin&&url.pathname.startsWith('/api/')?url.href:null;}catch{return null;}}
-export function openDocument(url,name='Документ PDF'){
+export function documentDownloadUrl(url){
+ const safe=safeFileUrl(url);if(!safe)return undefined;
+ const target=new URL(safe);
+ target.searchParams.delete('preview');
+ target.searchParams.set('download','1');
+ return target.href;
+}
+export function openDocument(url,name='Документ PDF',isPdf=true){
  const safe=safeFileUrl(url);if(!safe)return false;
- window.dispatchEvent(new CustomEvent('liftcontrol-open-file',{detail:{url:safe,name,kind:'pdf',focus:document.activeElement}}));return true;
+ if(!isPdf){
+  const link=document.createElement('a');
+  link.href=documentDownloadUrl(safe);
+  link.download='';
+  link.click();
+  return true;
+ }
+ const target=new URL(safe);
+ target.searchParams.set('preview','1');
+ window.dispatchEvent(new CustomEvent('liftcontrol-open-file',{detail:{url:target.href,name,kind:'pdf',focus:document.activeElement}}));return true;
 }
 function Stage({asset}){
  const [state,setState]=useState('loading'),[attempt,setAttempt]=useState(0);
@@ -33,7 +49,7 @@ function Viewer({view,onClose}){
   }
  };
  return createPortal(<section className="photo-viewer" ref={dialog} role="dialog" aria-modal="true" aria-label={view.kind==='pdf'?'Просмотр PDF':view.kind==='video'?'Просмотр видео':'Просмотр фото'} onKeyDown={keydown}>
-  <header><button type="button" className="photo-back" onClick={navigation.back}><ArrowLeft size={23}/>Назад</button><div><b>{view.kind==='pdf'?'Документ PDF':view.kind==='video'?'Видео':'Фото и видео'}</b><small>{index+1} из {view.items.length}</small></div><a href={asset.url} download aria-label="Скачать файл"><Download size={22}/></a></header>
+  <header><button type="button" className="photo-back" onClick={navigation.back}><ArrowLeft size={23}/>Назад</button><div><b>{view.kind==='pdf'?'Документ PDF':view.kind==='video'?'Видео':'Фото и видео'}</b><small>{index+1} из {view.items.length}</small></div><a href={view.kind==='pdf'?documentDownloadUrl(asset.url):asset.url} download aria-label="Скачать файл"><Download size={22}/></a></header>
   {view.kind==='pdf'&&<p className="file-viewer-fallback">Если PDF не отображается, <a href={asset.url} target="_blank" rel="noopener noreferrer">открыть отдельно <ExternalLink size={14}/></a></p>}
   <div className="photo-content">{view.kind==='pdf'?<iframe className="file-viewer-frame" src={asset.url} title={asset.name}/>:view.kind==='video'?<video className="file-viewer-video" src={asset.url} controls playsInline/>:<Stage key={asset.url} asset={asset}/>}{view.items.length>1&&<><button type="button" className="photo-prev" aria-label="Предыдущее фото" onClick={()=>move(-1)}><ChevronLeft size={28}/></button><button type="button" className="photo-next" aria-label="Следующее фото" onClick={()=>move(1)}><ChevronRight size={28}/></button></>}</div>
   <footer><p>{asset.name}</p>{view.items.length>1&&<div className="photo-thumbnails">{view.items.map((item,i)=><button type="button" key={item.url+':'+i} aria-label={'Фото '+(i+1)} aria-pressed={i===index} onClick={()=>setIndex(i)}><img src={item.preview} alt=""/></button>)}</div>}</footer>

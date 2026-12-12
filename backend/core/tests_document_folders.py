@@ -98,3 +98,20 @@ class DocumentExplorerTests(TestCase):
         response = self.client.post('/api/documents/', {'title':'Scheme', 'folder':folder,
             'file':SimpleUploadedFile('scheme.pdf', b'%PDF-1.4\ntest')}, format='multipart')
         self.assertEqual(response.status_code, 400)
+
+    def test_document_can_be_replaced_with_another_format_and_downloaded(self):
+        folder = self.folder()
+        doc = self.doc(folder)
+        content = b'A,B\n1,2\n'
+        response = self.client.patch(f'/api/documents/{doc}/', {
+            'title': 'Таблица', 'file': SimpleUploadedFile('table.csv', content),
+        }, format='multipart')
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertFalse(response.data['is_pdf'])
+        self.assertTrue(Document.objects.get(pk=doc).file.name.endswith('.csv'))
+        reply = self.client.get(response.data['url'] + '&preview=1')
+        self.assertEqual(reply['Content-Type'], 'application/octet-stream')
+        self.assertIn('attachment', reply['Content-Disposition'])
+        self.assertIn('.csv', reply['Content-Disposition'])
+        self.assertEqual(reply['X-Content-Type-Options'], 'nosniff')
+        self.assertEqual(b''.join(reply.streaming_content), content)

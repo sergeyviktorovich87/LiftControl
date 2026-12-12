@@ -1,7 +1,7 @@
 from django.utils import timezone
 from rest_framework import serializers
 from .models import Building, Elevator, Maintenance, Technician, Ticket, DutyShift, PartRequest, ChatMessage, Document
-from .uploads import MAX_FILE_BYTES, MAX_FILE_MB
+from .document_files import is_pdf_document, validate_document_upload
 from .access import org, manager, technician_id
 
 
@@ -428,11 +428,14 @@ class DocumentSerializer(TenantSerializer):
     url = serializers.SerializerMethodField()
     size = serializers.SerializerMethodField()
     file = serializers.FileField(write_only=True,required=False)
+    is_pdf = serializers.SerializerMethodField()
+
+    def get_is_pdf(self, obj):
+        return is_pdf_document(obj)
+
     def validate_file(self, value):
-        if not 0 < value.size <= MAX_FILE_BYTES or value.read(5) != b'%PDF-':
-            raise serializers.ValidationError(f'Выберите PDF до {MAX_FILE_MB} МБ.')
-        value.seek(0)
-        return value
+        return validate_document_upload(value)
+
     def validate_documentation_tags(self, value):
         from .documentation import normalize_tags
         return normalize_tags(value)
@@ -457,6 +460,6 @@ class DocumentSerializer(TenantSerializer):
         return f'/api/documents/{obj.pk}/download/?organization={obj.organization_id}'
     class Meta:
         model = Document
-        fields = ['id','title','manufacturer','model','documentation_tags','folder','url','size','file','created_at','updated_at']
+        fields = ['id','title','manufacturer','model','documentation_tags','folder','url','size','is_pdf','file','created_at','updated_at']
         read_only_fields = ['created_at','updated_at']
 

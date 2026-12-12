@@ -788,11 +788,9 @@ class DocumentViewSet(TenantViewSet):
         folder = serializer.validated_data.get('folder')
         if folder and folder.__class__.objects.filter(pk=folder.pk, deleted_at__isnull=False).exists():
             raise ValidationError('Папка удалена. Обновите список.')
-        upload = self.request.FILES.get('file')
-        if not upload or upload.size > MAX_FILE_BYTES or upload.read(5) != b'%PDF-':
-            raise ValidationError(f'Выберите PDF до {MAX_FILE_MB} МБ.')
-        upload.seek(0)
-        document = serializer.save(organization=org(self.request.user),file=upload)
+        if not serializer.validated_data.get('file'):
+            raise ValidationError({'file': 'Выберите файл для загрузки.'})
+        document = serializer.save(organization=org(self.request.user))
         audit(self.request.user,'document.create',document.pk)
     def perform_update(self,serializer):
         from django.utils.dateparse import parse_datetime
@@ -816,7 +814,7 @@ class DocumentViewSet(TenantViewSet):
                 fields = list(serializer.validated_data)
                 replacement = serializer.validated_data.pop('file',None)
                 if replacement:
-                    current.file.save('document.pdf',replacement,save=False)
+                    current.file.save(replacement.name,replacement,save=False)
                     saved_file = current.file
                 document = serializer.save(updated_at=timezone.now())
                 saved_file = document.file
@@ -828,10 +826,8 @@ class DocumentViewSet(TenantViewSet):
     @action(detail=True,methods=['get'])
     def download(self,request,pk=None):
         doc = self.get_object()
-        response = FileResponse(doc.file.open('rb'),as_attachment=True,filename=f'document-{doc.pk}.pdf',content_type='application/pdf')
-        response['Cache-Control']='private, no-store'
-        response['X-Content-Type-Options']='nosniff'
-        return response
+        from .document_files import document_file_response
+        return document_file_response(doc, attachment=request.query_params.get('preview') != '1')
 
 
 @api_view(['GET'])

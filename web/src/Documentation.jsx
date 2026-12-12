@@ -1,5 +1,5 @@
 import {backNavigation} from './useBackLayer';
-import {openDocument as showDocument} from './MediaViewer';
+import {documentDownloadUrl, openDocument as showDocument} from './MediaViewer';
 import ElevatorFolderPicker from './ElevatorFolderPicker';
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -267,7 +267,7 @@ export default function Documentation({ user, data, lift = null, legal = false }
     else setDialog({ kind: action });
   };
   const openDocument = (d) => {
-    if (d.url) showDocument(d.url,d.title);
+    if (d.url) showDocument(d.url,d.title,d.is_pdf !== false);
   };
   const showContext = (event, row) => {
     event.preventDefault();
@@ -366,8 +366,6 @@ export default function Documentation({ user, data, lift = null, legal = false }
     let count = 0;
     try {
       for (const file of files) {
-        if (!file.name.toLowerCase().endsWith(".pdf"))
-          throw Error("Сейчас поддерживаются документы PDF.");
         const body = new FormData();
         body.append("title", file.name.slice(0, 200));
         body.append("folder", active.id);
@@ -446,14 +444,13 @@ export default function Documentation({ user, data, lift = null, legal = false }
               onClick={() => uploadRef.current.click()}
             >
               <Upload size={17} />
-              Загрузить PDF
+              Загрузить файлы
             </button>
-            {legal&&<label className="legal-upload-category">Тип PDF<select aria-label="Тип загружаемых документов" value={uploadCategory} onChange={e=>setUploadCategory(e.target.value)}><option value="CONTRACT">Договор / документ</option><option value="ORDER">Приказ</option><option value="INSPECTION">Акт освидетельствования</option></select></label>}
+            {legal&&<label className="legal-upload-category">Тип документа<select aria-label="Тип загружаемых документов" value={uploadCategory} onChange={e=>setUploadCategory(e.target.value)}><option value="CONTRACT">Договор / документ</option><option value="ORDER">Приказ</option><option value="INSPECTION">Акт освидетельствования</option></select></label>}
             <input
               hidden
               ref={uploadRef}
               type="file"
-              accept="application/pdf,.pdf"
               multiple
               onChange={(e) => upload([...e.target.files])}
             />
@@ -701,7 +698,8 @@ export default function Documentation({ user, data, lift = null, legal = false }
                     row.doc && (
                       <a
                         className="icon-button"
-                        href={row.doc.url}
+                        href={documentDownloadUrl(row.doc.url)}
+                        download
                         target="_blank"
                         rel="noreferrer"
                         aria-label={"Скачать " + row.name}
@@ -727,7 +725,7 @@ export default function Documentation({ user, data, lift = null, legal = false }
                 </h3>
                 <p>
                   {!readOnly && !query && !place.trash
-                    ? "Создайте папку, задайте теги и загрузите документы PDF."
+                    ? "Создайте папку, задайте теги и загрузите файлы."
                     : "Подходящих документов пока нет."}
                 </p>
                 {!readOnly && !place.trash && !query && (
@@ -773,13 +771,14 @@ export default function Documentation({ user, data, lift = null, legal = false }
               {context.row.doc && (
                 <a
                   role="menuitem"
-                  href={context.row.doc.url}
+                  href={documentDownloadUrl(context.row.doc.url)}
+                  download
                   target="_blank"
                   rel="noreferrer"
                   onClick={() => setContext(null)}
                 >
                   <Download size={17} />
-                  Скачать PDF
+                  Скачать файл
                 </a>
               )}
               <button
