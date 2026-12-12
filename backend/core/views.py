@@ -42,11 +42,14 @@ def health(request):
 def me(request):
     organization = org(request.user)
     from .organizations import available_organizations
+    from .avatars import own_avatar_url
+    avatar = own_avatar_url(request.user, organization)
     is_adjuster = role(request.user) == 'ADJUSTER'
     has_commissioning = commissioning_access(request.user)
     if is_adjuster:
         return Response({
             'id': request.user.pk, 'name': request.user.get_full_name() or request.user.username,
+            'avatar_api': 1, 'avatar_url': avatar,
             'role': 'ADJUSTER', 'organization': organization.name, 'organization_id': organization.pk,
             'organizations': available_organizations(request.user), 'commissioning_only': True,
             'can_commissioning': has_commissioning, 'can_manage': False,
@@ -65,7 +68,8 @@ def me(request):
     from .duty_routing import available, decision
     shift = current_shift(request.user)
     route = decision(organization, shift, timezone.now())
-    return Response({'commissioning_only':False, 'can_commissioning':has_commissioning, 'commissioning_sync_api':1,
+    return Response({'avatar_api': 1, 'avatar_url': avatar, 'staff_directory_api': 1,
+        'commissioning_only':False, 'can_commissioning':has_commissioning, 'commissioning_sync_api':1,
         'notification_live_api':1, 'notification_counts_api':1, 'notification_push_read_api':1, 'lift_documents_api':1, 'commissioning_notification_tabs':1,
         'chat_design_api':1, 'nameplates_api':1, 'home_condition_api':1, 'message_receipts_api':1, 'notification_content_api':1, 'ticket_delivery_api':1, 'duty_analytics_api':1, 'mechanics_api':1,
         'can_manage_lift_documents': admin_user(request.user),

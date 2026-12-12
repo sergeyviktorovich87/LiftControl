@@ -90,7 +90,7 @@ class MemberAccess(BasePermission):
             # External adjusters must never enter maintenance, tickets, tasks,
             # chat, media library or staff APIs through a direct URL.
             route = request.path.removeprefix('/api/')
-            exact = {'me/', 'organizations/', 'organizations/switch/',
+            exact = {'me/', 'me/avatar/', 'organizations/', 'organizations/switch/',
                      'organizations/join/', 'logout/',
                      'mobile/push/', 'mobile/push/self/', 'notification-preferences/',
                      'push/public-key/', 'push/subscription/', 'push/status/', 'push/test/'}
