@@ -13,7 +13,7 @@ from rest_framework.parsers import MultiPartParser
 from rest_framework.response import Response
 
 from .access import MemberAccess, audit, memberships, org
-from .models import UserAvatar
+from .models import Membership, UserAvatar
 
 MAX_BYTES = 5 * 1024 * 1024
 MAX_PIXELS = 20_000_000
@@ -29,6 +29,14 @@ def avatar_url(user_id, organization_id, revision, *, own=False):
 def own_avatar_url(user, organization):
     revision = UserAvatar.objects.filter(user=user).values_list('revision', flat=True).first()
     return avatar_url(user.pk, organization.pk, revision, own=True)
+
+
+def technician_avatar_url(organization, technician_id):
+    profile = Membership.objects.filter(
+        organization=organization, active=True, user__is_active=True,
+        technician_id=technician_id, technician__organization=organization, technician__active=True,
+    ).values_list('user_id', 'user__useravatar__revision').first()
+    return avatar_url(profile[0], organization.pk, profile[1]) if profile else None
 
 
 def thumbnail(upload):

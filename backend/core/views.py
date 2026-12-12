@@ -42,7 +42,7 @@ def health(request):
 def me(request):
     organization = org(request.user)
     from .organizations import available_organizations
-    from .avatars import own_avatar_url
+    from .avatars import own_avatar_url, technician_avatar_url
     avatar = own_avatar_url(request.user, organization)
     is_adjuster = role(request.user) == 'ADJUSTER'
     has_commissioning = commissioning_access(request.user)
@@ -67,6 +67,9 @@ def me(request):
     from .mobile_sync import offline_grant
     from .duty_routing import available, decision
     shift = current_shift(request.user)
+    duty = shift_data(shift)
+    if duty is not None:
+        duty['avatar_url'] = technician_avatar_url(organization, shift.technician_id)
     route = decision(organization, shift, timezone.now())
     return Response({'avatar_api': 1, 'avatar_url': avatar, 'staff_directory_api': 1,
         'commissioning_only':False, 'can_commissioning':has_commissioning, 'commissioning_sync_api':1,
@@ -80,7 +83,7 @@ def me(request):
         'organization':organization.name,'organization_id':organization.pk,'organizations':available_organizations(request.user),
         'timezone':organization.timezone,'utc_offset_minutes':int(timezone.now().astimezone(ZoneInfo(organization.timezone)).utcoffset().total_seconds()//60),
         'server_time':timezone.now(),'duty_start':organization.duty_start.strftime('%H:%M'),
-        'duty_shift':shift_data(shift), 'ticket_routing':{'reason':route, 'available':route != 'lift' and available(organization,shift)}, 'duty_roster_api': 1, 'duty_roster_review_api': 1, 'duty_planner_api':1, 'vacation_api':1,
+        'duty_shift':duty, 'ticket_routing':{'reason':route, 'available':route != 'lift' and available(organization,shift)}, 'duty_roster_api': 1, 'duty_roster_review_api': 1, 'duty_planner_api':1, 'vacation_api':1,
         'duty_assignment_api':1, 'next_duty_shift':shift_data(DutyShift.objects.filter(organization=organization,start__gt=timezone.now()).select_related('technician').order_by('start').first()), 'technician':technician_id(request.user),
         'can_manage_access':role(request.user) in ('ADMIN','DIRECTOR'),
         'can_manage':manager(request.user),'can_export_chat':admin_user(request.user),'is_superuser':request.user.is_superuser,

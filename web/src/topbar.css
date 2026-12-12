@@ -16,10 +16,11 @@
 }
 .topbar .topbar-duty:hover { background: var(--pale); }
 .topbar .topbar-duty:focus-visible { outline: 2px solid var(--green); outline-offset: 3px; }
-.topbar-duty-avatar {
+.topbar .topbar-duty-avatar {
  display: grid;
  place-items: center;
  flex: 0 0 34px;
+ width: 34px;
  height: 34px;
  border-radius: 10px;
  background: var(--pale);
@@ -72,7 +73,7 @@
 }
 @media (max-width:360px) {
  .topbar .topbar-duty { gap: 7px; padding-inline: 8px; }
- .topbar-duty-avatar { flex-basis: 30px; height: 30px; }
+ .topbar .topbar-duty-avatar { flex-basis: 30px; width: 30px; height: 30px; }
  .topbar-duty .duty-acceptance { max-width: 43%; }
 }
 
