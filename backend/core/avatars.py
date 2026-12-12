@@ -5,25 +5,46 @@ from uuid import uuid4
 from PIL import Image, ImageOps, UnidentifiedImageError
 from django.contrib.auth import get_user_model
 from django.db import transaction
+from django.db.models import Q
 from django.http import Http404, HttpResponse
 from django.urls import reverse
 from rest_framework.decorators import api_view, parser_classes, permission_classes
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.parsers import MultiPartParser
 from rest_framework.response import Response
 
-from .access import MemberAccess, audit, memberships, org
-from .models import Membership, UserAvatar
+from .access import MemberAccess, audit, commissioning_access, org
+from .models import CommissioningMessage, Membership, UserAvatar
 
 MAX_BYTES = 5 * 1024 * 1024
 MAX_PIXELS = 20_000_000
 
 
-def avatar_url(user_id, organization_id, revision, *, own=False):
+def avatar_url(user_id, organization_id, revision, *, own=False, commissioning=False):
     if not revision:
         return None
-    path = reverse('own-avatar') if own else reverse('staff-avatar', args=[user_id])
+    route = 'commissioning-avatar' if commissioning else 'staff-avatar'
+    path = reverse('own-avatar') if own else reverse(route, args=[user_id])
     return f'{path}?organization={organization_id}&v={revision.hex}'
+
+
+def avatar_members(organization_id, *, commissioning=False):
+    members = Membership.objects.filter(organization_id=organization_id, active=True, user__is_active=True).filter(
+        Q(technician__isnull=True) | Q(technician__organization_id=organization_id)
+    ).exclude(role='MECHANIC', technician__isnull=True).exclude(role='MECHANIC', technician__active=False)
+    if commissioning:
+        members = members.filter(Q(role__in=('ADMIN', 'DIRECTOR')) | Q(can_commissioning=True) | Q(user__is_superuser=True))
+    return members
+
+
+def member_avatar_urls(organization_id, user_ids, *, commissioning=False):
+    photos = avatar_members(organization_id, commissioning=commissioning).filter(
+        user_id__in=user_ids, user__useravatar__revision__isnull=False,
+    ).values_list('user_id', 'user__useravatar__revision')
+    return {
+        user_id: avatar_url(user_id, organization_id, revision, commissioning=commissioning)
+        for user_id, revision in photos
+    }
 
 
 def own_avatar_url(user, organization):
@@ -93,6 +114,18 @@ def own_avatar(request):
 @permission_classes([MemberAccess])
 def staff_avatar(request, user_id):
     company = org(request.user)
-    if not memberships(user_id).filter(organization=company, user__is_active=True).exists():
+    if not avatar_members(company.pk).filter(user_id=user_id).exists():
+        raise Http404
+    return image_response(user_id)
+
+
+@api_view(['GET'])
+@permission_classes([MemberAccess])
+def commissioning_avatar(request, user_id):
+    if not commissioning_access(request.user):
+        raise PermissionDenied('Нет доступа к чату наладчиков.')
+    company = org(request.user)
+    can_show = avatar_members(company.pk, commissioning=True).filter(user_id=user_id).exists()
+    if not can_show or not CommissioningMessage.objects.filter(organization=company, author_id=user_id).exists():
         raise Http404
     return image_response(user_id)

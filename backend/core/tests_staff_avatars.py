@@ -8,7 +8,7 @@ from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from .models import AuditEvent, DutyShift, Membership, Organization, Technician
+from .models import AuditEvent, ChatMessage, CommissioningMessage, DutyShift, Membership, Organization, Technician, Ticket
 
 
 class StaffAvatarTests(TestCase):
@@ -111,3 +111,51 @@ class StaffAvatarTests(TestCase):
         self.assertEqual(self.request('get', self.foreign, replaced, company=self.other).status_code, 404)
         self.request('delete', self.worker, '/api/me/avatar/')
         self.assertIsNone(self.request('get', self.dispatcher, '/api/me/').data['duty_shift']['avatar_url'])
+
+
+    def test_chat_author_photo_is_scoped_to_active_membership(self):
+        message = ChatMessage.objects.create(organization=self.company, author=self.worker, body='Проверил лифт')
+        path = f'/api/chat/{message.pk}/'
+        self.request('post', self.worker, '/api/me/avatar/', {'photo': self.photo()})
+        listing = self.request('get', self.dispatcher, '/api/chat/').data
+        url = listing[0]['author_avatar_url']
+        self.assertEqual(self.request('get', self.dispatcher, path).data['author_avatar_url'], url)
+        self.assertEqual(self.request('get', self.dispatcher, url).status_code, 200)
+        self.assertEqual(self.request('get', self.foreign, url, company=self.other).status_code, 404)
+        Membership.objects.filter(user=self.worker, organization=self.company).update(active=False)
+        self.assertIsNone(self.request('get', self.dispatcher, path).data['author_avatar_url'])
+        self.assertEqual(self.request('get', self.dispatcher, url).status_code, 404)
+
+    def test_commissioning_chat_photo_is_available_to_adjuster_with_access(self):
+        Membership.objects.filter(user=self.adjuster, organization=self.company).update(can_commissioning=True)
+        self.request('post', self.worker, '/api/me/avatar/', {'photo': self.photo()})
+        self.request('post', self.dispatcher, '/api/me/avatar/', {'photo': self.photo()})
+        self.request('post', self.admin, '/api/me/avatar/', {'photo': self.photo()})
+        self.assertEqual(self.request('get', self.adjuster, f'/api/commissioning/avatars/{self.admin.pk}/').status_code, 404)
+        message = CommissioningMessage.objects.create(
+            organization=self.company, author=self.worker, text='Пусконаладка завершена',
+        )
+        listing = self.request('get', self.adjuster, '/api/commissioning/chat/')
+        self.assertEqual(listing.status_code, 200)
+        url = listing.data[0]['author_avatar_url']
+        self.assertTrue(url.startswith(f'/api/commissioning/avatars/{self.worker.pk}/?'))
+        self.assertEqual(self.request('get', self.adjuster, url).status_code, 200)
+        self.assertEqual(self.request('get', self.adjuster, f'/api/commissioning/chat/{message.pk}/').data['author_avatar_url'], url)
+        self.assertEqual(self.request('get', self.dispatcher, url).status_code, 403)
+        self.assertEqual(self.request('get', self.foreign, url, company=self.other).status_code, 404)
+        self.assertEqual(self.request('get', self.adjuster, f'/api/commissioning/avatars/{self.dispatcher.pk}/').status_code, 404)
+        Membership.objects.filter(user=self.worker, organization=self.company).update(can_commissioning=False)
+        self.assertIsNone(self.request('get', self.adjuster, '/api/commissioning/chat/').data[0]['author_avatar_url'])
+
+    def test_assignee_photo_is_returned_only_on_the_ticket_card(self):
+        ticket = Ticket.objects.create(organization=self.company, assigned_to=self.mechanic, title='Заявка')
+        self.request('post', self.worker, '/api/me/avatar/', {'photo': self.photo()})
+        path = f'/api/tickets/{ticket.pk}/'
+        result = self.request('get', self.dispatcher, path)
+        self.assertEqual(result.status_code, 200)
+        url = result.data['assignee_avatar_url']
+        self.assertTrue(url.startswith(f'/api/staff/{self.worker.pk}/avatar/?'))
+        self.assertNotIn('assignee_avatar_url', self.request('get', self.dispatcher, '/api/tickets/').data[0])
+        ticket.assigned_to = None
+        ticket.save(update_fields=['assigned_to'])
+        self.assertIsNone(self.request('get', self.dispatcher, path).data['assignee_avatar_url'])

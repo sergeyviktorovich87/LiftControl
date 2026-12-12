@@ -1,4 +1,5 @@
 import MessageReceipt from './MessageReceipt';
+import Avatar from './Avatar';
 import {MAX_FILE_BYTES,MAX_MULTIPART_FILES} from './uploadLimits.js';
 import MediaLibrary from './MediaLibrary';
 import React,{useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
@@ -99,8 +100,16 @@ export default function ChatMedia({user,data,initialReference,onReferenceChange,
   {pinned&&<button type="button" className="messenger-pinned" onClick={()=>openMessage(pinned.id)}><Pin size={18}/><span><b>Закреплено</b> · {pinned.body||'Вложение'}</span></button>}
   {showMedia&&<div className="messenger-library"><button onClick={()=>setShowMedia(false)}>Закрыть вложения</button>{commissioning?<><p className="muted">Фотографии из загруженных сообщений</p><div className="messenger-photo-library">{messages.flatMap(m=>(m.attachments||[]).map(a=><a key={m.id+':'+a.id} href={a.url} target="_blank" rel="noreferrer"><img src={a.preview_url||a.url} alt="Фото в чате наладчиков" loading="lazy"/></a>))}</div>{!messages.some(m=>m.attachments?.length)&&<p className="muted">Фотографий пока нет</p>}</>:<MediaLibrary user={user} source="chat"/>}</div>}
   <div className="messenger-body"><div ref={viewport} className="messenger-scroll" onScroll={()=>{const node=viewport.current;atBottom.current=node.scrollHeight-node.clientHeight-node.scrollTop<80;if(atBottom.current)setBelow(0);}} onLoad={()=>{if(atBottom.current)end.current?.scrollIntoView({block:'nearest'});}}><div className="messenger-feed">
-   {visible.map((m,index)=>{const own=m.author===user.id;return <React.Fragment key={m.id}>{(index===0||day(visible[index-1].created_at)!==day(m.created_at))&&<div className="messenger-day"><span>{day(m.created_at)===day(Date.now())?'Сегодня':day(m.created_at)}</span></div>}<div className={'messenger-row '+(own?'own':'')}>{!own&&<span className="messenger-initial" aria-hidden="true">{m.author_name?.trim().split(/\s+/).slice(0,2).map(word=>word[0]).join('')||'?'}</span>}<MessageReceipt user={user} target={commissioning?'commissioning_chat':'chat'} id={m.id} own={own} receipt={m.receipt}><article id={'chat-message-'+m.id} className="messenger-bubble">
-    {!own&&<b className="messenger-author">{m.author_name}</b>}{m.reply&&<button type="button" className="messenger-quote" onClick={()=>openMessage(m.reply.id)}><b>{m.reply.author_name}</b><span>{m.reply.body}</span></button>}
+   {visible.map((m,index)=>{
+    const own=m.author===user.id,previous=visible[index-1],messageDay=day(m.created_at);
+    const newDay=!previous||day(previous.created_at)!==messageDay;
+    const showAuthor=!own&&(newDay||m.author==null||m.author!==previous.author);
+    return <React.Fragment key={m.id}>{newDay&&<div className="messenger-day"><span>{messageDay===day(Date.now())?'Сегодня':messageDay}</span></div>}
+    <div className={'messenger-row '+(own?'own':'')}>
+     {!own&&(showAuthor?<Avatar className="messenger-initial" name={m.author_name||'?'} url={m.author_avatar_url}/>:<span className="messenger-initial-space" aria-hidden="true"/>)}
+     <MessageReceipt user={user} target={commissioning?'commissioning_chat':'chat'} id={m.id} own={own} receipt={m.receipt}>
+      <article id={'chat-message-'+m.id} className="messenger-bubble" aria-label={!own&&!showAuthor?m.author_name:undefined}>
+    {showAuthor&&<b className="messenger-author">{m.author_name}</b>}{m.reply&&<button type="button" className="messenger-quote" onClick={()=>openMessage(m.reply.id)}><b>{m.reply.author_name}</b><span>{m.reply.body}</span></button>}
 <div className="chat-attachments">{(m.attachments||[]).map(a=>a.content_type?.startsWith('video/')?<video key={a.id} src={a.url} controls playsInline preload="metadata" poster={a.preview_url||undefined}/>:a.content_type&&!a.content_type.startsWith('image/')?<a className="messenger-file" key={a.id} href={a.url} target="_blank" rel="noreferrer"><FileText/>{a.name||'Скачать файл'}</a>:<a href={a.url} key={a.id} target="_blank" rel="noreferrer"><img src={a.preview_url||a.url} alt="Фото в чате" loading="lazy"/></a>)}</div>
     {m.body&&<p>{m.body}</p>}
     {m.reference&&<button className="chat-reference" type="button" onClick={()=>onOpenReference?.(m.reference)}>

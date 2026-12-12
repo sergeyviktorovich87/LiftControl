@@ -735,7 +735,7 @@ def _team_messages(request):
     return Message.objects.filter(organization=org(request.user))
 
 
-def _team_message_data(message, receipts=None):
+def _team_message_data(message, receipts, avatars):
     def attachment(row):
         base = f'/api/commissioning/chat/{message.pk}/photos/{row.pk}/'
         scope = f'?organization={message.organization_id}'
@@ -744,6 +744,7 @@ def _team_message_data(message, receipts=None):
 
     return {'id': message.pk, 'receipt': (receipts or {}).get(message.pk), 'body': message.text, 'author': message.author_id,
             'author_name': message.author.get_full_name() or message.author.username,
+            'author_avatar_url': avatars.get(message.author_id),
             'created_at': message.created_at,
             'attachments': [attachment(row) for row in message.photos.all()]}
 
@@ -755,9 +756,12 @@ def team_chat(request):
     rows = _team_messages(request)
     if request.method == 'GET':
         newest = list(rows.select_related('author').prefetch_related('photos__asset').order_by('-pk')[:200])
+        from .avatars import member_avatar_urls
         from .message_receipts import summaries
-        receipts = summaries(org(request.user).pk, 'commissioning_team_chat', [m.pk for m in newest if m.author_id == request.user.pk])
-        return Response([_team_message_data(message, receipts) for message in reversed(newest)],
+        company = org(request.user)
+        receipts = summaries(company.pk, 'commissioning_team_chat', [m.pk for m in newest if m.author_id == request.user.pk])
+        avatars = member_avatar_urls(company.pk, {m.author_id for m in newest}, commissioning=True)
+        return Response([_team_message_data(message, receipts, avatars) for message in reversed(newest)],
                         headers={'Cache-Control': 'private, no-store'})
 
     expected = request.data.get('expected_sender')
@@ -811,8 +815,10 @@ def team_message(request, message_id):
         pk=message_id,
     )
     from .message_receipts import summaries
-    receipts = summaries(org(request.user).pk, 'commissioning_team_chat', [message.pk]) if message.author_id == request.user.pk else {}
-    return Response(_team_message_data(message, receipts), headers={'Cache-Control': 'private, no-store'})
+    from .avatars import member_avatar_urls
+    receipts = summaries(message.organization_id, 'commissioning_team_chat', [message.pk]) if message.author_id == request.user.pk else {}
+    avatars = member_avatar_urls(message.organization_id, [message.author_id], commissioning=True)
+    return Response(_team_message_data(message, receipts, avatars), headers={'Cache-Control': 'private, no-store'})
 
 
 @api_view(['GET'])

@@ -225,6 +225,15 @@ class TicketViewSet(TenantViewSet):
     serializer_class = TicketSerializer
     http_method_names = ['get', 'post', 'patch', 'delete', 'head', 'options']
 
+    def retrieve(self, request, *args, **kwargs):
+        from .avatars import technician_avatar_url
+        ticket = self.get_object()
+        data = self.get_serializer(ticket).data
+        data['assignee_avatar_url'] = (
+            technician_avatar_url(ticket.organization, ticket.assigned_to_id) if ticket.assigned_to_id else None
+        )
+        return Response(data)
+
     def create(self, request, *args, **kwargs):
         from .ticket_flow import create_ticket
         serializer = self.get_serializer(data=request.data)
