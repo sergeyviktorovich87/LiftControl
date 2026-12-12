@@ -38,7 +38,40 @@ html[data-contrast=true] .badge{font-weight:700}html[data-contrast=true] .ticket
   pointer-events: none;
   z-index: -1;
 }
-.home-shell > .wallpaper-backdrop { height: min(100%, 110dvh) }
+.home-shell > .wallpaper-backdrop {
+  position: fixed;
+  inset: 0 0 0 var(--wallpaper-sidebar, 260px);
+  width: calc(100% - var(--wallpaper-sidebar, 260px));
+  height: 100dvh;
+}
+@media (max-width: 1200px) { .home-shell { --wallpaper-sidebar: 235px } }
+@media (max-width: 860px) { .home-shell { --wallpaper-sidebar: 0px } }
+
+.home-shell:has(> .wallpaper-backdrop),
+.appearance-preview-body:has(> .wallpaper-backdrop) {
+  --wallpaper-panel: color-mix(in srgb, var(--surface) 36%, transparent);
+  --wallpaper-field: color-mix(in srgb, var(--surface) 54%, transparent);
+}
+.home-shell:has(> .wallpaper-backdrop) :is(.daily-main, .home-list, .daily-condition, .duty-status, .assignment-banner) {
+  background: var(--wallpaper-panel);
+}
+.home-shell:has(> .wallpaper-backdrop) :is(.topbar, .topbar-duty, .home-ticket, .daily-ticket, .home-condition-row,
+  .home-workspace input, .home-workspace select, .home-workspace textarea,
+  .home-filters button:not([aria-pressed=true]), .home-pagination button, .home-refresh),
+.appearance-preview-body:has(> .wallpaper-backdrop) .appearance-example {
+  background: var(--wallpaper-field);
+}
+.home-shell:has(> .wallpaper-backdrop) .topbar { backdrop-filter: blur(8px) }
+.home-shell:has(> .wallpaper-backdrop) :is(.home-ticket:hover, .daily-ticket:hover, .home-condition-row:hover) {
+  background: color-mix(in srgb, var(--soft) 72%, transparent);
+}
+.home-shell:has(> .wallpaper-backdrop) :is(.home-ticket-critical, .home-alarms),
+.appearance-preview-body:has(> .wallpaper-backdrop) .appearance-example.urgent {
+  background: color-mix(in srgb, var(--home-danger, #b52636) 8%, var(--wallpaper-field));
+}
+.home-shell:has(> .wallpaper-backdrop) :is(.home-ticket-critical:hover) {
+  background: color-mix(in srgb, var(--home-danger, #b52636) 12%, var(--wallpaper-field));
+}
 .appearance-preview-body:has(.wallpaper-backdrop) { padding-bottom: 70px }
 .wallpaper-choices {
   display: grid;

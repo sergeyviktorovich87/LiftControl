@@ -71,6 +71,24 @@ const assert=require('node:assert/strict');
   await page.getByRole('button',{name:'Применить',exact:true}).click();
   await open('#home');await homeWallpaper.waitFor();
   assert.equal(await homeWallpaper.evaluate(e=>e.style.opacity),'0.02');
+  const wallpaperTop=await homeWallpaper.evaluate(e=>e.getBoundingClientRect().top);
+  await page.evaluate(()=>{
+   const spacer=document.createElement('div');spacer.id='wallpaper-scroll-test';spacer.style.height='150vh';
+   document.querySelector('main').append(spacer);window.scrollTo(0,600);
+  });
+  assert(await page.evaluate(()=>window.scrollY>100),'The page itself has scrolled');
+  assert.equal(await homeWallpaper.evaluate(e=>e.getBoundingClientRect().top),wallpaperTop);
+  const card=page.locator('.home-workspace .home-ticket').first();
+  const colors=await card.evaluate(e=>{
+   const style=getComputedStyle(e),canvas=document.createElement('canvas');
+   canvas.width=canvas.height=1;
+   const context=canvas.getContext('2d');context.fillStyle=style.backgroundColor;
+   context.fillRect(0,0,1,1);
+   return {alpha:context.getImageData(0,0,1,1).data[3],opacity:style.opacity};
+  });
+  assert(colors.alpha>0&&colors.alpha<255,'Ticket surface is translucent');
+  assert.equal(colors.opacity,'1','Ticket content is opaque');
+  await page.evaluate(()=>{window.scrollTo(0,0);document.querySelector('#wallpaper-scroll-test').remove();});
   await open('#tickets');assert.equal(await homeWallpaper.count(),0);
   await open('#settings/appearance');
   const upload=appearance().locator('input[type=file]');

@@ -5,6 +5,7 @@ import {CalendarDays, FileText} from 'lucide-react';
 import {api} from './api';
 import {Field} from './components';
 import Documentation from './Documentation';
+import {documentDownloadUrl} from './MediaViewer';
 
 export function entranceLabel(lift) {
   const entrance = lift.entrance?.trim();
@@ -105,7 +106,9 @@ export function LiftInspections({lift, user, onDateChanged}) {
     <section className="lift-inspection-panel" aria-label="Акты освидетельствования">
       <div className="lift-inspection-acts-title"><FileText size={22} aria-hidden="true" /><h3>Акты освидетельствования</h3></div>
       {inspection.acts.map(row => <div className="list-row" key={row.id}>
-        <a data-file-kind="pdf" href={row.url} target="_blank" rel="noreferrer"><FileText size={16}/> {row.title}</a>
+        <a data-file-kind={row.is_pdf === false ? undefined : 'pdf'}
+          href={row.is_pdf === false ? documentDownloadUrl(row.url) : row.url}
+          download={row.is_pdf === false} target="_blank" rel="noreferrer"><FileText size={16}/> {row.title}</a>
       </div>)}
       {!inspection.acts.length && <p className="lift-inspection-empty">Актов пока нет</p>}
     </section>

@@ -1,7 +1,6 @@
 from zoneinfo import ZoneInfo
 
 from django.db import transaction
-from django.http import FileResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import serializers
@@ -11,7 +10,7 @@ from rest_framework.response import Response
 
 from .access import MemberAccess, admin_user, audit, org
 from .models import Elevator, LiftDocument, LiftDocumentFolder, Organization
-from .uploads import MAX_FILE_BYTES, MAX_FILE_MB
+from .document_files import document_file_response, is_pdf_document, validate_document_upload
 
 PRIVATE = {'Cache-Control': 'private, no-store'}
 
@@ -34,10 +33,7 @@ class DocumentUpload(DocumentFilter):
         return data
 
     def validate_file(self, upload):
-        if not 5 <= upload.size <= MAX_FILE_BYTES or upload.read(5) != b'%PDF-':
-            raise ValidationError(f'Выберите PDF до {MAX_FILE_MB} МБ.')
-        upload.seek(0)
-        return upload
+        return validate_document_upload(upload)
 
 
 class InspectionDate(serializers.Serializer):
@@ -70,7 +66,7 @@ def _item(doc):
     return {'id': doc.pk, 'title': doc.title, 'category': doc.category,
             'folder': doc.folder_id, 'elevator_id': doc.elevator_id,
             'address': doc.elevator.building.address if doc.elevator_id else '',
-            'created_at': doc.created_at, 'updated_at': doc.updated_at,
+            'created_at': doc.created_at, 'updated_at': doc.updated_at, 'is_pdf': is_pdf_document(doc),
             'url': f'/api/lift-documents/{doc.pk}/pdf/?organization={doc.organization_id}'}
 
 
@@ -99,7 +95,7 @@ def documents(request):
                 doc.folder = get_object_or_404(LiftDocumentFolder, pk=data['folder'], organization=company, pk__in=active)
             else:
                 doc.elevator = get_object_or_404(Elevator, pk=data['elevator'], organization=company)
-            doc.file.save('document.pdf', data['file'], save=False)
+            doc.file.save(data['file'].name, data['file'], save=False)
             doc.save()
             audit(request.user, 'lift_document.upload', doc.pk,
                   {'elevator': doc.elevator_id, 'folder': doc.folder_id, 'category': doc.category})
@@ -151,14 +147,7 @@ def pdf(request, document_id):
                 raise NotFound()
         elif doc.category != LiftDocument.Category.INSPECTION or not doc.elevator_id:
             raise NotFound()
-    try:
-        file = doc.file.open('rb')
-    except FileNotFoundError:
-        raise NotFound('Файл документа отсутствует.')
-    response = FileResponse(file, filename=f'lift-document-{doc.pk}.pdf', content_type='application/pdf')
-    response['Cache-Control'] = PRIVATE['Cache-Control']
-    response['X-Content-Type-Options'] = 'nosniff'
-    return response
+    return document_file_response(doc, attachment=request.query_params.get('download') == '1')
 
 
 @api_view(['GET', 'PATCH'])

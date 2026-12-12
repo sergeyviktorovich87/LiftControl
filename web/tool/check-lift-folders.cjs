@@ -41,7 +41,14 @@ const origin=process.env.LIFT_FOLDERS_ORIGIN||'http://127.0.0.1:5173';
    }
   }else if(path==='lift-documents/'&&req.method()==='POST'){
    const raw=req.postData(),folder=Number(raw.match(/name="folder"\r\n\r\n(\d+)/)?.[1]),category=raw.match(/name="category"\r\n\r\n([^\r]+)/)?.[1];
-   value={id:20,title:'Новый акт.pdf',folder,category,url:'/api/lift-documents/20/pdf/',updated_at:new Date().toISOString()};documents.push(value);writes.push({upload:true,folder,category});
+   const isPdf=raw.includes('filename="Новый акт.pdf"');
+   const id=isPdf?20:21,title=isPdf?'Новый акт.pdf':'Таблица.csv';
+   value={id,title,folder,category,is_pdf:isPdf,url:'/api/lift-documents/'+id+'/pdf/',updated_at:new Date().toISOString()};
+   documents.push(value);writes.push({upload:true,folder,category});
+  }else if(path==='lift-documents/21/pdf/'){
+   await route.fulfill({status:200,contentType:'application/octet-stream',
+    headers:{'Content-Disposition':'attachment; filename="table.csv"'},body:'a,b'});
+   return;
   }
   await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(value)});
  });
@@ -68,6 +75,15 @@ const origin=process.env.LIFT_FOLDERS_ORIGIN||'http://127.0.0.1:5173';
  await explorer.locator('input[type=file]').setInputFiles({name:'Новый акт.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.7\nfixture')});
  await explorer.locator('.doc-filename').filter({hasText:'Новый акт.pdf'}).waitFor();
  assert(writes.some(w=>w.upload&&w.folder===3&&w.category==='INSPECTION'));
+ await explorer.locator('input[type=file]').setInputFiles({name:'Таблица.csv',mimeType:'text/csv',buffer:Buffer.from('a,b')});
+ const csvRow=explorer.locator('.doc-filename').filter({hasText:'Таблица.csv'});
+ await csvRow.waitFor();
+ const [csvDownload]=await Promise.all([page.waitForEvent('download'),csvRow.click()]);
+ const csvUrl=new URL(csvDownload.url());
+ assert.equal(csvUrl.pathname,'/api/lift-documents/21/pdf/');
+ assert.equal(csvUrl.searchParams.get('download'),'1');
+ assert.equal(await page.getByRole('dialog',{name:'Просмотр PDF',exact:true}).count(),0);
+
  await page.setViewportSize({width:1440,height:1000});await page.screenshot({path:'/tmp/lift-legal-folders-desktop.png',fullPage:true});
  const openLift=async()=>{
   await page.goto(origin+'/?test-role='+role+'#objects');
