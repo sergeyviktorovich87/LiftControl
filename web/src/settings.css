@@ -79,3 +79,29 @@
 .worker-status[data-tone="warning"] { color: #754c14; background: #fbefd7; }
 .worker-status[data-tone="error"] { color: #982c3d; background: #f9e3e7; }
 .worker-checked { font-size: 12px; }
+
+.work-schedule { padding: clamp(14px, 3vw, 24px); }
+.work-schedule-fields,.work-schedule-week {
+ display: grid;
+ gap: 14px;
+ min-width: 0;
+ padding: 0;
+ margin: 0;
+ border: 0;
+}
+.work-schedule-fields { gap: 18px; }
+.work-schedule-week legend { margin-bottom: 10px; font-weight: 700; }
+.work-schedule-days { display: flex; flex-wrap: wrap; gap: 5px; }
+.work-schedule-week button[aria-pressed] { min-width: 32px; min-height: 36px; padding: 5px; }
+.work-schedule-week button[aria-pressed=true] { border-color: var(--green); color: var(--green); background: var(--pale); }
+.work-schedule-hours { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(126px,100%),1fr)); gap: 10px; }
+.work-schedule-exceptions { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+.work-schedule-exceptions .field { flex: 1 1 175px; }
+.work-schedule-exceptions ul { flex-basis: 100%; margin: 0; padding: 0; list-style: none; }
+.work-schedule-exceptions li { display: flex; gap: 8px; align-items: center; padding-block: 4px; }
+.work-schedule-routing { display: grid; gap: 9px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--soft); }
+.work-schedule-routing p { color: var(--muted); line-height: 1.5; }
+.work-schedule-routing a { justify-self: start; color: var(--green); text-decoration: underline; }
+.work-schedule-switch { display: flex; gap: 8px; align-items: flex-start; font-weight: 650; }
+.work-schedule-switch input { flex: 0 0 17px; width: 17px; margin-top: 2px; accent-color: var(--green); }
+.work-schedule-fields > button { justify-self: start; }
