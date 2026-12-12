@@ -12,6 +12,8 @@ const assert=require('node:assert/strict');
    if(path==='me/')data={id:userId,name:'Сергей',role:'ADMIN',organization:companies[organization-1].name,organization_id:organization,organizations:companies,timezone:'Asia/Chita',csrf:'appearance-test',can_manage:true,can_manage_access:true,can_create_ticket:true,notification_counts_api:1};
    else if(path==='organizations/switch/'){organization=request.postDataJSON().organization;data={ok:true};}
    else if(path==='notifications/counts/')data={unread:0,sections:{}};
+   else if(path==='media/')data={results:[],next:null};
+   else if(path==='media/stats/')data={total:0,photos:0,videos:0,previews:0};
    else if(path==='tickets/')data=[{id:1,building:1,elevator:1,address:'50 лет Октября, 265',title:'Люди в кабине',status:'NEW',priority:'ENTRAPMENT',assigned_to:1,created_at:new Date().toISOString()},{id:2,building:null,elevator:null,address:'',title:'Забрать плату из ремонта',status:'NEW',priority:'NORMAL',assigned_to:1,created_at:new Date().toISOString()}];
    else if(path==='buildings/')data=[{id:1,address:'50 лет Октября, 265'}];
    else if(path==='elevators/')data=[{id:1,building:1,entrance:'2',active:true,factory_number:'TEST-1'}];
