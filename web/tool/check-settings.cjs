@@ -45,7 +45,12 @@ const sectionTitles={profile:'Профиль',notifications:'Уведомлен�
     value=preferences;
    }else if(path==='updates/system/'){
     if(request.method()==='POST'){host={...host,state:'available',target:'0.13.23',request_id:1};value={request_id:1};}
-    else value={installed:'0.13.22',host,pending:null};
+    else value={installed:'0.13.22',host,pending:null,worker_status:{
+     updated:Math.floor(Date.now()/1000),stale:false,workers:{
+      'push-worker':{state:'running'},'native-push-worker':{state:'stopped',exit_code:137,oom:true},
+      'inspection-reminder-worker':{state:'image_mismatch'},
+     },
+    }};
    }else if(path==='updates/')value={installed:{panel:'0.13.22'}};
    else if(path==='push/public-key/')value={enabled:true,public_key:btoa('a'.repeat(65))};
    else if(path==='push/subscription/')value={ok:true};
@@ -134,7 +139,13 @@ const sectionTitles={profile:'Профиль',notifications:'Уведомлен�
    await page.setViewportSize({width:320,height:740});await layout('Long setup URL 320');
    await open('notifications');await layout('Dark mobile notifications');
    await page.screenshot({path:'/tmp/liftcontrol-settings-mobile.png',fullPage:true});
-   await open('application');await page.getByRole('button',{name:'Проверить обновления',exact:true}).click();
+   await open('application');
+   const workers=page.getByRole('region',{name:'Службы уведомлений',exact:true});
+   await workers.getByText('Работает',{exact:true}).waitFor();
+   await workers.getByText('Нехватка памяти',{exact:true}).waitFor();
+   await workers.getByText('Версия службы отличается от API',{exact:true}).waitFor();
+   assert.equal(await workers.getByRole('listitem').count(),3);
+   await page.getByRole('button',{name:'Проверить обновления',exact:true}).click();
    assert(posted.some(r=>r.path==='updates/system/'&&r.body.action==='check'));
    await page.goBack();
    await nav.waitFor();

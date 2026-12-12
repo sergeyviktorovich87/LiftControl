@@ -16,16 +16,28 @@ export default function UpdateControls({user}){
   try{const response=await api('updates/system/',{method:'POST',body:{action,target}});setSent(response.request_id);await refresh();}
   catch(e){setError(e.message);}finally{setBusy(false);}
  };
- return <div className="setting-row"><div><h2>Обновление системы</h2>
- <p>Установленная версия: <b>{value?.installed||legacy?.installed?.panel||'—'}</b></p>
- <p>Основной клиент: PWA. Новая версия загружается при повторном открытии панели.</p>
- {owner&&<><p>Автообновление ночью: {host?host.auto_enabled?'Включено':'Выключено':'Не определено'}</p>
- <p>Доступная версия: <b>{host?.target||'—'}</b></p>
- <p role="status">{!host?.reachable?'Служба VPS недоступна или ещё не настроена.':sent||value?.pending?'Запрос передан службе VPS.':labels[host.state]}</p>
- <small>Подписанный релиз, резервная копия и проверка после установки. Миграции требуют отдельного разрешения.</small>
- <div className="actions"><button disabled={!ready} onClick={()=>send('check')}>Проверить обновления</button><button className="primary" disabled={!ready||host?.state!=='available'} onClick={()=>send('install',host.target)}>Установить обновление</button></div>
- <WorkerStatus report={error ? null : value?.worker_status} installing={host?.state==='installing'&&host?.reachable}/></>}
- {!owner&&<small>Обновлением всей системы управляет владелец сервера.</small>}
- {error&&<p className="error" role="alert">{error}</p>}
- </div></div>;
+ const installed=value?.installed||legacy?.installed?.panel||'—';
+ const status=!host?.reachable?'Служба VPS недоступна или ещё не настроена.'
+  :sent||value?.pending?'Запрос отправлен':labels[host.state];
+ return <section className="update-layout" aria-label="Обновление системы">
+  <h2>Обновление системы</h2>
+  <div className="update-panel">
+   <dl className="update-facts">
+    <div><dt>Установлена</dt><dd>{installed}</dd></div>
+    {owner&&<>
+     <div><dt>Доступна</dt><dd>{host?.target||'—'}</dd></div>
+     <div><dt>Автообновление ночью</dt><dd>{host?host.auto_enabled?'Включено':'Выключено':'Не определено'}</dd></div>
+    </>}
+   </dl>
+   {owner ? <>
+    <p className="update-state" role="status">{status}</p>
+    <div className="update-buttons">
+     <button className="primary" type="button" disabled={!ready||host?.state!=='available'} onClick={()=>send('install',host.target)}>Установить обновление</button>
+     <button type="button" disabled={!ready} onClick={()=>send('check')}>Проверить обновления</button>
+    </div>
+   </> : <small>Обновлением всей системы управляет владелец сервера.</small>}
+   {error&&<p className="error" role="alert">{error}</p>}
+  </div>
+  {owner&&<WorkerStatus report={error ? null : value?.worker_status} installing={host?.state==='installing'&&host?.reachable}/>}
+ </section>;
 }
