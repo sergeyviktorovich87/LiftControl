@@ -21,6 +21,9 @@ const sectionTitles={profile:'Профиль',notifications:'Уведомлен�
   const organizations=[{id:1,name:organization,role},{id:2,name:'Эверест — монтаж и обслуживание',role:admin?'ADMIN':'MECHANIC'}];
   const profile={id:1,name:'Сергей Александрович',role,organization,organization_id:1,organizations,timezone:'Asia/Chita',csrf:'settings-fixture',can_manage:admin,can_manage_access:admin,is_superuser:admin,can_commissioning:false,commissioning_only:role==='ADJUSTER'};
   if(role!=='ADJUSTER')profile.ticket_routing={reason:'lift',available:false};
+  profile.avatar_api=1;
+  let avatarRevision=0;
+  const avatarBytes=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jA1sAAAAASUVORK5CYII=','base64');
   let routing={enabled:false,start:'09:00',end:'18:00',weekends:[5,6],days_off:[],working_dates:[]};
   let preferences={only_mine:false,quiet_enabled:true,quiet_start:'22:00',quiet_end:'08:00',muted_weekdays:[5,6]};
   let host={state:'current',reachable:true,target:'0.13.22',request_id:0,auto_enabled:true};
@@ -30,8 +33,16 @@ const sectionTitles={profile:'Профиль',notifications:'Уведомлен�
   await page.route('**/api/**',async route=>{
    const request=route.request(),path=new URL(request.url()).pathname.replace('/api/','');
    let value=[];
-   if(request.method()!=='GET')posted.push({path,body:request.postDataJSON()});
+   if(path!=='me/avatar/'&&request.method()!=='GET')posted.push({path,body:request.postDataJSON()});
    if(path==='me/')value=profile;
+   else if(path==='me/avatar/'){
+    if(request.method()==='GET'){await route.fulfill({status:200,contentType:'image/png',body:avatarBytes});return;}
+    if(request.method()==='POST'){
+     assert.match(request.headers()['content-type'],/^multipart\/form-data/);
+     profile.avatar_url='/api/me/avatar/?organization=1&v='+ ++avatarRevision;
+    }else if(request.method()==='DELETE')profile.avatar_url=null;
+    value={avatar_url:profile.avatar_url};
+   }
    else if(path==='duty/routing/'){
     if(request.method()==='PUT'){
      const {previous,policy}=request.postDataJSON();
@@ -93,6 +104,19 @@ const sectionTitles={profile:'Профиль',notifications:'Уведомлен�
    await page.setViewportSize({width,height});
    for(const id of ids){await open(id);await layout(role+' '+width+' '+id);}
   }
+  await open('profile');
+  const avatarCard=root.locator('.profile-photo-card');
+  const photoInput=avatarCard.locator('input[type=file]');
+  for(const [index,name] of ['profile.png','replacement.png'].entries()){
+   await photoInput.setInputFiles({name,mimeType:'image/png',buffer:avatarBytes});
+   await avatarCard.getByRole('status').getByText('Фото профиля сохранено.',{exact:true}).waitFor();
+   await avatarCard.locator('img[src$="v='+(index+1)+'"]').waitFor();
+  }
+  await page.reload();
+  await avatarCard.getByRole('button',{name:'Заменить фото',exact:true}).waitFor();
+  await avatarCard.getByRole('button',{name:'Удалить фото',exact:true}).click();
+  await avatarCard.getByRole('button',{name:'Добавить фото',exact:true}).waitFor();
+  assert.equal(await avatarCard.locator('img').count(),0);
   if(admin){
    await open('work-schedule');
    await page.getByLabel('Начало рабочего дня').fill('08:30');
@@ -185,7 +209,7 @@ const sectionTitles={profile:'Профиль',notifications:'Уведомлен�
    assert.equal(await page.getByRole('button',{name:'Проверить обновления',exact:true}).count(),0,'Only server owner can update');
   }
   if(admin){
-   await page.goto(origin+'/#technicians');await page.getByRole('heading',{name:'Механики',exact:true}).waitFor();
+   await page.goto(origin+'/#technicians');await page.getByRole('heading',{name:'Сотрудники',exact:true}).waitFor();
    assert.equal(await page.locator('.staff-row').count(),20);
    await page.getByLabel('Поиск сотрудника',{exact:true}).fill('Сотрудник 099');
    assert.equal(await page.locator('.staff-row').count(),1);
@@ -199,7 +223,11 @@ const sectionTitles={profile:'Профиль',notifications:'Уведомлен�
    await page.reload();
    const hint=page.locator('.pwa-swipe-hint');
    await hint.waitFor();
-   assert.equal(await page.getByRole('button',{name:'Открыть боковое меню'}).count(),0);
+   await page.getByRole('button',{name:'Открыть боковое меню'}).waitFor();
+   await page.getByRole('button',{name:'Открыть боковое меню'}).click();
+   await page.locator('.sidebar.open').waitFor();
+   await page.keyboard.press('Escape');
+   await page.locator('.sidebar.open').waitFor({state:'detached'});
    const name=await page.locator('.topbar-organization').boundingBox();
    assert(Math.abs(name.x+name.width/2-195)<1,'Organization is centered despite the two shortcuts');
    await hint.waitFor({state:'detached'});
@@ -218,6 +246,7 @@ const sectionTitles={profile:'Профиль',notifications:'Уведомлен�
    await page.locator('.sidebar.open').waitFor();
    await page.getByRole('button',{name:'Настройки',exact:true}).click();
    await page.getByRole('heading',{name:'Настройки',exact:true}).waitFor();
+   assert.equal(await page.getByRole('button',{name:'Открыть боковое меню'}).count(),0,'Menu button is limited to the PWA home');
    assert.equal(await hint.count(),0,'The hint does not return on subsequent launches');
   }
   assert.deepEqual(errors,[],role+' browser errors');

@@ -13,6 +13,7 @@ import './settings.css';
 import HomePreferences from './HomePreferences';
 import AppearanceSettings from './AppearanceSettings';
 import RoutingCalendar from './RoutingCalendar';
+import ProfileAvatar from './ProfileAvatar';
 
 const sections=[
  {id:'profile',title:'Профиль',description:'Ваша учётная запись и выход',icon:UserRound},
@@ -26,7 +27,7 @@ const sections=[
  {id:'diagnostics',title:'Диагностика',description:'Журнал для решения проблем',icon:Activity},
 ];
 function route(){return location.hash.startsWith('#settings/')?location.hash.slice('#settings/'.length).split('/')[0]:'';}
-export default function SettingsPage({user,data,onChanged,appearance,onAppearance,onNotice,onLogout,onPreviewRole}){
+export default function SettingsPage({user,data,onChanged,onAvatarChange,appearance,onAppearance,onNotice,onLogout,onPreviewRole}){
  const canConfigureRouting=!!(user.can_manage&&user.ticket_routing);
  const visible=sections.filter(section=>(!section.manager||user.can_manage_access)&&(!section.homeAdmin||user.can_configure_home===true)&&(!section.routing||canConfigureRouting));
  const resolve=id=>visible.some(section=>section.id===id)?id:'profile';
@@ -66,7 +67,8 @@ export default function SettingsPage({user,data,onChanged,appearance,onAppearanc
     <div className="settings-section-heading"><h2 ref={heading} tabIndex={-1}>{current.title}</h2><p>{current.description}</p></div>
     <div className="settings-section-body">
      {panel('profile',<>
-      <div className="setting-row"><div><div className="settings-profile"><span className="avatar">{user.name.slice(0,1)}</span><div><h2>{user.name}</h2><p>{roles[user.role]||user.role}</p></div></div><dl className="settings-facts"><div><dt>Организация</dt><dd>{user.organization}</dd></div><div><dt>Часовой пояс</dt><dd>{user.timezone||'По организации'}</dd></div></dl><p>Права и рабочие данные зависят от выбранной организации.</p><button className="settings-inline-link" onClick={()=>choose('organizations')}>Перейти к организациям<ChevronRight size={15}/></button></div></div>
+      {user.avatar_api===1&&<ProfileAvatar user={user} onChange={onAvatarChange}/>}
+      <div className="setting-row"><div>{user.avatar_api!==1&&<div className="settings-profile"><span className="avatar">{user.name.slice(0,1)}</span><div><h2>{user.name}</h2><p>{roles[user.role]||user.role}</p></div></div>}<dl className="settings-facts"><div><dt>Организация</dt><dd>{user.organization}</dd></div><div><dt>Часовой пояс</dt><dd>{user.timezone||'По организации'}</dd></div></dl><p>Права и рабочие данные зависят от выбранной организации.</p><button className="settings-inline-link" onClick={()=>choose('organizations')}>Перейти к организациям<ChevronRight size={15}/></button></div></div>
       {PREVIEW&&<div className="setting-row"><div><h2>Проверка ролей в макете</h2><p>В рабочей версии права назначаются администратором.</p><label className="field">Роль в макете<select value={user.role} onChange={e=>onPreviewRole(e.target.value)}>{Object.entries(roles).map(([id,title])=><option key={id} value={id}>{title}</option>)}</select></label></div></div>}
       <div className="setting-row"><div className="settings-account-exit"><div><h2>{PREVIEW?'Предпросмотр':'Вход в систему'}</h2><p>{PREVIEW?'Вы работаете с демонстрационными данными.':'Выход завершит текущий сеанс на этом устройстве.'}</p></div>{!PREVIEW&&<button className="danger" onClick={onLogout}><LogOut size={17}/>Выйти</button>}</div></div>
      </>)}

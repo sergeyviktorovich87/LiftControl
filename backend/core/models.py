@@ -7,6 +7,12 @@ from django.core.exceptions import ValidationError
 import uuid
 
 
+class UserAvatar(models.Model):
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, primary_key=True)
+    revision = models.UUIDField(default=uuid.uuid4, editable=False)
+    image = models.BinaryField()
+
+
 class MobileSession(models.Model):
     """Device-specific opaque credentials; the bearer secret is never stored."""
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='mobile_sessions')

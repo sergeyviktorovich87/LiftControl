@@ -13,7 +13,8 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from .access import MemberAccess, OwnerWrite, org, audit
-from .models import Organization, Technician, Elevator, Ticket, DutyShift, VacationRequest
+from .avatars import avatar_url
+from .models import Organization, Membership, Technician, Elevator, Ticket, DutyShift, VacationRequest
 from .serializers import ElevatorSerializer
 
 log = logging.getLogger(__name__)
@@ -42,9 +43,13 @@ def natural(value):
 @permission_classes([MemberAccess])
 def overview(request):
     company = org(request.user)
-    workers = Technician.objects.filter(organization=company,role='MECHANIC')
+    workers = Technician.objects.filter(organization=company, role='MECHANIC')
     if not archived(request):
         workers = workers.filter(active=True)
+    return Response(technician_rows(company, workers), headers={'Cache-Control': 'private, no-store'})
+
+
+def technician_rows(company, workers):
     lift_counts, addresses = {}, {}
     for lift in Elevator.objects.filter(organization=company,building__organization=company,active=True).select_related('building'):
         pk = lift.assigned_technician_id
@@ -65,7 +70,51 @@ def overview(request):
             'status':status,'on_duty':worker.pk in duty,'leave_until':leave.get(worker.pk),
             'in_work':tickets.get(worker.pk,0),'lift_count':lift_counts.get(worker.pk,0),
             'addresses':sorted(addresses.get(worker.pk,set()))})
-    return Response(rows,headers={'Cache-Control':'private, no-store'})
+    return rows
+
+
+@api_view(['GET'])
+@permission_classes([MemberAccess])
+def staff(request):
+    company = org(request.user)
+    include_archived = archived(request)
+    technicians = Technician.objects.filter(organization=company)
+    cards = {row['id']: row for row in technician_rows(company, technicians)}
+    people = []
+    members = Membership.objects.filter(organization=company).filter(
+        Q(technician__isnull=True) | Q(technician__organization=company)
+    ).values(
+        'id', 'technician_id', 'user_id', 'user__first_name', 'user__last_name', 'user__username',
+        'user__is_active', 'user__useravatar__revision', 'active', 'role', 'can_commissioning',
+    )
+    for member in members:
+        card = cards.get(member['technician_id'])
+        account_active = (member['active'] and member['user__is_active'] and
+                          (member['role'] != 'MECHANIC' or bool(card and card['active'])))
+        if not account_active and (card and card['active'] or not include_archived):
+            continue
+        cards.pop(member['technician_id'], None)
+        name = f"{member['user__first_name']} {member['user__last_name']}".strip()
+        roles = [dict(Membership.Role.choices).get(member['role'], member['role'])]
+        if member['role'] == 'MECHANIC' and member['can_commissioning']:
+            roles.append(Technician.Role.ADJUSTER.label)
+        row = card or {
+            'id': None, 'full_name': name or member['user__username'], 'status': 'ACTIVE',
+            'on_duty': False, 'leave_until': None, 'in_work': 0, 'lift_count': 0, 'addresses': [],
+        }
+        row.update(member_id=member['id'], roles=roles, active=account_active, avatar_url=avatar_url(
+            member['user_id'], company.pk, member['user__useravatar__revision'] if account_active else None,
+        ))
+        if not account_active or row['status'] == 'ARCHIVED':
+            row.update(status='ACTIVE' if account_active else 'ARCHIVED', on_duty=False)
+        people.append(row)
+    if not include_archived:
+        cards = {pk: row for pk, row in cards.items() if row['active']}
+    for row in cards.values():
+        row['roles'] = [dict(Technician.Role.choices).get(row['role'], row['role'])]
+    for row in [*people, *cards.values()]:
+        row['can_view_lifts'] = row.get('role') == 'MECHANIC'
+    return Response([*people, *cards.values()], headers={'Cache-Control': 'private, no-store'})
 
 def assigned(request,company,worker):
     query = request.query_params.get('q','').strip()
