@@ -5,14 +5,49 @@
 @media(max-width:360px){.lift-card-overlay .dialog-content{padding-inline:12px}.lift-menu-row{gap:9px;padding:12px}.lift-menu-icon{width:36px;height:38px}.lift-menu-copy small{font-size:11px}.lift-card-overlay .dialog>header{gap:6px;padding-inline:10px}.lift-card-identity h2.lift-entrance{font-size:24px}}
 .page-back-button{min-height:44px;flex-shrink:0;border:0;color:var(--green);background:transparent;padding:8px;gap:6px}.page-back-button span{font-size:12px}@media(max-width:480px){.page-back-button{padding:6px}.page-back-button span{display:none}}
 
-.lift-inspection-form {
-  align-items: flex-end;
-  margin: 12px 0 18px;
+.lift-inspection { display: grid; gap: 14px; }
+.lift-inspection-address h3 { margin: 0 0 4px; font-size: 20px; overflow-wrap: anywhere; }
+.lift-inspection-address p, .lift-inspection-summary p, .lift-inspection-empty {
+  margin: 0;
+  color: var(--muted);
 }
-.lift-inspection-form > label {
-  max-width: 100%;
-}
-.lift-inspection-form input {
+.lift-inspection-panel {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: clamp(14px, 4vw, 22px);
+  display: grid;
+  gap: 14px;
   min-width: 0;
-  max-width: 100%;
+}
+.lift-inspection-summary, .lift-inspection-acts-title {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+.lift-inspection-summary svg, .lift-inspection-acts-title svg {
+  color: var(--green);
+  flex-shrink: 0;
+}
+.lift-inspection-summary strong { display: block; font-size: 22px; margin-top: 4px; }
+.lift-inspection-acts-title h3 { margin: 0; font-size: 17px; }
+.lift-inspection-empty { padding-left: 34px; }
+.lift-inspection-edit { width: 100%; min-height: 44px; }
+.lift-inspection-form { display: grid; gap: 12px; }
+.lift-inspection-form input { width: 100%; min-width: 0; max-width: 100%; }
+.lift-inspection-panel .list-row a { min-width: 0; overflow-wrap: anywhere; }
+
+@media (max-width: 860px) {
+  .lift-inspection-overlay .dialog > header {
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr) 44px;
+    gap: 4px;
+  }
+  .lift-inspection-overlay .dialog > header h2 {
+    font-size: min(1.045rem, 5vw);
+    text-align: center;
+    white-space: nowrap;
+  }
+  .lift-inspection-overlay .dialog-back { max-width: none; justify-content: center; padding-inline: 0; }
+  .lift-inspection-overlay .dialog-back span { display: none; }
 }
