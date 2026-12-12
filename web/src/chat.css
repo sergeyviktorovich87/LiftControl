@@ -64,7 +64,7 @@
 .chat-shell .messenger-compose { padding: 10px 20px max(10px,env(safe-area-inset-bottom)); }
 .chat-shell .messenger-input-row { align-items: center; }
 .chat-shell .messenger-input-row textarea { background: var(--soft); }
-.chat-shell .messenger-send { color: var(--surface); background: var(--chat-accent); }
+.chat-shell .messenger-send { color: var(--ui-surface-base,var(--surface)); background: var(--chat-accent); }
 .chat-shell .messenger-attach:focus-within { outline: 2px solid var(--chat-accent); border-radius: 8px; }
 .chat-shell .messenger-attach input { height: 100%; }
 .chat-shell .pending { max-width: 78%; }
