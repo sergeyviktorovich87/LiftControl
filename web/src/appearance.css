@@ -22,12 +22,10 @@ html[data-contrast=true] .badge{font-weight:700}html[data-contrast=true] .ticket
 @media(max-width:760px){.topbar{height:auto;min-height:65px;flex-wrap:wrap;padding-top:8px;padding-bottom:8px}.topbar-organization{max-width:calc(100% - 100px);overflow-wrap:anywhere;white-space:normal;flex:1;font-size:15px}.appearance-controls{padding:16px;gap:20px}.appearance-grid{gap:18px}.appearance-preview-body{grid-template-columns:minmax(0,1fr)}.appearance-modes button,.appearance-density button{font-size:12px}.settings-content .appearance-controls .field{font-size:14px}.appearance-actions .primary{flex:1}}
 @media(max-width:440px){.appearance-modes,.appearance-density{flex-wrap:wrap}.appearance-modes button{flex-basis:40%}.appearance-density button{flex-basis:100%}}
 
-.home-shell,
 .appearance-preview-body {
   position: relative;
   isolation: isolate;
 }
-.home-shell { min-height: 100dvh }
 .wallpaper-backdrop {
   position: absolute;
   inset: 0;
@@ -38,38 +36,75 @@ html[data-contrast=true] .badge{font-weight:700}html[data-contrast=true] .ticket
   pointer-events: none;
   z-index: -1;
 }
-.home-shell > .wallpaper-backdrop {
+.workspace-wallpaper {
   position: fixed;
-  inset: 0 0 0 var(--wallpaper-sidebar, 260px);
-  width: calc(100% - var(--wallpaper-sidebar, 260px));
   height: 100dvh;
 }
-@media (max-width: 1200px) { .home-shell { --wallpaper-sidebar: 235px } }
-@media (max-width: 860px) { .home-shell { --wallpaper-sidebar: 0px } }
-
-.home-shell:has(> .wallpaper-backdrop),
+:where(#root):has(> .workspace-wallpaper) {
+  isolation: isolate;
+  --wallpaper-panel: color-mix(in srgb, var(--ui-surface-base) 36%, transparent);
+  --wallpaper-field: color-mix(in srgb, var(--ui-surface-base) 54%, transparent);
+  --bg: color-mix(in srgb, var(--ui-bg-base) 36%, transparent);
+  --surface: var(--wallpaper-field);
+  --soft: color-mix(in srgb, var(--ui-soft-base) 54%, transparent);
+}
+:where(#root:has(> .workspace-wallpaper)) .shell { min-height: 100dvh }
+:where(#root:has(> .workspace-wallpaper)) .sidebar {
+  background: color-mix(in srgb, var(--side) 94%, transparent);
+}
+:where(#root:has(> .workspace-wallpaper)) :is(.panel, .setting-row, .appearance-controls,
+  .doc-explorer, .parts-list, .object-house, .comm-projects, .mech-building) {
+  background-color: var(--wallpaper-panel);
+}
+:where(#root:has(> .workspace-wallpaper)) :is(.topbar, .messenger-header, .messenger-compose) {
+  backdrop-filter: blur(8px);
+}
+:where(#root:has(> .workspace-wallpaper)) .chat-shell :is(.messenger, .messenger-body) {
+  background-color: transparent;
+}
+:where(#root:has(> .workspace-wallpaper)) .chat-shell .own .messenger-bubble {
+  background-color: color-mix(in srgb, var(--pale) 72%, transparent);
+}
+:where(#root:has(> .workspace-wallpaper)) :is(.dialog, .messenger-dropdown, .doc-context,
+  .object-menu, .mech-row-menu, .address-picker-results) {
+  --surface: color-mix(in srgb, var(--ui-surface-base) 92%, transparent);
+  --soft: color-mix(in srgb, var(--ui-soft-base) 78%, transparent);
+}
+:where(#root:has(> .workspace-wallpaper)):has(> div:not([hidden]) > :is(.ticket-create, .ticket-detail-page)) > .shell main {
+  visibility: hidden;
+}
+:where(#root:has(> .workspace-wallpaper)) :is(.ticket-create, .ticket-detail-page) .overlay {
+  background: transparent;
+  backdrop-filter: none;
+}
+:where(#root:has(> .workspace-wallpaper)) :is(.ticket-create, .ticket-detail-page) .dialog {
+  --surface: var(--wallpaper-field);
+  --soft: color-mix(in srgb, var(--ui-soft-base) 54%, transparent);
+}
+:where(#root:has(> .workspace-wallpaper)) :is(.address-picker-results, .messenger-dropdown,
+  .doc-context, .object-menu, .mech-row-menu) {
+  backdrop-filter: blur(8px);
+}
 .appearance-preview-body:has(> .wallpaper-backdrop) {
-  --wallpaper-panel: color-mix(in srgb, var(--surface) 36%, transparent);
   --wallpaper-field: color-mix(in srgb, var(--surface) 54%, transparent);
 }
-.home-shell:has(> .wallpaper-backdrop) :is(.daily-main, .home-list, .daily-condition, .duty-status, .assignment-banner) {
+:where(#root:has(> .workspace-wallpaper)) .home-shell :is(.daily-main, .home-list, .daily-condition, .duty-status, .assignment-banner) {
   background: var(--wallpaper-panel);
 }
-.home-shell:has(> .wallpaper-backdrop) :is(.topbar, .topbar-duty, .home-ticket, .daily-ticket, .home-condition-row,
+:where(#root:has(> .workspace-wallpaper)) .home-shell :is(.topbar-duty, .home-ticket, .daily-ticket, .home-condition-row,
   .home-workspace input, .home-workspace select, .home-workspace textarea,
   .home-filters button:not([aria-pressed=true]), .home-pagination button, .home-refresh),
 .appearance-preview-body:has(> .wallpaper-backdrop) .appearance-example {
   background: var(--wallpaper-field);
 }
-.home-shell:has(> .wallpaper-backdrop) .topbar { backdrop-filter: blur(8px) }
-.home-shell:has(> .wallpaper-backdrop) :is(.home-ticket:hover, .daily-ticket:hover, .home-condition-row:hover) {
-  background: color-mix(in srgb, var(--soft) 72%, transparent);
+:where(#root:has(> .workspace-wallpaper)) .home-shell :is(.home-ticket:hover, .daily-ticket:hover, .home-condition-row:hover) {
+  background: color-mix(in srgb, var(--ui-soft-base) 72%, transparent);
 }
-.home-shell:has(> .wallpaper-backdrop) :is(.home-ticket-critical, .home-alarms),
+:where(#root:has(> .workspace-wallpaper)) .home-shell :is(.home-ticket-critical, .home-alarms),
 .appearance-preview-body:has(> .wallpaper-backdrop) .appearance-example.urgent {
   background: color-mix(in srgb, var(--home-danger, #b52636) 8%, var(--wallpaper-field));
 }
-.home-shell:has(> .wallpaper-backdrop) :is(.home-ticket-critical:hover) {
+:where(#root:has(> .workspace-wallpaper)) .home-shell :is(.home-ticket-critical:hover) {
   background: color-mix(in srgb, var(--home-danger, #b52636) 12%, var(--wallpaper-field));
 }
 .appearance-preview-body:has(.wallpaper-backdrop) { padding-bottom: 70px }

@@ -49,11 +49,12 @@ async function readCustomWallpaper(file) {
   }
 }
 
-export function WallpaperBackdrop({value}) {
+export function WallpaperBackdrop({value, workspace = false}) {
   const src = value.wallpaper === 'custom' ? value.customWallpaper
     : wallpapers.find(item => item.id === value.wallpaper)?.src;
   if (!src || value.wallpaperTransparency === 100) return null;
-  return <img className="wallpaper-backdrop" alt="" aria-hidden="true" src={src}
+  return <img className={workspace ? "wallpaper-backdrop workspace-wallpaper" : "wallpaper-backdrop"}
+    alt="" aria-hidden="true" src={src}
     style={{opacity: (100 - value.wallpaperTransparency) / 100}} />;
 }
 
