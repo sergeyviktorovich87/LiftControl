@@ -377,6 +377,7 @@ class ChatSerializer(serializers.ModelSerializer):
         return self._receipts.get(obj.pk, {'total': 0, 'delivered': 0, 'read': 0})
 
     author_name = serializers.SerializerMethodField()
+    author_avatar_url = serializers.SerializerMethodField()
     attachments = serializers.SerializerMethodField()
     linked_ticket = serializers.PrimaryKeyRelatedField(queryset=Ticket.objects.all(), required=False, allow_null=True)
     linked_part = serializers.PrimaryKeyRelatedField(queryset=PartRequest.objects.all(), required=False, allow_null=True)
@@ -388,6 +389,13 @@ class ChatSerializer(serializers.ModelSerializer):
 
     def get_author_name(self, obj):
         return (obj.author.get_full_name() or obj.author.username) if obj.author else 'Удалённый пользователь'
+
+    def get_author_avatar_url(self, obj):
+        from .avatars import member_avatar_urls
+        if not hasattr(self, '_author_avatars'):
+            rows = self.instance if isinstance(self.instance, (list, tuple)) or hasattr(self.instance, 'all') else [obj]
+            self._author_avatars = member_avatar_urls(obj.organization_id, {row.author_id for row in rows})
+        return self._author_avatars.get(obj.author_id)
 
     def get_reference(self, obj):
         if obj.linked_ticket_id and obj.linked_ticket and obj.linked_ticket.organization_id == obj.organization_id:
@@ -418,7 +426,7 @@ class ChatSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = ChatMessage
-        fields = ['id', 'client_id', 'receipt', 'body', 'author', 'author_name', 'created_at', 'attachments',
+        fields = ['id', 'client_id', 'receipt', 'body', 'author', 'author_name', 'author_avatar_url', 'created_at', 'attachments',
                   'linked_ticket', 'linked_part', 'reference', 'reply_to', 'reply', 'pinned']
         read_only_fields = ['id', 'author', 'created_at', 'pinned']
 

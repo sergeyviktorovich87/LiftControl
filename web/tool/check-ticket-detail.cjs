@@ -21,7 +21,8 @@ const origin=process.env.TICKET_ORIGIN||'http://127.0.0.1:5173';
    else if(path==='elevators/')value=[{id:10,building:1,active:true,factory_number:'AM-2041',entrance:'2'},{id:20,building:2,active:true,factory_number:'OTHER'}];
    else if(path==='technicians/')value=[{id:1,full_name:'Владимир Шатравка',active:true,can_receive_tasks:true},{id:2,full_name:'Иван Кантемиров',active:true,can_receive_tasks:true}];
    else if(path==='tickets/')value=[flags()];
-   else if(path==='tickets/248/')value=flags();
+   else if(path==='tickets/248/')value={...flags(),assignee_avatar_url:'/api/staff/1/avatar/?organization=1&v=fixture'};
+   else if(path==='staff/1/avatar/'){await route.fulfill({contentType:'image/png',body:png});return;}
    else if(path==='tickets/248/history/')value=log;
    else if(path==='media/')value={results:media,count:media.length,next:null};
    else if(path==='tickets/248/comment/'){log.comments.push({id:9,author:'Владимир',author_id:1,body:body.body,created_at:'2026-11-27T00:29:00Z'});value={ok:true};}
@@ -40,6 +41,9 @@ const origin=process.env.TICKET_ORIGIN||'http://127.0.0.1:5173';
    await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(value)});
   });
   await page.goto(origin+'/#tickets');await page.locator('.tickets-history-list .home-ticket').click();const dialog=page.getByRole('dialog',{name:'Заявка #248',exact:true});await dialog.getByRole('heading',{name:ticket.title,exact:true}).waitFor();
+  await dialog.locator('.ticket-assignee img').waitFor();
+  await page.setViewportSize({width:390,height:915});
+  await dialog.locator('.ticket-mobile-assignee img').waitFor();
   assert.equal(await dialog.getByLabel('Выполненные работы',{exact:true}).count(),0,'No initial result form');assert.equal(await dialog.getByLabel('Обязательная причина',{exact:true}).count(),0,'No initial cancellation form');
   assert((await dialog.locator('.ticket-timeline-row').first().innerText()).includes('На месте. Проверяю'));assert.equal(await dialog.locator('.ticket-timeline-row').count(),3,'Comments and events are one timeline without duplicate comment markers');
   const layout=async label=>{const outside=await page.locator('.ticket-detail-page').evaluate(root=>[...root.querySelectorAll('button,input,select,textarea')].filter(e=>e.getClientRects().length).filter(e=>{const r=e.getBoundingClientRect();return r.left< -1||r.right>innerWidth+1;}).map(e=>e.textContent||e.getAttribute('aria-label')));assert.deepEqual(outside,[],label);};

@@ -4,10 +4,11 @@ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42
 try{for(const role of ['ADMIN','ADJUSTER']){
  const context=await browser.newContext({viewport:{width:1440,height:1000},locale:'ru-RU'});await context.addInitScript(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.__copiedChatText=text;}}}));
  const page=await context.newPage();current=page;const errors=[],posted=[],gets=[];page.on('pageerror',e=>errors.push(e.message));
- let rows=Array.from({length:35},(_,i)=>({id:i+1,body:'Проверка наладки: сообщение '+(i+1),author:i%3===0?1:2,author_name:i%3===0?'Алексей':'Александр Александрович Константинопольский',created_at:'2026-11-25T01:'+String(i).padStart(2,'0')+':00Z',receipt:{total:2,delivered:2,read:1},attachments:i===0?[{id:1,url:'/fixture.png',content_type:'image/png'}]:[]}));let failure=false;const operations=new Map();
+ let rows=Array.from({length:35},(_,i)=>({id:i+1,body:'Проверка наладки: сообщение '+(i+1),author:i%3===0?1:2,author_name:i%3===0?'Алексей':'Александр Александрович Константинопольский',author_avatar_url:i%3===0?null:'/api/commissioning/avatars/2/?organization=1&v=fixture',created_at:'2026-11-25T01:'+String(i).padStart(2,'0')+':00Z',receipt:{total:2,delivered:2,read:1},attachments:i===0?[{id:1,url:'/fixture.png',content_type:'image/png'}]:[]}));let failure=false;const operations=new Map();
  await page.route('**/fixture.png',r=>r.fulfill({contentType:'image/png',body:png}));
  await page.route('**/api/**',async route=>{const req=route.request(),path=new URL(req.url()).pathname.replace('/api/','');let value=[];
  if(req.method()==='GET')gets.push(path);
+ if(path==='commissioning/avatars/2/'){await route.fulfill({contentType:'image/png',body:png});return;}
  if(path==='me/')value={id:1,name:'Алексей',role,organization:'Очень длинное название организации Лифт Контроль',organization_id:1,organizations:[],timezone:'Asia/Chita',csrf:'commissioning-chat-fixture',can_manage:role==='ADMIN',can_manage_access:role==='ADMIN',can_commissioning:true,commissioning_only:role==='ADJUSTER',notification_counts_api:1,message_receipts_api:1,chat_design_api:1,can_export_chat:role==='ADMIN'};
  else if(path==='commissioning/chat/'&&req.method()==='POST'){
   const json=(req.headers()['content-type']||'').includes('application/json'),raw=req.postData()||'',body=json?req.postDataJSON():Object.fromEntries(['body','operation_id','expected_sender'].map(k=>[k,raw.match(new RegExp('name="'+k+'"\\r\\n\\r\\n([^\\r]*)'))?.[1]]));posted.push({path,body,photos:!json&&raw.includes('name="photos"'),wrongFiles:!json&&raw.includes('name="files"')});
@@ -21,6 +22,9 @@ try{for(const role of ['ADMIN','ADJUSTER']){
  await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(value)});
  });
  await page.goto('http://127.0.0.1:5173/#commissioning-chat');await page.getByRole('heading',{name:'Чат наладчиков',exact:true}).waitFor();await page.locator('.messenger-bubble').last().waitFor();
+ await page.locator('.messenger-row').filter({has:page.locator('#chat-message-2')}).locator('.messenger-initial img').waitFor();
+ assert.equal(await page.locator('.messenger-row').filter({has:page.locator('#chat-message-3')}).locator('.messenger-initial-space').count(),1,'One photo per series of messages from the same author');
+ assert.equal(await page.locator('.messenger-row').filter({has:page.locator('#chat-message-1')}).locator('.messenger-initial').count(),0,'Own messages have no avatar');
  assert.equal(await page.locator('.chat-shell .messenger').count(),1,'Commissioning chat must use the same page shell');assert.equal(await page.locator('.topbar:visible').count(),0);assert.equal(await page.locator('.page-footer:visible').count(),0);
  const layout=async label=>{const b=await page.locator('.messenger-compose').boundingBox(),viewport=page.viewportSize();assert(b&&Math.abs(b.y+b.height-viewport.height)<2,label+' composer at viewport bottom');assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),label+' horizontal overflow');assert(await page.evaluate(()=>document.documentElement.scrollHeight<=innerHeight+1),label+' outer page must not scroll');};
  for(const width of [2560,1440,1024,860,768,540,412,360,320]){await page.setViewportSize({width,height:915});await layout(role+' '+width);}
