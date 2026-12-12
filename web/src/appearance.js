@@ -1,5 +1,5 @@
 export const DEFAULT_APPEARANCE=Object.freeze({
- mode:'light',color:'#2563eb',font:'system',scale:130,density:'normal',contrast:false,
+ mode:'dark',color:'#2563eb',font:'system',scale:100,density:'normal',contrast:false,
  wallpaper:'city',wallpaperTransparency:75,customWallpaper:'',
 });
 export const FONT_FAMILIES={system:'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif',inter:'Inter, Arial, sans-serif',roboto:'Roboto, Arial, sans-serif',pt:'"PT Sans", Arial, sans-serif'};
@@ -33,8 +33,8 @@ export function readAppearance(user,storage){
  try{
   const saved=storage.getItem(appearanceKey(user));if(saved)return normalizeAppearance(JSON.parse(saved));
   const old=storage.getItem('liftcontrol-theme');
-  if(!old)return {...DEFAULT_APPEARANCE};
   const legacy={blue:'#28589d',green:'#2b6c33',purple:'#6e4199',graphite:'#475569'};
+  if(!Object.hasOwn(legacy,old)&&!['light','dark','auto'].includes(old))return {...DEFAULT_APPEARANCE};
   return normalizeAppearance({mode:old==='graphite'||old==='dark'?'dark':old==='auto'?'auto':'light',color:legacy[old]||DEFAULT_APPEARANCE.color});
  }catch{return {...DEFAULT_APPEARANCE};}
 }
