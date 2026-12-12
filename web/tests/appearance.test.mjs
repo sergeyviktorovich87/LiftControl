@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {normalizeAppearance,readAppearance,appearanceKey,appearanceVariables,contrastRatio,PALETTES} from '../src/appearance.js';
 test('untrusted stored preferences cannot inject CSS or exceed readable scale bounds',()=>{
  const value=normalizeAppearance({mode:'url(https://attacker)',color:'#fff;background:red',font:'url(https://attacker)',scale:10000,density:'tiny',contrast:'true'});
- assert.deepEqual(value,{mode:'light',color:'#237651',font:'system',scale:140,density:'normal',contrast:false});
+ assert.deepEqual(value,{mode:'light',color:'#237651',font:'system',scale:140,density:'normal',contrast:false,wallpaper:'none',wallpaperTransparency:88,customWallpaper:''});
  assert.equal(normalizeAppearance({scale:NaN}).scale,100);assert.equal(normalizeAppearance({scale:1}).scale,90);
 });
 test('preferences are separate for accounts and organizations and tolerate blocked storage',()=>{
@@ -24,4 +24,16 @@ test('custom colors retain readable buttons and links in light and dark modes',(
   assert(contrastRatio(vars['--green'],vars['--surface'])>=4.5);
  }
  assert.equal(appearanceVariables({mode:'auto'},true).colorScheme,'dark');
+});
+
+test('wallpapers accept preset names, constrained transparency and local JPEG data only',()=>{
+ const photo='data:image/jpeg;base64,/9j/2Q==';
+ const preset=normalizeAppearance({wallpaper:'river',wallpaperTransparency:0});
+ assert.equal(preset.wallpaper,'river');assert.equal(preset.wallpaperTransparency,75);
+ const custom=normalizeAppearance({wallpaper:'custom',customWallpaper:photo,wallpaperTransparency:200});
+ assert.equal(custom.wallpaper,'custom');assert.equal(custom.customWallpaper,photo);assert.equal(custom.wallpaperTransparency,100);
+ for(const src of ['https://example.com/image.jpg','data:image/svg+xml;base64,YQ==','data:image/jpeg;base64,'+'A'.repeat(550000)]){
+  const value=normalizeAppearance({wallpaper:'custom',customWallpaper:src});
+  assert.equal(value.wallpaper,'none');assert.equal(value.customWallpaper,'');
+ }
 });

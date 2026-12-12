@@ -1,9 +1,21 @@
-export const DEFAULT_APPEARANCE=Object.freeze({mode:'light',color:'#237651',font:'system',scale:100,density:'normal',contrast:false});
+export const DEFAULT_APPEARANCE=Object.freeze({mode:'light',color:'#237651',font:'system',scale:100,density:'normal',contrast:false,wallpaper:'none',wallpaperTransparency:88,customWallpaper:''});
 export const FONT_FAMILIES={system:'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif',inter:'Inter, Arial, sans-serif',roboto:'Roboto, Arial, sans-serif',pt:'"PT Sans", Arial, sans-serif'};
 export const PALETTES=[['#237651','Зелёный'],['#2563eb','Синий'],['#0f766e','Бирюзовый'],['#7c3aed','Фиолетовый'],['#475569','Графитовый'],['#b45309','Янтарный']];
+export const WALLPAPER_TRANSPARENCY_MIN = 75;
+export const MAX_WALLPAPER_DATA_LENGTH = 550_000;
+
 export function normalizeAppearance(input){
  const v=input&&typeof input==='object'&&!Array.isArray(input)?input:{};
- return {mode:['light','dark','auto'].includes(v.mode)?v.mode:'light',color:typeof v.color==='string'&&/^#[\da-f]{6}$/i.test(v.color)?v.color.toLowerCase():DEFAULT_APPEARANCE.color,font:Object.hasOwn(FONT_FAMILIES,v.font)?v.font:'system',scale:typeof v.scale==='number'&&Number.isFinite(v.scale)?Math.max(90,Math.min(140,Math.round(v.scale))):100,density:['compact','normal','spacious'].includes(v.density)?v.density:'normal',contrast:v.contrast===true};
+ const customWallpaper = typeof v.customWallpaper === 'string'
+   && v.customWallpaper.length <= MAX_WALLPAPER_DATA_LENGTH
+   && /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(v.customWallpaper)
+     ? v.customWallpaper : '';
+ const wallpaper = ['river','city','deer'].includes(v.wallpaper) || v.wallpaper === 'custom' && customWallpaper
+   ? v.wallpaper : 'none';
+ const wallpaperTransparency = Number.isFinite(v.wallpaperTransparency)
+   ? Math.min(100, Math.max(WALLPAPER_TRANSPARENCY_MIN, Math.round(v.wallpaperTransparency)))
+   : DEFAULT_APPEARANCE.wallpaperTransparency;
+ return {mode:['light','dark','auto'].includes(v.mode)?v.mode:'light',color:typeof v.color==='string'&&/^#[\da-f]{6}$/i.test(v.color)?v.color.toLowerCase():DEFAULT_APPEARANCE.color,font:Object.hasOwn(FONT_FAMILIES,v.font)?v.font:'system',scale:typeof v.scale==='number'&&Number.isFinite(v.scale)?Math.max(90,Math.min(140,Math.round(v.scale))):100,density:['compact','normal','spacious'].includes(v.density)?v.density:'normal',contrast:v.contrast===true,wallpaper,wallpaperTransparency,customWallpaper};
 }
 export function appearanceKey(user){return user?.id&&user?.organization_id?`workspace.appearance.v1:${user.id}:${user.organization_id}`:null;}
 export function readAppearance(user,storage){

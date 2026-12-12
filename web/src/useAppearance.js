@@ -5,6 +5,7 @@ export default function useAppearance(user){
  const key=appearanceKey(user),[state,setState]=useState({key:null,value:readAppearance(null)});
  const read=()=>{try{return readAppearance(user,window.localStorage);}catch{return readAppearance(null);}};
  const value=state.key===key?state.value:read();
+ useEffect(()=>setState(previous=>previous.key===key?previous:{key,value}),[key]);
  useLayoutEffect(()=>{
   const preference=window.matchMedia('(prefers-color-scheme: dark)');
   const apply=()=>{const variables=appearanceVariables(value,preference.matches);document.documentElement.dataset.theme=variables.colorScheme;document.documentElement.dataset.density=value.density;document.documentElement.dataset.contrast=String(value.contrast);for(const [name,v] of Object.entries(variables))if(name.startsWith('--'))document.documentElement.style.setProperty(name,v);document.documentElement.style.colorScheme=variables.colorScheme;};
