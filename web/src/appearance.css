@@ -59,6 +59,10 @@ html[data-contrast=true] .badge{font-weight:700}html[data-contrast=true] .ticket
 :where(#root:has(> .workspace-wallpaper)) :is(.topbar, .messenger-header, .messenger-compose) {
   backdrop-filter: blur(8px);
 }
+:where(#root:has(> .workspace-wallpaper)) .messenger-header {
+  position: relative;
+  z-index: 1;
+}
 :where(#root:has(> .workspace-wallpaper)) .chat-shell :is(.messenger, .messenger-body) {
   background-color: transparent;
 }
