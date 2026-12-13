@@ -33,9 +33,14 @@ async def verify(company, sessions, ticket):
                 card=page.get_by_role('dialog',name='Карточка лифта',exact=True)
                 await expect(card).to_be_visible()
                 await expect(card.get_by_role('heading',name='Подъезд 2',exact=True)).to_be_visible()
-                assert await card.locator('.lift-menu-row').count()==5
-                assert await card.locator('.tabs').count()==0
+                await expect(card.locator('.lift-menu-row')).to_have_count(6)
+                await expect(card.locator('.tabs')).to_have_count(0)
                 await page.screenshot(path=f'/tmp/lift-card-{engine_name}-{width}.png')
+                await card.get_by_role('button',name='Установленные запчасти Расходы по заявкам',exact=True).click()
+                warehouse=page.get_by_role('dialog',name='Установленные запчасти',exact=True)
+                await expect(warehouse.get_by_text('Движений пока нет.',exact=True)).to_be_visible()
+                await page.evaluate('history.back()')
+                await expect(card).to_be_visible()
                 await card.get_by_role('button',name='Документы Акты, паспорт и инструкции',exact=True).click()
                 documents=page.get_by_role('dialog',name='Документы',exact=True)
                 await documents.get_by_role('button',name='Паспорт и инструкции',exact=False).click()
