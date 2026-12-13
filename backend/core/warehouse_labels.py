@@ -35,6 +35,8 @@ def label_pdf(item, organization_name):
     renderPDF.draw(qr, canvas, center - qr_size / 2, top - 48 * mm)
     caption(organization_name, 51, 8)
     caption(str(item.code), 55, 6)
+    canvas.setLineWidth(0.5)
+    canvas.rect(center - 30 * mm, top - 59 * mm, 60 * mm, 64 * mm)
     canvas.showPage()
     canvas.save()
     buffer.seek(0)

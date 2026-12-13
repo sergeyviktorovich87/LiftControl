@@ -30,6 +30,7 @@
 .warehouse-inline .field{flex:1;min-width:180px}
 .warehouse-inline{align-items:end}
 .warehouse-label{width:min(100%,320px);height:auto;justify-self:center}
+.warehouse-print-frame{position:fixed;left:-10000px;top:0;width:1px;height:1px;border:0;pointer-events:none}
 .warehouse-part-photo{width:min(100%,240px);max-height:180px;object-fit:contain;object-position:left;border-radius:8px}
 .warehouse-context h3{margin:0}
 @media(max-width:680px){

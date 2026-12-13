@@ -97,7 +97,52 @@ function ItemEditor({item,request,onClose,onDone}) {
   </Dialog>;
 }
 
-function LabelDialog({item,organization,organizationId,onClose}) {
+const labelPrintDocument=`<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QR-наклейка</title>
+  <style>
+    @page { size: A4 portrait; margin: 0 }
+    html, body { margin: 0; min-height: 0; background: white }
+    body { padding: 8mm }
+    img { display: block; width: 60mm; height: auto; break-inside: avoid }
+  </style>
+</head>
+<body><img alt="QR-наклейка"></body>
+</html>`;
+
+function LabelPrint({url,onError}) {
+  const frame=useRef(null);
+  const [ready,setReady]=useState(false);
+  const prepare=async()=>{
+    const image=frame.current?.contentDocument?.querySelector('img');
+    if(!image)return;
+    image.src=url;
+    try{
+      await image.decode();
+      setReady(true);
+    }catch{onError('Не удалось подготовить этикетку к печати. Можно скачать PNG.');}
+  };
+  const print=()=>{
+    try{
+      const paper=frame.current.contentWindow;
+      paper.focus();
+      paper.print();
+      record('warehouse_label','print','requested');
+    }catch{
+      onError('Системное окно печати недоступно. Можно скачать PNG.');
+    }
+  };
+  return <>
+    <iframe ref={frame} className="warehouse-print-frame" title="Этикетка для печати"
+      tabIndex={-1} aria-hidden="true" srcDoc={labelPrintDocument} onLoad={prepare}/>
+    <button type="button" className="primary" disabled={!ready} onClick={print}><Printer size={17}/>Печать</button>
+  </>;
+}
+
+function LabelDialog({item,organization,onClose}) {
   const [label,setLabel]=useState(null), [error,setError]=useState('');
   useEffect(()=>{
     let active=true, url;
@@ -114,7 +159,6 @@ function LabelDialog({item,organization,organizationId,onClose}) {
     };
   },[item,organization]);
   const canShare=label&&navigator.canShare?.({files:[label.file]});
-  const pdfUrl='/api/'+path(item.code)+'label.pdf?organization='+organizationId;
   const share=async()=>{
     try{await navigator.share({files:[label.file]});}
     catch(problem){if(problem.name!=='AbortError')setError('Не удалось отправить этикетку. Скачайте PNG.');}
@@ -124,11 +168,10 @@ function LabelDialog({item,organization,organizationId,onClose}) {
       {label?<div className="warehouse-form">
         <img className="warehouse-label" src={label.url} alt={alt}/>
         <div className="warehouse-actions">
-          <a className="button primary" href={pdfUrl} target="_blank" rel="noopener" onClick={()=>record('warehouse_label','print_pdf','opened')}><Printer size={17}/>Печать</a>
+          <LabelPrint key={label.url} url={label.url} onError={setError}/>
           {canShare&&<button type="button" onClick={share}><Share2 size={17}/>Поделиться PNG</button>}
           <a className="button" href={label.url} download={label.file.name}>Скачать PNG</a>
         </div>
-        <small>В открывшемся PDF выберите «Печать».</small>
       </div>:!error&&<p role="status">Готовим наклейку…</p>}
       {error&&<p className="error" role="alert">{error}</p>}
     </Dialog>;
@@ -242,7 +285,7 @@ function StockCard({item,access,people,requests,user,request,onClose,onChanged,o
     </Dialog>
     {operation&&<Operation {...operation} {...{item,requests,request}} people={operation.kind==='transfer'?access.transfer_targets:people} onClose={()=>setOperation(null)} onDone={row=>{setOperation(null);onChanged(row);}}/>}
     {edit&&<ItemEditor {...{item,request}} onClose={()=>setEdit(false)} onDone={row=>{setEdit(false);onChanged(row);}}/>}
-    {label&&<LabelDialog item={item} organization={user.organization} organizationId={user.organization_id} onClose={()=>setLabel(false)}/>}
+    {label&&<LabelDialog item={item} organization={user.organization} onClose={()=>setLabel(false)}/>}
     {confirmDelete&&<DeleteStockCard {...{item,request,onDeleted}} onClose={()=>setConfirmDelete(false)}/>}
   </>;
 }
