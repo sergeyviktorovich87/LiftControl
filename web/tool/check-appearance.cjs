@@ -3,14 +3,17 @@ const assert=require('node:assert/strict');
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.SETTINGS_CHROME_EXECUTABLE||'/usr/bin/chromium',args:['--no-sandbox']});let page;
  try{
-  const context=await browser.newContext({viewport:{width:390,height:844},locale:'ru-RU',hasTouch:true});
+  const context=await browser.newContext({viewport:{width:390,height:844},locale:'ru-RU',hasTouch:true,
+   userAgent:'Mozilla/5.0 (Linux; Android 17) Chrome/150.0.0.0 Mobile Safari/537.36'});
   await context.addInitScript(()=>{
    window.testOrientationRequests=[];
+   window.testOrientationType='portrait-primary';
+   Object.defineProperty(window.screen.orientation,'type',{get:()=>window.testOrientationType});
    Object.defineProperty(window.screen.orientation,'lock',{value:async mode=>window.testOrientationRequests.push(mode)});
    const matchMedia=window.matchMedia.bind(window);
    window.matchMedia=query=>{
     const result=matchMedia(query);
-    if(sessionStorage.getItem('test-fullscreen-pwa')&&query.includes('(display-mode: fullscreen)')){
+    if(sessionStorage.getItem('test-pwa-mode')&&query.includes('(display-mode: '+sessionStorage.getItem('test-pwa-mode')+')')){
      Object.defineProperty(result,'matches',{value:true});
     }
     return result;
@@ -49,7 +52,23 @@ const assert=require('node:assert/strict');
   };
   await checkDefaults();
   assert.deepEqual(await page.evaluate(()=>window.testOrientationRequests),[],'A regular tab keeps browser orientation');
-  await page.evaluate(()=>sessionStorage.setItem('test-fullscreen-pwa','1'));
+  await appearance().getByRole('button',{name:'Открыть на весь экран',exact:true}).click();
+  await page.waitForFunction(()=>window.testOrientationRequests.at(-1)==='portrait-primary');
+  assert(await page.evaluate(()=>document.fullscreenElement===document.documentElement));
+  await page.evaluate(()=>sessionStorage.setItem('test-pwa-mode','standalone'));
+  await page.reload();
+  await appearance().waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.testOrientationRequests),[],'Old standalone shortcut needs user activation');
+  await appearance().locator('.appearance-identity').click();
+  await page.waitForFunction(()=>window.testOrientationRequests.at(-1)==='portrait-primary');
+  assert(await page.evaluate(()=>document.fullscreenElement===document.documentElement));
+  await appearance().getByText('Вертикальное положение зафиксировано.',{exact:true}).waitFor();
+  await page.evaluate(()=>{
+   window.testOrientationType='landscape-primary';
+   window.screen.orientation.dispatchEvent(new Event('change'));
+  });
+  await appearance().getByText('Устройство продолжает поворачивать экран.',{exact:false}).waitFor();
+  await page.evaluate(()=>sessionStorage.setItem('test-pwa-mode','fullscreen'));
   await page.reload();
   await page.waitForFunction(()=>window.testOrientationRequests.at(-1)==='portrait-primary');
   const orientation=appearance().getByRole('checkbox',{name:'Запретить поворот экрана'});
@@ -64,7 +83,7 @@ const assert=require('node:assert/strict');
   assert(await orientation.isChecked());
   await page.getByRole('button',{name:'Применить',exact:true}).click();
   await page.waitForFunction(()=>window.testOrientationRequests.at(-1)==='portrait-primary');
-  await page.evaluate(()=>sessionStorage.removeItem('test-fullscreen-pwa'));
+  await page.evaluate(()=>sessionStorage.removeItem('test-pwa-mode'));
   await page.reload();
   await checkDefaults();
   await appearance().getByRole('button',{name:'Светлая',exact:true}).click();

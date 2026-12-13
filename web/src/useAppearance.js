@@ -20,31 +20,6 @@ export default function useAppearance(user){
   };
   apply();preference.addEventListener('change',apply);return()=>preference.removeEventListener('change',apply);
  },[key,value.mode,value.color,value.font,value.scale,value.density,value.contrast]);
- useEffect(()=>{
-  const fullscreen=window.matchMedia('(display-mode: fullscreen)');
-  const standalone=window.matchMedia('(display-mode: standalone)');
-  const orientation=window.screen.orientation;
-  const mode=value.lockOrientation?'portrait-primary':'any';
-  let live=true,lastResult;
-  const log=result=>{
-   if(live&&result!==lastResult){lastResult=result;record('appearance','orientation',result);}
-  };
-  const apply=async()=>{
-   if(document.visibilityState!=='visible'||!(fullscreen.matches||standalone.matches||navigator.standalone===true))return;
-   if(typeof orientation?.lock!=='function'){log('unsupported');return;}
-   try{await orientation.lock(mode);log(mode);}catch(error){log(error?.name||'error');}
-  };
-  void apply();
-  for(const query of [fullscreen,standalone])query.addEventListener?.('change',apply);
-  window.addEventListener('pageshow',apply);
-  document.addEventListener('visibilitychange',apply);
-  return()=>{
-   live=false;
-   for(const query of [fullscreen,standalone])query.removeEventListener?.('change',apply);
-   window.removeEventListener('pageshow',apply);
-   document.removeEventListener('visibilitychange',apply);
-  };
- },[value.lockOrientation]);
  useEffect(()=>{const change=event=>{if(event.key===key||event.key===null)setState({key,value:read()});};window.addEventListener('storage',change);return()=>window.removeEventListener('storage',change);},[key]);
  const save=input=>{
   const next=normalizeAppearance(input);let persisted=false;

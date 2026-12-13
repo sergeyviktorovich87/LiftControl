@@ -2,7 +2,15 @@ import React,{useEffect,useState} from 'react';
 import {Check,Sun,Moon,Monitor,RotateCcw} from 'lucide-react';
 import WallpaperSettings, {WallpaperBackdrop} from './Wallpaper';
 import {DEFAULT_APPEARANCE,PALETTES,appearanceVariables} from './appearance';
-export default function AppearanceSettings({user,value,onSave,onNotice}){
+const orientationMessages={
+ pending:'Проверяем блокировку поворота.',
+ 'needs-fullscreen':'Для блокировки откройте приложение на весь экран.',
+ 'fullscreen-denied':'Браузер не открыл полноэкранный режим.',
+ ignored:'Устройство продолжает поворачивать экран. Отключите автоповорот в системной шторке.',
+ unavailable:'Блокировка на этом экране недоступна. Отключите автоповорот в системной шторке.',
+ locked:'Вертикальное положение зафиксировано.',
+};
+export default function AppearanceSettings({user,value,onSave,screenOrientation,onNotice}){
  const [draft,setDraft]=useState(value),[systemDark,setSystemDark]=useState(()=>window.matchMedia('(prefers-color-scheme: dark)').matches);
  const [wallpaperBusy,setWallpaperBusy]=useState(false);
  useEffect(()=>setDraft(value),[
@@ -24,7 +32,12 @@ export default function AppearanceSettings({user,value,onSave,onNotice}){
    <label className="appearance-contrast"><span>Повышенный контраст</span><input role="switch" type="checkbox" checked={draft.contrast} onChange={e=>set('contrast',e.target.checked)}/></label>
    <div>
     <label className="appearance-contrast"><span>Запретить поворот экрана</span><input type="checkbox" checked={draft.lockOrientation} onChange={e=>set('lockOrientation',e.target.checked)} aria-describedby="appearance-orientation-help"/></label>
-    <small id="appearance-orientation-help">Для установленного приложения на устройствах с поддержкой блокировки.</small>
+    <small id="appearance-orientation-help" aria-live="polite">
+     {draft.lockOrientation!==value.lockOrientation?'Нажмите «Применить», чтобы сохранить изменение.':
+      orientationMessages[screenOrientation.status]||'Поворот управляется настройками устройства.'}
+    </small>
+    {draft.lockOrientation&&value.lockOrientation&&['needs-fullscreen','fullscreen-denied'].includes(screenOrientation.status)&&
+     <div><button type="button" onClick={screenOrientation.activate}>Открыть на весь экран</button></div>}
    </div>
    <WallpaperSettings draft={draft} setDraft={setDraft} busy={wallpaperBusy} onBusy={setWallpaperBusy}/>
    <div className="appearance-actions"><button className="primary" type="submit" disabled={wallpaperBusy}>Применить</button><button type="button" disabled={wallpaperBusy} onClick={()=>setDraft({...DEFAULT_APPEARANCE})}><RotateCcw size={16}/>Сбросить</button></div>
