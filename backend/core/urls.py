@@ -132,6 +132,7 @@ urlpatterns += [
     path("warehouse/movements/", warehouse.movements),
     path("warehouse/items/<uuid:code>/", warehouse.item_detail),
     path("warehouse/items/<uuid:code>/photo/", warehouse.photo),
+    path("warehouse/items/<uuid:code>/qr/", warehouse.create_qr),
     path("warehouse/items/<uuid:code>/label.pdf", warehouse.print_label),
     path("warehouse/items/<uuid:code>/operations/", warehouse.operate),
 ]

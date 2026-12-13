@@ -22,11 +22,12 @@ def download_label(browser, base, cookie, org, destination):
         page = context.new_page()
         page.goto(f'{base}/?organization={org}#parts')
         page.get_by_role('button',name=re.compile('Фотозавеса BLT')).click()
-        page.get_by_role('button',name='Создать QR-наклейку').click()
+        page.get_by_role('button',name='Создать QR',exact=True).click()
         label = page.get_by_role('dialog',name='QR-наклейка')
         print_link = label.get_by_role('link',name='Печать',exact=True)
         expect(print_link).to_be_visible()
-        pdf = page.request.get(urljoin(base,print_link.get_attribute('href')))
+        print_link_url = print_link.get_attribute('href')
+        pdf = page.request.get(urljoin(base,print_link_url))
         assert pdf.ok and pdf.headers['content-type'] == 'application/pdf'
         assert len(re.findall(rb'/Type\s*/Page\b',pdf.body())) == 1
         print('QR label: one A4 PDF page',flush=True)
@@ -35,6 +36,14 @@ def download_label(browser, base, cookie, org, destination):
         downloaded.value.save_as(destination)
         label.get_by_role('button',name='Закрыть',exact=True).click()
         card = page.get_by_role('dialog',name='Карточка запчасти')
+        await_qr = card.get_by_role('button',name='Посмотреть QR',exact=True)
+        expect(await_qr).to_be_visible()
+        expect(card.get_by_role('button',name='Удалить карточку')).to_be_disabled()
+        page.reload()
+        page.get_by_role('button',name=re.compile('Фотозавеса BLT')).click()
+        await_qr.click()
+        expect(label.get_by_role('link',name='Печать',exact=True)).to_have_attribute('href',print_link_url)
+        label.get_by_role('button',name='Закрыть',exact=True).click()
         card.get_by_label('Фото запчасти',exact=True).set_input_files({
             'name':'part.png', 'mimeType':'image/png', 'buffer':destination.read_bytes(),
         })
@@ -43,6 +52,17 @@ def download_label(browser, base, cookie, org, destination):
         thumbnail = page.locator('.warehouse-row .warehouse-icon img')
         expect(thumbnail).to_be_visible()
         page.wait_for_function("() => document.querySelector('.warehouse-row .warehouse-icon img')?.naturalWidth > 0")
+        empty_row = page.get_by_role('button',name=re.compile('Пустая карточка'))
+        empty_row.click()
+        card.get_by_role('button',name='Удалить карточку',exact=True).click()
+        deletion = page.get_by_role('dialog',name='Удалить карточку',exact=True)
+        deletion.get_by_role('button',name='Отмена',exact=True).click()
+        expect(card).to_be_visible()
+        card.get_by_role('button',name='Удалить карточку',exact=True).click()
+        deletion.get_by_role('button',name='Удалить карточку',exact=True).click()
+        expect(empty_row).to_have_count(0)
+        expect(card).to_have_count(0)
+        print('Admin: persisted QR, read-only print, archive confirmation and thumbnail passed',flush=True)
 
 
 def exercise(browser, base, cookie, org, qr, ticket, lift, recipient, width):
@@ -91,7 +111,8 @@ def exercise(browser, base, cookie, org, qr, ticket, lift, recipient, width):
             take.get_by_role('button',name='Взять',exact=True).click()
         assert taken.value.json()['item']['mine'] == 3
         expect(take).to_have_count(0)
-        expect(card.get_by_role('button',name='Создать QR-наклейку')).to_have_count(0)
+        expect(card.get_by_role('button',name='Посмотреть QR')).to_have_count(0)
+        expect(card.get_by_role('button',name='Удалить карточку')).to_have_count(0)
         card.get_by_role('button',name='Передать',exact=True).click()
         transfer = page.get_by_role('dialog',name='Передать механику',exact=True)
         transfer.get_by_role('combobox',name='Кому передать').select_option(str(recipient))
@@ -150,6 +171,7 @@ def main():
         ticket = Ticket.objects.create(organization=org,elevator=first,second_elevator=second,assigned_to=tech,
                                        title='Обрыв фотозавесы',status='IN_PROGRESS')
         WarehouseItem.objects.create(organization=org,name='Фотозавеса BLT',article='BLT-1',on_hand=8)
+        WarehouseItem.objects.create(organization=org,name='Пустая карточка',article='EMPTY-1')
         client = Client()
         client.force_login(user)
         qr = temp/'label.png'

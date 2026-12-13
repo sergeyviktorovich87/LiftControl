@@ -9,7 +9,7 @@ from django.test import TestCase, TransactionTestCase, skipUnlessDBFeature
 from rest_framework.test import APIClient
 
 from .models import (
-    Building, Elevator, Membership, Organization, PartRequest, Technician, Ticket,
+    AuditEvent, Building, Elevator, Membership, Organization, PartRequest, Technician, Ticket,
     WarehouseHolding, WarehouseItem, WarehouseMovement,
 )
 
@@ -79,6 +79,8 @@ class WarehouseTests(Fixtures, TestCase):
         path = self.url+'label.pdf'
         self.assertEqual(self.request(self.first,'get',path).status_code,403)
         self.assertEqual(self.request(self.director,'get',path).status_code,403)
+        self.assertEqual(self.request(self.owner,'get',path).status_code,404)
+        self.assertEqual(self.request(self.owner,'post',self.url+'qr/').status_code,200)
         response = self.request(self.owner,'get',path)
         self.assertEqual(response.status_code,200)
         self.assertEqual(response['Content-Type'],'application/pdf')
@@ -86,6 +88,53 @@ class WarehouseTests(Fixtures, TestCase):
         document = b''.join(response.streaming_content)
         self.assertEqual(len(re.findall(rb'/Type\s*/Page\b',document)),1)
         self.assertIn(b'/MediaBox [ 0 0 595.2756 841.8898 ]',document)
+
+    def test_qr_is_created_once_and_its_code_survives_card_edits(self):
+        path = self.url+'qr/'
+        self.assertFalse(self.request(self.owner,'get',self.url).json()['qr_created'])
+        self.assertEqual(self.request(self.first,'post',path).status_code,403)
+        self.assertEqual(self.request(self.owner,'post',path,organization=self.other).status_code,403)
+        for _ in range(2):
+            response = self.request(self.owner,'post',path)
+            self.assertEqual(response.status_code,200,response.content)
+            self.assertTrue(response.json()['qr_created'])
+            self.assertEqual(response.json()['code'],str(self.item.code))
+        updated = self.request(self.owner,'patch',self.url,{'name':'Конечник исправленный'})
+        self.assertTrue(updated.json()['qr_created'])
+        self.assertEqual(updated.json()['code'],str(self.item.code))
+        self.assertEqual(AuditEvent.objects.filter(action='warehouse.item.qr.create',
+                                                  object_id=str(self.item.pk)).count(),1)
+
+    def test_delete_requires_admin_and_zero_balance_and_preserves_history(self):
+        self.assertEqual(self.request(self.first,'delete',self.url).status_code,403)
+        self.assertEqual(self.request(self.director,'delete',self.url).status_code,403)
+        self.assertEqual(self.request(self.owner,'delete',self.url).status_code,409)
+        self.move(self.first,'take',quantity=7)
+        self.assertEqual(self.request(self.owner,'delete',self.url).status_code,409)
+        self.move(self.first,'return',quantity=7)
+        reserve = PartRequest.objects.create(organization=self.org,part='Конечник',requested_by=self.first,quantity=1)
+        self.move(self.owner,'reserve',request=reserve.pk)
+        self.assertEqual(self.request(self.owner,'delete',self.url).status_code,409)
+        self.move(self.owner,'release',request=reserve.pk)
+        self.item.refresh_from_db()
+        self.move(self.owner,'count',quantity=0,revision=self.item.revision,note='Нулевой фактический остаток')
+        self.assertEqual(self.request(self.owner,'post',self.url+'qr/').status_code,200)
+        for _ in range(2):
+            self.assertEqual(self.request(self.owner,'delete',self.url).status_code,204)
+        self.item.refresh_from_db()
+        self.assertIsNotNone(self.item.deleted_at)
+        self.assertEqual(AuditEvent.objects.filter(action='warehouse.item.delete',
+                                                  object_id=str(self.item.pk)).count(),1)
+        self.assertFalse(self.request(self.owner,'get','/api/warehouse/').json()['items'])
+        self.assertEqual(self.request(self.first,'get',self.url).status_code,404)
+        self.assertEqual(self.request(self.owner,'get',self.url+'label.pdf').status_code,404)
+        self.move(self.owner,'receive',404,quantity=1)
+        history = self.request(self.owner,'get','/api/warehouse/movements/').json()['results']
+        self.assertEqual([row['kind'] for row in history],['count','release','reserve','return','take'])
+        self.assertTrue(all(row['item']==self.item.pk for row in history))
+        replacement = self.request(self.owner,'post','/api/warehouse/',{'name':'Другой конечник','article':'KN-1'})
+        self.assertEqual(replacement.status_code,201,replacement.content)
+        self.assertNotEqual(replacement.json()['code'],str(self.item.code))
 
     def test_only_admin_changes_catalog_counts_and_request_statuses(self):
         for staff in (self.first, self.dispatcher, self.director):
@@ -184,3 +233,30 @@ class WarehouseConcurrencyTests(Fixtures, TransactionTestCase):
         self.assertEqual(sorted(result),[200,409])
         self.assertEqual(WarehouseHolding.objects.filter(quantity=1).count(),1)
         self.assertEqual(WarehouseMovement.objects.count(),1)
+
+    @skipUnlessDBFeature('has_select_for_update')
+    def test_receive_and_delete_serialize_for_an_empty_card(self):
+        self.item.on_hand = 0
+        self.item.save(update_fields=['on_hand'])
+        start = Barrier(2)
+
+        def send(method, url, data=None):
+            try:
+                start.wait(timeout=10)
+                return self.request(self.owner, method, url, data).status_code
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            delete = pool.submit(send, 'delete', self.url)
+            receive = pool.submit(send, 'post', self.url+'operations/',
+                                  {'token':str(uuid4()),'kind':'receive','quantity':1})
+            outcome = (delete.result(), receive.result())
+        self.item.refresh_from_db()
+        self.assertIn(outcome, [(204,404), (409,200)])
+        if self.item.deleted_at:
+            self.assertEqual(self.item.on_hand,0)
+            self.assertFalse(WarehouseMovement.objects.exists())
+        else:
+            self.assertEqual(self.item.on_hand,1)
+            self.assertEqual(WarehouseMovement.objects.count(),1)
