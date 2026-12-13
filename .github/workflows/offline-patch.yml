@@ -64,7 +64,7 @@ jobs:
             sudo apt-get update -qq -o Dir::Etc::sourcelist="sources.list.d/ubuntu.sources" -o Dir::Etc::sourceparts="-" -o APT::Get::List-Cleanup="0"
             sudo apt-get install -y --no-install-recommends fonts-dejavu-core
           fi
-          python -m pip download --no-deps --only-binary=:all: --dest /tmp/lc-wheels reportlab==4.4.9
+          python -m pip download --no-deps --only-binary=:all: --dest /tmp/lc-wheels reportlab==4.4.9 openpyxl==3.1.5 et-xmlfile==2.0.0 defusedxml==0.7.1
           version=$(awk -F "'" '/^VERSION = / { print $2 }' backend/core/updates.py)
           marker=$(cat deploy/offline/release-version.txt)
           if [[ "$GITHUB_REF" == 'refs/heads/main' && "$marker" != "$version" ]]; then

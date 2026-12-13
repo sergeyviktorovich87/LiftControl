@@ -5,7 +5,7 @@ umask 077
 [[ $EUID -eq 0 ]] || { echo 'Запустите: sudo bash update-panel.sh'; exit 1; }
 release_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 cd "$release_dir"
-for file in Dockerfile PATCH.sha256 SOURCE_COMMIT.txt VERSION.txt payload/requirements.txt compose.updates.yaml compose.media.yaml compose.uploads.yaml compose.fcm-updates.yaml compose.inspections.yaml copy-media.py backup-media.py compact-image.py retire-rollback-images.py check-workers.py liftcontrol-workers.service liftcontrol-workers.timer; do
+for file in Dockerfile PATCH.sha256 SOURCE_COMMIT.txt VERSION.txt payload/requirements.txt compose.updates.yaml compose.media.yaml compose.uploads.yaml compose.fcm-updates.yaml compose.inspections.yaml compose.backups.yaml copy-media.py backup-media.py liftcontrol-panel-backup.service liftcontrol-panel-backup.timer compact-image.py retire-rollback-images.py check-workers.py liftcontrol-workers.service liftcontrol-workers.timer; do
   test -s "$file" || { echo "Отсутствует $file"; exit 1; }
 done
 sha256sum --check --strict PATCH.sha256
@@ -15,7 +15,7 @@ exec 9>/opt/liftcontrol/.panel-update.lock
 flock -w 45 9 || { echo 'Обновление или проверка служб уже выполняется.'; exit 1; }
 base=(docker compose -f compose.yaml -f compose.api.yaml -f compose.v04.yaml)
 test -s compose.v06.yaml || { echo 'Сначала нужна установленная версия 0.6.'; exit 1; }
-for overlay in compose.v05.yaml compose.v06.yaml compose.push.yaml compose.public.yaml compose.updates.yaml compose.fcm.yaml compose.fcm-updates.yaml compose.media.yaml compose.uploads.yaml compose.inspections.yaml; do
+for overlay in compose.v05.yaml compose.v06.yaml compose.push.yaml compose.public.yaml compose.updates.yaml compose.fcm.yaml compose.fcm-updates.yaml compose.media.yaml compose.uploads.yaml compose.inspections.yaml compose.backups.yaml; do
   [[ ! -s "$overlay" ]] || base+=(-f "$overlay")
 done
 "${base[@]}" config -q
@@ -63,6 +63,7 @@ stopped=0
 created_updates=0
 created_media=0
 created_uploads=0
+created_backups=0
 updated_fcm=0
 remove_preparation_images() {
   local tag
@@ -78,6 +79,7 @@ recover() {
     if [[ $created_updates -eq 1 ]]; then rm -f /opt/liftcontrol/compose.updates.yaml; fi
     if [[ $created_media -eq 1 ]]; then rm -f /opt/liftcontrol/compose.media.yaml; fi
     if [[ $created_uploads -eq 1 ]]; then rm -f /opt/liftcontrol/compose.uploads.yaml; fi
+    if [[ $created_backups -eq 1 ]]; then rm -f /opt/liftcontrol/compose.backups.yaml; fi
     if [[ $updated_fcm -eq 1 ]]; then
       rm -f /opt/liftcontrol/compose.fcm-updates.yaml
     fi
@@ -93,6 +95,12 @@ recover() {
 }
 trap recover EXIT
 install -d -o root -g root -m 0755 /opt/liftcontrol/updates
+install -d -o root -g 10001 -m 0750 /srv/liftcontrol-data/backups
+if [[ ! -s compose.backups.yaml ]]; then
+  install -o root -g root -m 0644 "$release_dir/compose.backups.yaml" compose.backups.yaml
+  created_backups=1
+  base+=(-f compose.backups.yaml)
+fi
 upload_owner=${SUDO_USER:-root}
 upload_group=$(id -gn "$upload_owner")
 install -d -o "$upload_owner" -g "$upload_group" -m 0755 /opt/liftcontrol/updates/android
@@ -210,7 +218,6 @@ ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA app GRANT USAGE, SELECT ON 
 SQL
 "${base[@]}" run --rm --no-deps -T --entrypoint python api manage.py migrate_media_vault | tee "$backup/media-migration.log"
 install -o root -g root -m 0700 "$release_dir/backup-media.py" /opt/liftcontrol/backup-media.py
-install -d -o root -g root -m 0700 /srv/liftcontrol-data/backups
 python3 /opt/liftcontrol/backup-media.py --after-update
 "${base[@]}" up -d --no-build --no-deps --force-recreate api
 healthy=0
@@ -285,8 +292,10 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 TIMER
+  install -o root -g root -m 0644 "$release_dir/liftcontrol-panel-backup.service" /etc/systemd/system/
+  install -o root -g root -m 0644 "$release_dir/liftcontrol-panel-backup.timer" /etc/systemd/system/
   systemctl daemon-reload
-  systemctl enable --now liftcontrol-media-backup.timer
+  systemctl enable --now liftcontrol-media-backup.timer liftcontrol-panel-backup.timer
   # Upgrade the already configured host updater without granting Docker/root to the web process.
   if [[ -f /etc/systemd/system/liftcontrol-github-update.timer ]]; then
     if ! bash "$release_dir/install-auto-update.sh" --preserve; then

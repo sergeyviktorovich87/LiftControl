@@ -15,6 +15,8 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import stat
+import time
 import tarfile
 import tempfile
 
@@ -76,20 +78,61 @@ def retire_local_archives(directory):
 
 
 
-def main():
-    os.umask(0o077)
-    parser=argparse.ArgumentParser();parser.add_argument('--verify');parser.add_argument('--after-update',action='store_true');options=parser.parse_args()
-    if options.verify:
-        print('BACKUP_VERIFIED',verify(options.verify));return
-    if os.geteuid()!=0:raise ValueError('Run with sudo')
-    root=Path('/opt/liftcontrol');media=Path('/srv/liftcontrol-data/media');backups=Path('/srv/liftcontrol-data/backups')
-    backups.mkdir(parents=True,exist_ok=True,mode=0o700)
+ROOT = Path('/opt/liftcontrol')
+MEDIA = Path('/srv/liftcontrol-data/media')
+BACKUPS = Path('/srv/liftcontrol-data/backups')
+REQUEST_REPORT = 'host-backup-request.json'
+ARCHIVE_REPORT = 'host-backup-archive.json'
+
+
+def compose_command(root):
+    command = ['docker', 'compose']
+    for name in ('compose.yaml', 'compose.api.yaml', 'compose.v04.yaml', 'compose.v05.yaml',
+                 'compose.v06.yaml', 'compose.push.yaml', 'compose.public.yaml', 'compose.updates.yaml',
+                 'compose.fcm.yaml', 'compose.fcm-updates.yaml', 'compose.media.yaml', 'compose.uploads.yaml',
+                 'compose.inspections.yaml', 'compose.backups.yaml'):
+        if (root / name).is_file():
+            command.extend(['-f', str(root / name)])
+    return command
+
+
+def report_dir(root):
+    directory = root / 'updates'
+    info = directory.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+        raise ValueError('UNSAFE_BACKUP_REPORT_DIRECTORY')
+    return directory
+
+
+def write_report(directory, name, value):
+    with tempfile.NamedTemporaryFile(mode='w', dir=directory, delete=False) as file:
+        temporary = Path(file.name)
+        try:
+            json.dump(value, file)
+            file.flush()
+            os.fsync(file.fileno())
+            os.fchmod(file.fileno(), 0o644)
+            os.replace(temporary, directory / name)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def create_backup(after_update=False):
+    root, media, backups = ROOT, MEDIA, BACKUPS
+    backups.mkdir(parents=True, exist_ok=True, mode=0o750)
+    if backups.is_symlink() or backups.stat().st_uid != 0:
+        raise ValueError('UNSAFE_BACKUP_DIRECTORY')
+    os.chown(backups, 0, 10001)
+    backups.chmod(0o750)
     # The installer already owns this lock while taking its first full backup.
-    lock=(root/'.panel-update.lock').open('a')
-    if not options.after_update:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-    command=['docker','compose']
-    for name in ('compose.yaml','compose.api.yaml','compose.v04.yaml','compose.v05.yaml','compose.v06.yaml','compose.push.yaml','compose.public.yaml','compose.updates.yaml','compose.fcm.yaml','compose.fcm-updates.yaml','compose.media.yaml','compose.uploads.yaml'):
-        if (root/name).is_file():command.extend(['-f',str(root/name)])
+    with (root / '.panel-update.lock').open('a') as lock:
+        if not after_update:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return backup_locked(root, media, backups)
+
+
+def backup_locked(root, media, backups):
+    command = compose_command(root)
     media_bytes=sum(p.stat().st_size for p in media.rglob('*') if p.is_file())
     database_bytes=int(subprocess.check_output(command+['exec','-T','db','psql','-U','postgres','-d','liftcontrol','-Atc','SELECT pg_database_size(current_database())'],cwd=root,text=True).strip())
     # Stop creating archives before they could consume the application's last
@@ -104,8 +147,15 @@ def main():
             subprocess.run(command+['exec','-T','db','pg_dump','-U','postgres','-d','liftcontrol','-Fc'],stdout=file,check=True,cwd=root)
         with database.open('rb') as file:
             subprocess.run(command+['exec','-T','db','pg_restore','--list'],stdin=file,stdout=subprocess.DEVNULL,check=True,cwd=root)
-        output=Path(temporary)/'backup.tar.gz';archive_files(database,media,output);os.replace(output,target)
-    config=Path('/opt/liftcontrol/backup-remote.txt')
+        output = Path(temporary) / 'backup.tar.gz'
+        archive_files(database, media, output)
+        os.chown(output, 0, 10001)
+        output.chmod(0o640)
+        os.replace(output, target)
+    write_report(report_dir(root), ARCHIVE_REPORT, {
+        'name': target.name, 'updated': int(time.time()), 'bytes': target.stat().st_size,
+    })
+    config=root/'backup-remote.txt'
     remote=config.read_text().strip() if config.exists() else ''
     if remote:
         if not re.fullmatch(r'[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+:/[A-Za-z0-9_./-]+',remote):raise ValueError('Invalid remote destination')
@@ -125,4 +175,64 @@ def main():
         print('LOCAL_BACKUP_RETENTION_FAILED',type(error).__name__,flush=True)
 
 
-if __name__=='__main__':main()
+def panel_tick():
+    directory = report_dir(ROOT)
+    with (ROOT / '.panel-backup.lock').open('a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        try:
+            last = json.loads((directory / REQUEST_REPORT).read_text())
+        except FileNotFoundError:
+            last = {'request_id': 0, 'state': 'idle'}
+        cursor = last['request_id']
+        state = 'failed' if last['state'] == 'running' else last['state']
+        result = subprocess.run(compose_command(ROOT) + [
+            'exec', '-T', 'api', 'python', 'manage.py', 'pending_system_backup', '--after', str(cursor),
+        ], cwd=ROOT, capture_output=True, text=True, timeout=30, check=True)
+        request_id = json.loads(result.stdout)
+        if request_id is None:
+            write_report(directory, REQUEST_REPORT, {'request_id': cursor, 'state': state, 'updated': int(time.time())})
+            return
+        if type(request_id) is not int or request_id <= cursor:
+            raise ValueError('INVALID_BACKUP_REQUEST')
+        with (ROOT / '.panel-update.lock').open('a') as backup_lock:
+            try:
+                fcntl.flock(backup_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                write_report(directory, REQUEST_REPORT, {'request_id': cursor, 'state': state,
+                                                         'updated': int(time.time())})
+                return
+            write_report(directory, REQUEST_REPORT, {'request_id': request_id, 'state': 'running',
+                                                     'updated': int(time.time())})
+            state = 'failed'
+            try:
+                create_backup(after_update=True)
+                state = 'completed'
+            finally:
+                write_report(directory, REQUEST_REPORT, {'request_id': request_id, 'state': state,
+                                                         'updated': int(time.time())})
+
+
+def main():
+    os.umask(0o077)
+    parser = argparse.ArgumentParser()
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--verify')
+    mode.add_argument('--after-update', action='store_true')
+    mode.add_argument('--panel', action='store_true')
+    options = parser.parse_args()
+    if options.verify:
+        print('BACKUP_VERIFIED', verify(options.verify))
+        return
+    if os.geteuid() != 0:
+        raise ValueError('Run with sudo')
+    if options.panel:
+        panel_tick()
+    else:
+        create_backup(options.after_update)
+
+
+if __name__ == '__main__':
+    main()

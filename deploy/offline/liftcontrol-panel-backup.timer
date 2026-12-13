@@ -1,0 +1,10 @@
+[Unit]
+Description=Read authorized LiftControl backup requests
+
+[Timer]
+OnBootSec=30s
+OnUnitInactiveSec=25s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

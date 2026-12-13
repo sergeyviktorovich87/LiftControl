@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {UserRound,Bell,Palette,Building2,Users,Smartphone,Activity,ChevronRight,ArrowLeft,Download,Copy,LogOut,ShieldCheck,House,CalendarDays} from 'lucide-react';
+import {UserRound,Bell,Palette,Building2,Users,Smartphone,Activity,ChevronRight,ArrowLeft,Download,Copy,LogOut,ShieldCheck,House,CalendarDays,Database} from 'lucide-react';
 import {PREVIEW,diagnosticEvents,download,record} from './api';
 import {roles} from './demo';
 import {version} from '../package.json';
@@ -14,6 +14,7 @@ import HomePreferences from './HomePreferences';
 import AppearanceSettings from './AppearanceSettings';
 import RoutingCalendar from './RoutingCalendar';
 import ProfileAvatar from './ProfileAvatar';
+import DataTools from './DataTools';
 
 const sections=[
  {id:'profile',title:'Профиль',description:'Ваша учётная запись и выход',icon:UserRound},
@@ -23,13 +24,15 @@ const sections=[
  {id:'work-schedule',title:'Рабочий график организации',description:'Рабочая неделя, исключения и назначение заявок',icon:CalendarDays,routing:true},
  {id:'organizations',title:'Организации',description:'Выбор компании и приглашения',icon:Building2},
  {id:'team',title:'Сотрудники и доступ',description:'Добавление сотрудников и права',icon:Users,manager:true},
+ {id:'data',title:'Данные и резервные копии',description:'Excel и полный архив',icon:Database,data:true},
  {id:'application',title:'Приложение и обновления',description:'PWA и обновление из GitHub',icon:Smartphone},
  {id:'diagnostics',title:'Диагностика',description:'Журнал для решения проблем',icon:Activity},
 ];
 function route(){return location.hash.startsWith('#settings/')?location.hash.slice('#settings/'.length).split('/')[0]:'';}
 export default function SettingsPage({user,data,onChanged,onAvatarChange,appearance,onAppearance,onNotice,onLogout,onPreviewRole}){
  const canConfigureRouting=!!(user.can_manage&&user.ticket_routing);
- const visible=sections.filter(section=>(!section.manager||user.can_manage_access)&&(!section.homeAdmin||user.can_configure_home===true)&&(!section.routing||canConfigureRouting));
+ const canUseData=!PREVIEW&&!!(user.can_manage_lift_documents||user.is_superuser);
+ const visible=sections.filter(section=>(!section.manager||user.can_manage_access)&&(!section.homeAdmin||user.can_configure_home===true)&&(!section.routing||canConfigureRouting)&&(!section.data||canUseData));
  const resolve=id=>visible.some(section=>section.id===id)?id:'profile';
  const [active,setActive]=useState(()=>resolve(route())),[detail,setDetail]=useState(()=>!!route());
  const [visited,setVisited]=useState(()=>new Set([resolve(route())]));
@@ -40,7 +43,7 @@ export default function SettingsPage({user,data,onChanged,onAvatarChange,appeara
   change();
   window.addEventListener('hashchange',change);window.addEventListener('popstate',change);
   return()=>{window.removeEventListener('hashchange',change);window.removeEventListener('popstate',change);};
- },[user.can_manage_access,user.can_configure_home,canConfigureRouting]);
+ },[user.can_manage_access,user.can_configure_home,canConfigureRouting,canUseData]);
  useEffect(()=>{
   if(initial.current){initial.current=false;return;}
   if(detail)heading.current?.focus({preventScroll:true});
@@ -78,6 +81,7 @@ export default function SettingsPage({user,data,onChanged,onAvatarChange,appeara
      {canConfigureRouting&&panel('work-schedule',<RoutingCalendar user={user} onSaved={()=>onChanged(true)}/>)}
      {panel('organizations',<OrganizationControls section="organizations" user={user} data={data} onChanged={onChanged}/>)}
      {user.can_manage_access&&panel('team',<><OrganizationControls section="team" user={user} data={data} onChanged={onChanged}/>{!PREVIEW&&user.is_superuser&&<div className="setting-row"><div><h2>Расширенное управление доступом</h2><p>Служебное управление учётными записями владельцем сервера.</p><a className="button" href="/admin/auth/user/"><ShieldCheck size={17}/>Управление доступом</a></div></div>}</>)}
+     {canUseData&&panel('data',<DataTools user={user} active={active==='data'} onChanged={onChanged}/>)}
      {panel('application',<><PwaControls user={user}/><UpdateControls user={user}/></>)}
      {panel('diagnostics',<div className="setting-row"><div><h2>Диагностические логи</h2><p>При проблеме скачайте журнал и передайте его для разбора. В журнале — до 200 событий текущего сеанса, без паролей, фотографий и текста сообщений.</p><div className="settings-diagnostic-info"><Activity size={20}/><span>{user.organization} · {version}<small>{PREVIEW?'Демонстрационный режим':'Веб-панель и PWA'}</small></span></div><div className="actions"><button onClick={()=>download('diagnostics.json',JSON.stringify({version,preview:PREVIEW,events:diagnosticEvents},null,2))}><Download size={17}/>Скачать</button><button onClick={copyLogs}><Copy size={17}/>Копировать</button></div></div></div>)}
     </div>

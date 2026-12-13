@@ -1,0 +1,35 @@
+.settings-data-tools { display: grid; gap: 14px; padding: 16px; min-width: 0; }
+.settings-data-card {
+ display: grid;
+ align-content: start;
+ min-width: 0;
+ gap: 14px;
+ padding: 16px;
+ border: 1px solid var(--line);
+ border-radius: 14px;
+ background: var(--surface);
+ overflow-wrap: anywhere;
+}
+.settings-data-card > header { display: flex; align-items: flex-start; gap: 11px; }
+.settings-data-card > header svg { flex: none; color: var(--green); }
+.settings-data-card h2 { margin: 0; font-size: 1rem; line-height: 1.3; }
+.settings-data-card p { margin: 0; color: var(--muted); line-height: 1.5; font-size: .875rem; }
+.settings-data-card header p { margin-top: 3px; }
+.settings-data-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.settings-data-actions > :is(button, a) { min-height: 44px; white-space: normal; text-align: center; }
+.settings-data-list { display: grid; gap: 7px; list-style: none; padding: 0; margin: 0; }
+.settings-data-list:empty { display: none; }
+.settings-data-list li, .settings-backup-last {
+ display: grid;
+ gap: 4px;
+ border: 1px solid var(--line);
+ border-radius: 11px;
+ padding: 10px 12px;
+}
+.settings-import-heading { display: grid; gap: 4px; }
+.settings-data-card small { color: var(--muted); }
+.settings-data-card .settings-data-alert { color: var(--text); border-inline-start: 3px solid #ca626c; padding-inline-start: 9px; }
+@media (max-width: 640px) {
+ .settings-data-tools { padding: 10px; }
+ .settings-data-actions > :is(button, a) { flex: 1 1 100%; }
+}
