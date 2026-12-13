@@ -47,6 +47,7 @@ def _font():
         if not font_path.is_file():
             raise RuntimeError('Cyrillic PDF font is not installed on the server')
         pdfmetrics.registerFont(TTFont(_FONT, str(font_path)))
+    return _FONT
 
 
 def _date(value, key):

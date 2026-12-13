@@ -125,6 +125,7 @@ jobs:
           python web/tests/browser_smoke.py
           LIFTCONTROL_TEST_WEBKIT=1 python web/tests/lift_navigation_browser.py
           LIFTCONTROL_TEST_WEBKIT=1 python web/tests/home_daily_browser.py
+          python web/tests/warehouse_browser.py
       - name: Retain bounded UI previews in the job log
         if: always()
         run: |

@@ -4,11 +4,11 @@ const origin=process.env.PARTS_TEST_ORIGIN||'http://127.0.0.1:5173';
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.PARTS_CHROME_EXECUTABLE||'/usr/bin/chromium',args:['--no-sandbox']});let activePage;
  try{
- for(const role of ['ADMIN','MECHANIC']){
+ for(const role of ['ADMIN','MECHANIC','DIRECTOR']){
   const admin=role==='ADMIN',context=await browser.newContext({viewport:{width:1440,height:1000},locale:'ru-RU'});
   if(!admin)await context.addInitScript(()=>Object.defineProperty(navigator,'standalone',{get:()=>true}));
   const page=await context.newPage();activePage=page;const errors=[],writes=[];page.on('pageerror',e=>errors.push(e.message));
-  const profile={id:1,name:'Сергей Александрович',role,organization:'Мегаполис',organization_id:1,organizations:[],timezone:'Asia/Chita',csrf:'parts-fixture',can_manage:admin,can_manage_access:admin,technician:admin?null:1,on_duty:!admin,can_create_ticket:true,duty_shift:{id:7,technician:1,technician_name:'Александр Александрович Константинопольский',start:'2026-11-25T00:00:00Z',end:'2099-11-26T00:00:00Z',acknowledged_at:'2026-11-25T00:03:00Z'}};
+  const profile={id:1,name:'Сергей Александрович',role,organization:'Мегаполис',organization_id:1,organizations:[],timezone:'Asia/Chita',csrf:'parts-fixture',can_manage:role!=='MECHANIC',can_manage_access:role!=='MECHANIC',can_manage_part_requests:admin,technician:admin?null:1,on_duty:!admin,can_create_ticket:true,duty_shift:{id:7,technician:1,technician_name:'Александр Александрович Константинопольский',start:'2026-11-25T00:00:00Z',end:'2099-11-26T00:00:00Z',acknowledged_at:'2026-11-25T00:03:00Z'}};
   let parts=[{id:84,part:'Фотозавеса универсальная',address:'Ленина, 12',elevator:1,elevator_label:'Лифт №1',quantity:1,author_name:'И. Кантемиров',requested_by:1,status:'NEW',notes:'24 В, универсальная',created_at:'2026-11-25T00:00:00Z',can_edit:true,photos:[{id:1,url:'/part-photo/1.png',name:'Маркировка'}]},
    {id:83,part:'Ролик замка двери',address:'50 лет Октября, 265',elevator:2,quantity:4,author_name:'С. Николаев',requested_by:2,status:'APPROVED',notes:'',created_at:'2026-11-24T23:00:00Z',can_edit:admin,photos:[]},
    {id:82,part:'Канат тяговый 8 мм',address:'Игнатьевское шоссе, 14',elevator:1,quantity:240,author_name:'В. Шатравка',requested_by:2,status:'ORDERED',notes:'',created_at:'2026-11-24T22:00:00Z',can_edit:false,photos:[]},
@@ -22,7 +22,7 @@ const origin=process.env.PARTS_TEST_ORIGIN||'http://127.0.0.1:5173';
    if(request.method()!=='GET')writes.push({path,body:request.postDataJSON()});
    if(path==='me/')value=profile;
    else if(path==='parts/'){
-    if(request.method()==='POST'){const part={...request.postDataJSON(),id:Math.max(99,...parts.map(part=>part.id))+1,requested_by:1,author_name:profile.name,address:request.postDataJSON().elevator?'Ленина, 12':'Без привязки к лифту',created_at:new Date().toISOString(),can_edit:true,photos:[]};parts=[part,...parts];value=part;}else value=parts;
+    if(request.method()==='POST'){const part={status:'NEW',...request.postDataJSON(),id:Math.max(99,...parts.map(part=>part.id))+1,requested_by:1,author_name:profile.name,address:request.postDataJSON().elevator?'Ленина, 12':'Без привязки к лифту',created_at:new Date().toISOString(),can_edit:true,photos:[]};parts=[part,...parts];value=part;}else value=parts;
    }else if(/^parts\/\d+\/$/.test(path)){
     const id=Number(path.split('/')[1]);if(request.method()==='PATCH')parts=parts.map(part=>part.id===id?{...part,...request.postDataJSON()}:part);value=parts.find(part=>part.id===id);
    }else if(path==='elevators/')value=[{id:1,building:1,entrance:'2',entrance_kind:'ENTRANCE',factory_number:'TEST-1',active:true},{id:2,building:1,entrance:'20',entrance_kind:'LIFT',factory_number:'TEST-2',active:true}];
@@ -64,18 +64,25 @@ const origin=process.env.PARTS_TEST_ORIGIN||'http://127.0.0.1:5173';
   await list.getByText('Фотозавеса универсальная',{exact:true}).click();
   let dialog=page.getByRole('dialog',{name:'Заявка на запчасть #84',exact:true});await dialog.waitFor();
   await dialog.getByRole('img',{name:'Маркировка',exact:true}).waitFor();
-  assert.equal(await dialog.getByLabel('Статус',{exact:true}).isDisabled(),!admin);
   if(admin){
+   assert.equal(await dialog.getByLabel('Статус',{exact:true}).isDisabled(),false);
    await dialog.getByLabel('Статус',{exact:true}).selectOption('ORDERED');await dialog.getByRole('button',{name:'Сохранить',exact:true}).click();await dialog.waitFor({state:'hidden'});
    assert(writes.some(write=>write.path==='parts/84/'&&write.body.status==='ORDERED'));
-  }else{await dialog.getByRole('button',{name:'Закрыть',exact:true}).click();}
+  }else{
+   assert.equal(await dialog.getByRole('combobox',{name:'Статус',exact:true}).count(),0);
+   await dialog.getByText('Новая',{exact:true}).waitFor();
+   await dialog.getByRole('button',{name:'Закрыть',exact:true}).click();
+  }
   await list.getByRole('button',{name:'Запросить запчасть',exact:true}).click();
   dialog=page.getByRole('dialog',{name:'Запросить запчасть',exact:true});await dialog.waitFor();
   await dialog.getByRole('checkbox',{name:/Привязать к лифту/}).check();
   await dialog.getByLabel('Адрес',{exact:true}).selectOption('1');await dialog.getByLabel('Лифт',{exact:true}).selectOption('1');
   await dialog.getByLabel('Нужная запчасть',{exact:true}).fill('Проверка компактного списка');await dialog.getByLabel('Количество',{exact:true}).fill('3');
   await dialog.getByRole('button',{name:'Сохранить',exact:true}).click();await dialog.waitFor({state:'hidden'});
-  await list.getByText('Проверка компактного списка',{exact:true}).waitFor();assert(writes.some(write=>write.path==='parts/'&&write.body.quantity===3));
+  await list.getByText('Проверка компактного списка',{exact:true}).waitFor();
+  const created=writes.find(write=>write.path==='parts/'&&write.body.quantity===3);
+  assert(created);
+  if(!admin)assert.equal(Object.hasOwn(created.body,'status'),false);
   await list.getByRole('button',{name:'Запросить запчасть',exact:true}).click();
   dialog=page.getByRole('dialog',{name:'Запросить запчасть',exact:true});
   assert.equal(await dialog.getByLabel('Адрес',{exact:true}).count(),0);

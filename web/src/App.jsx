@@ -9,6 +9,7 @@ import {useNotificationSignal} from './notificationSignal';
 import {usePushSubscription} from './pushSubscription';
 import Mechanics from './Mechanics';
 import Vacations from './Vacations';
+import Warehouse from './Warehouse';
 import PartsList from './PartsList';
 import HomeTickets from './HomeTickets';
 import TopbarDuty from './TopbarDuty';
@@ -255,7 +256,7 @@ export default function App(){
  const refreshAssignments=async()=>{const [technicians,elevators]=await Promise.all([api('technicians/'),api('elevators/')]);setData(current=>({...current,technicians,elevators}));};const q=search.toLocaleLowerCase('ru').trim();const matches=(...texts)=>!q||texts.some(t=>String(t||'').toLocaleLowerCase('ru').includes(q));
 
  const employee=id=>data.technicians.find(t=>t.id===Number(id))?.full_name||'Не назначен';const elevator=id=>data.elevators.find(e=>e.id===Number(id));
- const heading=nav.find(n=>n[0]===page)?.[1]||'Главная';
+ const heading=page==='parts'&&user?.warehouse_api?'Склад':nav.find(n=>n[0]===page)?.[1]||'Главная';
  if(!user&&loading)return <div className="boot"><ArrowUp/><h1>Рабочая панель</h1><p>Загрузка рабочего пространства…</p></div>;
  if(!user)return <div className="boot"><h1>Вход в рабочую панель</h1><p className="error">{error||'Нет доступа к организации.'}</p><a className="button primary" href="/login/">Войти</a><button onClick={load}>Повторить</button><section className="panel settings-panel"><OrganizationControls/></section></div>;
  return <><WallpaperBackdrop value={appearance} workspace/><PwaSwipeHint enabled={swipeMenu&&!menu&&!modal}/>{menu&&<MenuBackLayer onClose={()=>setMenu(false)}/>}<MediaViewer key={countScope}/><div className={'shade '+(menu?'open':'')} onClick={()=>setMenu(false)}/><Sidebar sidebarRef={sidebar} user={user} appearance={appearance} open={menu} settingsActive={page==='settings'}
@@ -268,7 +269,7 @@ export default function App(){
    )).map(([id,label,Icon])=>{
     const active=page===id||(id==='commissioning'&&page==='commissioning-chat');
     return <button type="button" className={active?'active':''} aria-current={active?'page':undefined}
-      key={id} onClick={()=>go(id)}><Icon size={19} aria-hidden="true"/><span>{label}</span><UnreadBadge count={sectionCount(id)}/></button>;
+      key={id} onClick={()=>go(id)}><Icon size={19} aria-hidden="true"/><span>{id==='parts'&&user.warehouse_api?'Склад':label}</span><UnreadBadge count={sectionCount(id)}/></button>;
    })}
   </div>)}
  </Sidebar>
@@ -288,7 +289,9 @@ export default function App(){
  {page==='vacations'&&user.vacation_api&&<Vacations key={user.organization_id} user={user}/>}
  {page==='duty'&&<Duty key={user.organization_id} data={data} user={user} onChanged={load}/>}
  {page==='tickets'&&<TicketsList key={user.organization_id} {...{data,user,search,setSearch}} canCreate={PREVIEW||user.can_create_ticket} onCreate={()=>open('tickets')} onOpen={item=>open('tickets',item)}/>}
- {page==='parts'&&<PartsList key={countScope} user={user} data={data} onCreate={()=>open('parts')} onOpen={part=>open('parts',part)} onRefresh={load} refreshing={loading}/>}
+ {page==='parts'&&(user.warehouse_api
+   ? <Warehouse key={countScope} user={user} data={data} onRequestsChanged={load} requests={<PartsList user={user} data={data} embedded onCreate={()=>open('parts')} onOpen={part=>open('parts',part)} onRefresh={load} refreshing={loading}/>}/>
+   : <PartsList key={countScope} user={user} data={data} onCreate={()=>open('parts')} onOpen={part=>open('parts',part)} onRefresh={load} refreshing={loading}/>)}
  {page==='chat'&&!user.commissioning_only&&<ChatMedia key={countScope} user={user} onBack={pageBack} onOpenMenu={swipeMenu?undefined:()=>setMenu(true)} menuButton={menuButton} drafts={chatDrafts.current} outbox={outbox} onRead={countsChanged} data={data} initialMessage={notificationTarget?.type==='chat'?notificationTarget.id:null} onMessageOpened={()=>setNotificationTarget(null)} initialReference={chatQuote} onReferenceChange={setChatQuote} onOpenReference={openReference}/>}
  {page==='tasks'&&<Tasks data={data} user={user} initialTask={notificationTarget?.type==='task'?notificationTarget.id:null} onTaskOpened={()=>setNotificationTarget(null)} onChanged={load} createRequested={taskCreateRequested} onCreateHandled={()=>setTaskCreateRequested(false)}/>}
  {page==='technicians'&&user.mechanics_api===1&&<Mechanics key={user.organization_id} user={user} data={data} onAdd={()=>{go('settings');location.hash='settings/team/add';}} onEdit={t=>open('technicians',t)} onArchive={t=>open('archive-technicians',t)} onOpenLift={lift=>open('lift',lift)} onChanged={refreshAssignments}/>}

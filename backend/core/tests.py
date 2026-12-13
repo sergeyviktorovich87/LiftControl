@@ -124,6 +124,8 @@ class OperationalTests(TestCase):
         self.client.force_authenticate(self.mechanic2)
         self.assertEqual(self.client.patch(url,{'part':'changed'},format='json').status_code,400)
         self.client.force_authenticate(self.director)
+        self.assertEqual(self.client.patch(url,{'status':'ORDERED'},format='json').status_code,400)
+        self.client.force_authenticate(self.admin)
         self.assertEqual(self.client.patch(url,{'status':'ORDERED'},format='json').status_code,200)
 
     def test_mechanic_cannot_assign_roles_or_modify_assets(self):

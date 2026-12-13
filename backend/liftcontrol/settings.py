@@ -160,3 +160,14 @@ LOGOUT_REDIRECT_URL = "/login/"
 SESSION_COOKIE_SAMESITE = "Lax"
 CSRF_COOKIE_SAMESITE = "Lax"
 
+
+
+# Record stock operations without logging label contents, photos or notes.
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'handlers': {'warehouse_console': {'class': 'logging.StreamHandler'}},
+    'loggers': {
+        'core.warehouse': {'handlers': ['warehouse_console'], 'level': 'INFO', 'propagate': False},
+    },
+}

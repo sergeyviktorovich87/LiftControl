@@ -986,3 +986,78 @@ class PlanningPushDelivery(models.Model):
     next_attempt_at = models.DateTimeField(default=timezone.now, db_index=True)
     class Meta:
         constraints = [models.UniqueConstraint(fields=['notification','subscription'], name='planning_push_once')]
+
+
+class WarehouseItem(models.Model):
+    organization = models.ForeignKey(Organization, on_delete=models.PROTECT)
+    code = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    name = models.CharField(max_length=180)
+    article = models.CharField(max_length=80)
+    compatibility = models.CharField(max_length=180, blank=True)
+    location = models.CharField(max_length=100, blank=True)
+    minimum = models.PositiveIntegerField(default=0)
+    on_hand = models.PositiveIntegerField(default=0)
+    reserved = models.PositiveIntegerField(default=0)
+    revision = models.PositiveIntegerField(default=0)
+    photo = models.ForeignKey(MediaAsset, null=True, blank=True, on_delete=models.PROTECT)
+
+    class Meta:
+        ordering = ['name', 'pk']
+        constraints = [
+            models.UniqueConstraint(fields=['organization', 'article'], name='warehouse_org_article_unique'),
+            models.CheckConstraint(condition=models.Q(reserved__lte=models.F('on_hand')),
+                                   name='warehouse_reserve_within_stock'),
+        ]
+
+
+class WarehouseHolding(models.Model):
+    item = models.ForeignKey(WarehouseItem, related_name='holdings', on_delete=models.PROTECT)
+    technician = models.ForeignKey(Technician, on_delete=models.PROTECT)
+    quantity = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['item', 'technician'], name='warehouse_item_technician_unique')]
+
+
+class WarehouseReservation(models.Model):
+    item = models.ForeignKey(WarehouseItem, on_delete=models.PROTECT)
+    request = models.OneToOneField(PartRequest, on_delete=models.PROTECT, related_name='warehouse_reservation')
+    technician = models.ForeignKey(Technician, on_delete=models.PROTECT)
+    quantity = models.PositiveSmallIntegerField()
+
+
+class WarehouseMovement(models.Model):
+    class Kind(models.TextChoices):
+        RECEIVE = 'receive', 'Приход'
+        TAKE = 'take', 'Самовыдача'
+        RETURN = 'return', 'Возврат'
+        ISSUE = 'issue', 'Выдача'
+        TRANSFER = 'transfer', 'Передача механику'
+        INSTALL = 'install', 'Установка'
+        COUNT = 'count', 'Инвентаризация'
+        RESERVE = 'reserve', 'Резерв'
+        RELEASE = 'release', 'Снят резерв'
+        CLAIM = 'claim', 'Выдача из резерва'
+
+    item = models.ForeignKey(WarehouseItem, on_delete=models.PROTECT, related_name='movements')
+    token = models.UUIDField(default=uuid.uuid4, editable=False)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True)
+    actor_name = models.CharField(max_length=300)
+    technician = models.ForeignKey(Technician, on_delete=models.PROTECT, null=True)
+    source_technician = models.ForeignKey(Technician, on_delete=models.PROTECT, null=True,
+                                          related_name='warehouse_transfers_out')
+    elevator = models.ForeignKey(Elevator, on_delete=models.PROTECT, null=True)
+    ticket_number = models.PositiveBigIntegerField(null=True)
+    request_number = models.PositiveBigIntegerField(null=True)
+    kind = models.CharField(max_length=12, choices=Kind.choices)
+    quantity = models.IntegerField()
+    warehouse_after = models.PositiveIntegerField()
+    reserved_after = models.PositiveIntegerField()
+    note = models.CharField(max_length=300, blank=True)
+    payload = models.JSONField(default=dict)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-pk']
+        constraints = [models.UniqueConstraint(fields=['item', 'token'], name='warehouse_movement_once')]
+        indexes = [models.Index(fields=['ticket_number', 'id'], name='warehouse_ticket_idx')]

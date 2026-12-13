@@ -2,7 +2,7 @@ from django.utils import timezone
 from rest_framework import serializers
 from .models import Building, Elevator, Maintenance, Technician, Ticket, DutyShift, PartRequest, ChatMessage, Document
 from .document_files import is_pdf_document, validate_document_upload
-from .access import org, manager, technician_id
+from .access import admin_user, org, manager, technician_id
 
 
 class TenantSerializer(serializers.ModelSerializer):
@@ -318,7 +318,7 @@ class PartSerializer(TenantSerializer):
 
     def get_can_edit(self, obj):
         user = self.context['request'].user
-        return (obj.status in ('NEW', 'APPROVED') and manager(user)) or (
+        return (obj.status in ('NEW', 'APPROVED') and admin_user(user)) or (
             obj.status == 'NEW' and obj.requested_by_id == user.pk)
 
     def get_photos(self, obj):
@@ -337,16 +337,21 @@ class PartSerializer(TenantSerializer):
     def validate(self, attrs):
         attrs = super().validate(attrs)
         user = self.context['request'].user
-        if not manager(user):
+        if not admin_user(user):
             if self.instance and (self.instance.requested_by_id != user.id or self.instance.status != 'NEW'):
                 raise serializers.ValidationError('Можно редактировать только свою новую заявку.')
             if 'status' in attrs and attrs['status'] != 'NEW':
-                raise serializers.ValidationError('Статус меняет руководитель или диспетчер.')
+                raise serializers.ValidationError('Статус запроса меняет администратор.')
         if attrs.get('quantity', 1) < 1:
             raise serializers.ValidationError({'quantity': 'Количество должно быть больше нуля.'})
         if self.instance:
             changed = any(k in attrs and attrs[k] != getattr(self.instance, k)
                           for k in ('elevator', 'part', 'quantity', 'notes'))
+            if hasattr(self.instance, 'warehouse_reservation'):
+                if attrs.get('status') == PartRequest.Status.ISSUED:
+                    raise serializers.ValidationError('Оформите выдачу резерва в разделе «Склад».')
+                if changed:
+                    raise serializers.ValidationError('Снимите резерв перед изменением запроса.')
             if changed and self.instance.status in ('ORDERED', 'RECEIVED', 'ISSUED'):
                 raise serializers.ValidationError('Заказ уже отправлен поставщику. Создайте отдельную корректировку.')
             if changed and self.instance.status == 'APPROVED':

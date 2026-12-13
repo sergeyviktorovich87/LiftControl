@@ -1,0 +1,194 @@
+"""Exercise the QR scanner and stock workflow against a disposable migrated backend."""
+import base64
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from urllib.parse import urljoin
+from urllib.request import urlopen
+
+from playwright.sync_api import expect, sync_playwright
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0,str(ROOT/'backend'))
+
+
+def download_label(browser, base, cookie, org, destination):
+    with browser.new_context(viewport={'width':390,'height':844},is_mobile=True,has_touch=True) as context:
+        context.add_cookies([{'name':'sessionid','value':cookie,'url':base}])
+        page = context.new_page()
+        page.goto(f'{base}/?organization={org}#parts')
+        page.get_by_role('button',name=re.compile('Фотозавеса BLT')).click()
+        page.get_by_role('button',name='Создать QR-наклейку').click()
+        label = page.get_by_role('dialog',name='QR-наклейка')
+        print_link = label.get_by_role('link',name='Печать',exact=True)
+        expect(print_link).to_be_visible()
+        pdf = page.request.get(urljoin(base,print_link.get_attribute('href')))
+        assert pdf.ok and pdf.headers['content-type'] == 'application/pdf'
+        assert len(re.findall(rb'/Type\s*/Page\b',pdf.body())) == 1
+        print('QR label: one A4 PDF page',flush=True)
+        with page.expect_download() as downloaded:
+            label.get_by_role('link',name='Скачать PNG').click()
+        downloaded.value.save_as(destination)
+        label.get_by_role('button',name='Закрыть',exact=True).click()
+        card = page.get_by_role('dialog',name='Карточка запчасти')
+        card.get_by_label('Фото запчасти',exact=True).set_input_files({
+            'name':'part.png', 'mimeType':'image/png', 'buffer':destination.read_bytes(),
+        })
+        expect(card.get_by_role('img',name='Фотозавеса BLT')).to_be_visible()
+        card.get_by_role('button',name='Закрыть',exact=True).click()
+        thumbnail = page.locator('.warehouse-row .warehouse-icon img')
+        expect(thumbnail).to_be_visible()
+        page.wait_for_function("() => document.querySelector('.warehouse-row .warehouse-icon img')?.naturalWidth > 0")
+
+
+def exercise(browser, base, cookie, org, qr, ticket, lift, recipient, width):
+    image_url = 'data:image/png;base64,' + base64.b64encode(qr.read_bytes()).decode('ascii')
+    with browser.new_context(viewport={'width':width,'height':844}) as context:
+        context.add_cookies([{'name':'sessionid','value':cookie,'url':base}])
+        if width < 500:
+            context.add_init_script(f'''
+              if (location.origin === {base!r}) {{
+                navigator.mediaDevices.getUserMedia = async () => {{
+                  const image = new Image();
+                  image.src = {image_url!r};
+                  await image.decode();
+                  const canvas = document.createElement('canvas');
+                  canvas.width = canvas.height = 640;
+                  const ctx = canvas.getContext('2d');
+                  const draw = () => {{
+                    ctx.fillStyle = 'white';
+                    ctx.fillRect(0,0,640,640);
+                    ctx.drawImage(image,100,100,440,440);
+                  }};
+                  draw();
+                  const stream = canvas.captureStream(10);
+                  const track = stream.getVideoTracks()[0];
+                  const timer = setInterval(draw,100);
+                  const stop = track.stop.bind(track);
+                  track.stop = () => {{ clearInterval(timer); stop(); }};
+                  return stream;
+                }};
+              }}
+            ''')
+        page = context.new_page()
+        page.goto(f'{base}/?organization={org}#parts')
+        expect(page.get_by_role('heading',name='Склад',exact=True)).to_be_visible()
+        page.get_by_role('button',name='Сканировать QR').click()
+        scanner = page.get_by_role('dialog',name='Сканировать QR')
+        if width >= 500:
+            scanner.get_by_label('Выбрать фото QR',exact=True).set_input_files(qr)
+        card = page.get_by_role('dialog',name='Карточка запчасти')
+        expect(card.get_by_role('heading',name='Фотозавеса BLT')).to_be_visible()
+        assert not page.evaluate('document.documentElement.scrollWidth > innerWidth')
+        card.get_by_role('button',name='Взять',exact=True).click()
+        take = page.get_by_role('dialog',name='Взять',exact=True)
+        take.get_by_role('spinbutton',name='Количество, шт.').fill('3')
+        with page.expect_response(lambda response: response.url.endswith('/operations/') and response.ok) as taken:
+            take.get_by_role('button',name='Взять',exact=True).click()
+        assert taken.value.json()['item']['mine'] == 3
+        expect(take).to_have_count(0)
+        expect(card.get_by_role('button',name='Создать QR-наклейку')).to_have_count(0)
+        card.get_by_role('button',name='Передать',exact=True).click()
+        transfer = page.get_by_role('dialog',name='Передать механику',exact=True)
+        transfer.get_by_role('combobox',name='Кому передать').select_option(str(recipient))
+        with page.expect_response(lambda response: response.url.endswith('/operations/') and response.ok) as sent:
+            transfer.get_by_role('button',name='Передать механику',exact=True).click()
+        assert sent.value.json()['item']['mine'] == 2
+        expect(transfer).to_have_count(0)
+        card.get_by_role('button',name='Вернуть',exact=True).click()
+        returned = page.get_by_role('dialog',name='Вернуть',exact=True)
+        with page.expect_response(lambda response: response.url.endswith('/operations/') and response.ok) as result:
+            returned.get_by_role('button',name='Вернуть',exact=True).click()
+        assert result.value.json()['item']['mine'] == 1
+        expect(returned).to_have_count(0)
+        card.get_by_role('button',name='Закрыть',exact=True).click()
+        expect(card).to_have_count(0)
+        page.get_by_role('button',name='У меня',exact=True).click()
+        expect(page.get_by_role('button',name='Фотозавеса BLT',exact=False)).to_be_visible()
+        page.goto(f'{base}/?organization={org}#tickets')
+        page.get_by_role('button',name=re.compile('Обрыв фотозавесы')).click()
+        page.get_by_role('button',name='Установить запчасть',exact=True).click()
+        page.get_by_role('dialog',name='Запчасти у меня',exact=True).get_by_role('button',name='Фотозавеса BLT').click()
+        install = page.get_by_role('dialog',name='Подтвердить установку',exact=True)
+        install.get_by_role('combobox',name='Лифт',exact=True).select_option(str(lift))
+        install.get_by_role('button',name='Подтвердить установку',exact=True).click()
+        expect(page.get_by_text('Установка сохранена в истории лифта.')).to_be_visible()
+        history = page.request.get(f'{base}/api/warehouse/movements/?ticket={ticket}&organization={org}')
+        assert history.ok and history.json()['results'][0]['elevator'] == lift
+        print(f'{width}px: QR, self-issue, transfer, return and multi-lift ticket passed')
+
+
+def main():
+    with tempfile.TemporaryDirectory(prefix='lc-stock-browser-') as name:
+        temp = Path(name)
+        os.environ.update({
+            'DJANGO_DEBUG':'True','DB_ENGINE':'sqlite','DJANGO_SQLITE_PATH':str(temp/'test.sqlite3'),
+            'DJANGO_MEDIA_ROOT':str(temp/'media'),'DJANGO_SETTINGS_MODULE':'liftcontrol.settings',
+        })
+        import django
+        django.setup()
+        from django.contrib.auth import get_user_model
+        from django.core.management import call_command
+        from django.test import Client
+        from core.models import Building, Elevator, Membership, Organization, Technician, Ticket, WarehouseItem
+
+        call_command('migrate',verbosity=0)
+        org = Organization.objects.create(name='Мегаполис')
+        user = get_user_model().objects.create_user('warehouse-browser-mechanic')
+        tech = Technician.objects.create(organization=org,full_name='Механик')
+        Membership.objects.create(user=user,organization=org,technician=tech,role='MECHANIC')
+        other_user = get_user_model().objects.create_user('warehouse-browser-recipient')
+        recipient = Technician.objects.create(organization=org,full_name='Коллега механика')
+        Membership.objects.create(user=other_user,organization=org,technician=recipient,role='MECHANIC')
+        building = Building.objects.create(organization=org,name='Дом',address='Амурская, 1')
+        first = Elevator.objects.create(organization=org,building=building,entrance='1 левый',factory_number='851')
+        second = Elevator.objects.create(organization=org,building=building,entrance='1 правый',factory_number='852')
+        ticket = Ticket.objects.create(organization=org,elevator=first,second_elevator=second,assigned_to=tech,
+                                       title='Обрыв фотозавесы',status='IN_PROGRESS')
+        WarehouseItem.objects.create(organization=org,name='Фотозавеса BLT',article='BLT-1',on_hand=8)
+        client = Client()
+        client.force_login(user)
+        qr = temp/'label.png'
+        owner = get_user_model().objects.create_user('warehouse-browser-owner')
+        Membership.objects.create(user=owner,organization=org,role='ADMIN')
+        admin = Client()
+        admin.force_login(owner)
+        address = '127.0.0.1:18087'
+        with (temp/'server.log').open('w+') as log:
+            server = subprocess.Popen([sys.executable,'manage.py','runserver',address,'--noreload'],
+                                      cwd=ROOT/'backend',env=os.environ,stdout=log,stderr=subprocess.STDOUT)
+            try:
+                for _ in range(60):
+                    try:
+                        with urlopen(f'http://{address}/login/',timeout=0.25):
+                            break
+                    except OSError:
+                        if server.poll() is not None:
+                            raise RuntimeError('Django server stopped')
+                        time.sleep(0.25)
+                else:
+                    raise RuntimeError('Django startup timed out')
+                with sync_playwright() as playwright:
+                    browser = playwright.chromium.launch(executable_path=os.getenv('LIFTCONTROL_CHROMIUM_PATH'))
+                    try:
+                        download_label(browser,f'http://{address}',admin.cookies['sessionid'].value,org.pk,qr)
+                        for width in (390,1366):
+                            exercise(browser,f'http://{address}',client.cookies['sessionid'].value,
+                                     org.pk,qr,ticket.pk,second.pk,recipient.pk,width)
+                    finally:
+                        browser.close()
+            except Exception:
+                log.seek(0)
+                print(log.read()[-5000:])
+                raise
+            finally:
+                server.terminate()
+                server.wait(timeout=10)
+
+
+if __name__ == '__main__':
+    main()
