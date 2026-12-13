@@ -41,7 +41,7 @@ MAX_ROWS = 1000
 _FONT_PATH = '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'
 
 
-def cyrillic_pdf_font():
+def _font():
     if _FONT not in pdfmetrics.getRegisteredFontNames():
         font_path = Path(os.getenv('LIFTCONTROL_PDF_FONT', _FONT_PATH))
         if not font_path.is_file():
@@ -66,7 +66,7 @@ def _paragraph(value, style):
 
 
 def _pdf(lift, rows, organization, start, end):
-    cyrillic_pdf_font()
+    _font()
     buffer = io.BytesIO()
     doc = SimpleDocTemplate(
         buffer, pagesize=landscape(A4), topMargin=13*mm, bottomMargin=37*mm,

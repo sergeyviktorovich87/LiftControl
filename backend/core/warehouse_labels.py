@@ -9,14 +9,14 @@ from reportlab.lib.units import mm
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen.canvas import Canvas
 
-from .maintenance_pdf import cyrillic_pdf_font
+from .maintenance_pdf import _font
 
 
 def label_pdf(item, organization_name):
     buffer = BytesIO()
     canvas = Canvas(buffer, pagesize=A4)
     canvas.setTitle('QR-наклейка — ' + item.name)
-    font = cyrillic_pdf_font()
+    font = _font()
     center = 38 * mm
     top = A4[1] - 13 * mm
 
