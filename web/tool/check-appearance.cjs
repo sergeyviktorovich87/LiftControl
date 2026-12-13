@@ -4,6 +4,18 @@ const assert=require('node:assert/strict');
  const browser=await chromium.launch({executablePath:process.env.SETTINGS_CHROME_EXECUTABLE||'/usr/bin/chromium',args:['--no-sandbox']});let page;
  try{
   const context=await browser.newContext({viewport:{width:390,height:844},locale:'ru-RU',hasTouch:true});
+  await context.addInitScript(()=>{
+   window.testOrientationRequests=[];
+   Object.defineProperty(window.screen.orientation,'lock',{value:async mode=>window.testOrientationRequests.push(mode)});
+   const matchMedia=window.matchMedia.bind(window);
+   window.matchMedia=query=>{
+    const result=matchMedia(query);
+    if(sessionStorage.getItem('test-fullscreen-pwa')&&query.includes('(display-mode: fullscreen)')){
+     Object.defineProperty(result,'matches',{value:true});
+    }
+    return result;
+   };
+  });
   page=await context.newPage();const errors=[],external=[];page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>{if(!r.url().startsWith('http://127.0.0.1:5173/')&&!r.url().startsWith('data:'))external.push(r.url());});
   let organization=1,userId=1;
   const companies=[{id:1,name:'Эверест',role:'ADMIN'},{id:2,name:'Организация с очень длинным названием для проверки переноса текста',role:'ADMIN'}];
@@ -33,7 +45,27 @@ const assert=require('node:assert/strict');
     assert.equal(await appearance().getByRole('button',{name,exact:true}).getAttribute('aria-pressed'),'true');
    assert.equal(await page.getByRole('slider',{name:'Размер текста',exact:true}).inputValue(),'100');
    assert.equal(await page.getByRole('slider',{name:'Прозрачность фона',exact:true}).inputValue(),'75');
+   assert(await appearance().getByRole('checkbox',{name:'Запретить поворот экрана'}).isChecked());
   };
+  await checkDefaults();
+  assert.deepEqual(await page.evaluate(()=>window.testOrientationRequests),[],'A regular tab keeps browser orientation');
+  await page.evaluate(()=>sessionStorage.setItem('test-fullscreen-pwa','1'));
+  await page.reload();
+  await page.waitForFunction(()=>window.testOrientationRequests.at(-1)==='portrait-primary');
+  const orientation=appearance().getByRole('checkbox',{name:'Запретить поворот экрана'});
+  await orientation.uncheck();
+  assert.equal(await page.evaluate(()=>window.testOrientationRequests.at(-1)),'portrait-primary','Draft leaves the active orientation alone');
+  await page.getByRole('button',{name:'Применить',exact:true}).click();
+  await page.waitForFunction(()=>window.testOrientationRequests.at(-1)==='any');
+  await page.reload();
+  await page.waitForFunction(()=>window.testOrientationRequests.at(-1)==='any');
+  assert.equal(await orientation.isChecked(),false);
+  await page.getByRole('button',{name:'Сбросить',exact:true}).click();
+  assert(await orientation.isChecked());
+  await page.getByRole('button',{name:'Применить',exact:true}).click();
+  await page.waitForFunction(()=>window.testOrientationRequests.at(-1)==='portrait-primary');
+  await page.evaluate(()=>sessionStorage.removeItem('test-fullscreen-pwa'));
+  await page.reload();
   await checkDefaults();
   await appearance().getByRole('button',{name:'Светлая',exact:true}).click();
   await page.getByRole('button',{name:'Цвет: Синий',exact:true}).click();

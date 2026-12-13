@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {DEFAULT_APPEARANCE,normalizeAppearance,readAppearance,appearanceKey,appearanceVariables,contrastRatio,PALETTES} from '../src/appearance.js';
 test('untrusted stored preferences cannot inject CSS or exceed readable scale bounds',()=>{
  const value=normalizeAppearance({mode:'url(https://attacker)',color:'#fff;background:red',font:'url(https://attacker)',scale:10000,density:'tiny',contrast:'true'});
- assert.deepEqual(value,{mode:'dark',color:'#2563eb',font:'system',scale:140,density:'normal',contrast:false,wallpaper:'city',wallpaperTransparency:75,customWallpaper:''});
+ assert.deepEqual(value,{mode:'dark',color:'#2563eb',font:'system',scale:140,density:'normal',contrast:false,wallpaper:'city',wallpaperTransparency:75,customWallpaper:'',lockOrientation:true});
  assert.equal(normalizeAppearance({scale:NaN}).scale,100);assert.equal(normalizeAppearance({scale:1}).scale,90);
 });
 test('preferences are separate for accounts and organizations and tolerate blocked storage',()=>{
@@ -16,12 +16,20 @@ test('default appearance fills missing fields without replacing personal choices
  const user={id:1,organization_id:1};
  assert.deepEqual(readAppearance(user,{getItem:()=>null}),{
   mode:'dark',color:'#2563eb',font:'system',scale:100,density:'normal',contrast:false,
-  wallpaper:'city',wallpaperTransparency:75,customWallpaper:'',
+  wallpaper:'city',wallpaperTransparency:75,customWallpaper:'',lockOrientation:true,
  });
  assert.deepEqual(normalizeAppearance({}),DEFAULT_APPEARANCE);
  const personal={mode:'light',color:'#237651',scale:130,density:'compact',wallpaper:'none',wallpaperTransparency:88};
  const storage={getItem:key=>key===appearanceKey(user)?JSON.stringify(personal):null};
  assert.deepEqual(readAppearance(user,storage),{...DEFAULT_APPEARANCE,...personal});
+});
+test('orientation lock defaults to enabled for old preferences and preserves an explicit opt-out',()=>{
+ assert.equal(normalizeAppearance({font:'pt'}).lockOrientation,true);
+ assert.equal(normalizeAppearance({lockOrientation:'false'}).lockOrientation,true);
+ const user={id:1,organization_id:1};
+ const storage={getItem:key=>key===appearanceKey(user)?'{"lockOrientation":false}':null};
+ assert.equal(readAppearance(user,storage).lockOrientation,false);
+ assert.equal(readAppearance({id:2,organization_id:1},storage).lockOrientation,true);
 });
 test('legacy themes migrate without losing the prior color or dark choice',()=>{
  const storage={getItem:key=>key==='liftcontrol-theme'?'graphite':null};
