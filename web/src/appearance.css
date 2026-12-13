@@ -74,8 +74,24 @@ html[data-contrast=true] .badge{font-weight:700}html[data-contrast=true] .ticket
   --surface: color-mix(in srgb, var(--ui-surface-base) 92%, transparent);
   --soft: color-mix(in srgb, var(--ui-soft-base) 78%, transparent);
 }
-:where(#root:has(> .workspace-wallpaper)):has(> div:not([hidden]) > :is(.ticket-create, .ticket-detail-page)) > .shell main {
+/* Keep the underlying page mounted so closing the ticket restores its scroll and state. */
+:where(#root:has(> .workspace-wallpaper)):has(> div:not([hidden]) > :is(.ticket-create, .ticket-detail-page)) > .shell > main {
   visibility: hidden;
+}
+@media (max-width: 900px) {
+  :where(#root:has(> .workspace-wallpaper)):has(> div:not([hidden]) > .ticket-create) > :is(.shell, .sidebar) {
+    visibility: hidden;
+  }
+}
+@media (max-width: 860px) {
+  :where(#root:has(> .workspace-wallpaper)):has(> div:not([hidden]) > :is(.ticket-detail-page, .lift-card-overlay:not([hidden]))) > .shell,
+  :where(#root:has(> .workspace-wallpaper)) .ticket-detail-page:has(+ .ticket-detail-action) {
+    visibility: hidden;
+  }
+  :where(#root:has(> .workspace-wallpaper)) :is(.lift-card-overlay, .ticket-detail-action .overlay) {
+    background: transparent;
+    backdrop-filter: none;
+  }
 }
 :where(#root:has(> .workspace-wallpaper)) :is(.ticket-create, .ticket-detail-page) .overlay {
   background: transparent;
