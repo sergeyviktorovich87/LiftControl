@@ -8,7 +8,16 @@ export default function useAppearance(user){
  useEffect(()=>setState(previous=>previous.key===key?previous:{key,value}),[key]);
  useLayoutEffect(()=>{
   const preference=window.matchMedia('(prefers-color-scheme: dark)');
-  const apply=()=>{const variables=appearanceVariables(value,preference.matches);document.documentElement.dataset.theme=variables.colorScheme;document.documentElement.dataset.density=value.density;document.documentElement.dataset.contrast=String(value.contrast);for(const [name,v] of Object.entries(variables))if(name.startsWith('--'))document.documentElement.style.setProperty(name,v);document.documentElement.style.colorScheme=variables.colorScheme;};
+  const apply=()=>{
+   const variables=appearanceVariables(value,preference.matches);
+   const html=document.documentElement;
+   html.dataset.theme=variables.colorScheme;
+   html.dataset.density=value.density;
+   html.dataset.contrast=String(value.contrast);
+   for(const [name,v] of Object.entries(variables))if(name.startsWith('--'))html.style.setProperty(name,v);
+   html.style.colorScheme=variables.colorScheme;
+   document.querySelector('meta[name="theme-color"]')?.setAttribute('content',variables['--ui-bg-base']);
+  };
   apply();preference.addEventListener('change',apply);return()=>preference.removeEventListener('change',apply);
  },[key,value.mode,value.color,value.font,value.scale,value.density,value.contrast]);
  useEffect(()=>{const change=event=>{if(event.key===key||event.key===null)setState({key,value:read()});};window.addEventListener('storage',change);return()=>window.removeEventListener('storage',change);},[key]);

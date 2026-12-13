@@ -7,8 +7,8 @@
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#eef2ee",
-  "theme_color": "#18372b",
+  "background_color": "#111820",
+  "theme_color": "#111820",
   "share_target": {
     "action": "/share-to-chat/",
     "method": "POST",

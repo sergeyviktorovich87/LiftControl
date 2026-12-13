@@ -6,7 +6,7 @@ export function startPwaScaleLock(){
  const viewport=document.querySelector('meta[name="viewport"]');
  const original=viewport?.getAttribute('content')||'width=device-width,initial-scale=1.0,interactive-widget=resizes-content';
  const installed=()=>mode.matches||fullscreen.matches||navigator.standalone===true;
- const apply=()=>{const enabled=installed();document.documentElement.classList.toggle('pwa-fixed-scale',enabled);if(viewport)viewport.setAttribute('content',enabled?original+',minimum-scale=1,maximum-scale=1,user-scalable=no':original);};
+ const apply=()=>{const enabled=installed();document.documentElement.classList.toggle('pwa-fixed-scale',enabled);if(viewport)viewport.setAttribute('content',enabled?original+',viewport-fit=cover,minimum-scale=1,maximum-scale=1,user-scalable=no':original);};
  const gesture=e=>{if(installed())e.preventDefault();};
  const wheel=e=>{if(installed()&&(e.ctrlKey||e.metaKey))e.preventDefault();};
  const key=e=>{if(installed()&&(e.ctrlKey||e.metaKey)&&['+','-','=','0','Add','Subtract'].includes(e.key))e.preventDefault();};

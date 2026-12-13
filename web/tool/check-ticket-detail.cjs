@@ -40,20 +40,60 @@ const origin=process.env.TICKET_ORIGIN||'http://127.0.0.1:5173';
    else if(path==='tickets/248/identify-lift/'){assert.equal(body.elevator,10);ticket.elevator=10;ticket.elevator_label=ticket.elevator_factory_number='AM-2041';value=flags();}
    await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(value)});
   });
-  await page.goto(origin+'/#tickets');await page.locator('.tickets-history-list .home-ticket').click();const dialog=page.getByRole('dialog',{name:'Заявка #248',exact:true});await dialog.getByRole('heading',{name:ticket.title,exact:true}).waitFor();
+  await page.goto(origin+'/#tickets');
+  const topbar=page.locator('.shell > .topbar');
+  await topbar.waitFor();
+  assert.equal(await page.locator('meta[name="theme-color"]').getAttribute('content'),'#111820');
+  const openTicket=()=>page.locator('.tickets-history-list .home-ticket').click();
+  await openTicket();const dialog=page.getByRole('dialog',{name:'Заявка #248',exact:true});await dialog.getByRole('heading',{name:ticket.title,exact:true}).waitFor();
   await dialog.locator('.ticket-assignee img').waitFor();
+  assert(await topbar.isVisible(),'The desktop header remains above the ticket workspace');
+  assert.equal(await page.locator('.shell > main').isVisible(),false);
   await page.setViewportSize({width:390,height:915});
   await dialog.locator('.ticket-mobile-assignee img').waitFor();
+  assert.equal(await topbar.isVisible(),false,'The previous mobile header is hidden behind the ticket');
+  const wallpaper=page.locator('.workspace-wallpaper');
+  assert(await wallpaper.isVisible(),'The selected wallpaper remains visible behind the ticket');
+  const content=dialog.locator('.dialog-content'),footer=dialog.locator('.ticket-detail-mobile-bar');
+  assert(await footer.isVisible());
+  assert((await content.boundingBox()).y+(await content.boundingBox()).height<=(await footer.boundingBox()).y,'The action bar does not cover the scrolling content');
+  if(worker){
+   await dialog.getByRole('button',{name:'Открыть карточку лифта'}).click();
+   const lift=page.locator('.lift-card-overlay:visible');
+   await lift.waitFor();
+   assert.equal(await dialog.isVisible(),false);
+   assert.equal(await topbar.isVisible(),false);
+   await lift.getByRole('button',{name:'Закрыть',exact:true}).click();
+   await dialog.waitFor();
+   await dialog.getByRole('button',{name:'Закрыть',exact:true}).click();
+   await topbar.waitFor();
+   await page.evaluate(()=>{
+    const key='workspace.appearance.v1:1:1',newValue=JSON.stringify({mode:'light',wallpaper:'none'});
+    localStorage.setItem(key,newValue);
+    window.dispatchEvent(new StorageEvent('storage',{key,newValue}));
+   });
+   await page.waitForFunction(()=>document.querySelector('meta[name="theme-color"]').content==='#f2f5f3');
+   await openTicket();
+   await dialog.waitFor();
+   assert.equal(await wallpaper.count(),0);
+   await page.evaluate(()=>{
+    const key='workspace.appearance.v1:1:1';
+    localStorage.removeItem(key);
+    window.dispatchEvent(new StorageEvent('storage',{key}));
+   });
+   await wallpaper.waitFor();
+   assert.equal(await topbar.isVisible(),false);
+  }
   assert.equal(await dialog.getByLabel('Выполненные работы',{exact:true}).count(),0,'No initial result form');assert.equal(await dialog.getByLabel('Обязательная причина',{exact:true}).count(),0,'No initial cancellation form');
   assert((await dialog.locator('.ticket-timeline-row').first().innerText()).includes('На месте. Проверяю'));assert.equal(await dialog.locator('.ticket-timeline-row').count(),3,'Comments and events are one timeline without duplicate comment markers');
   const layout=async label=>{const outside=await page.locator('.ticket-detail-page').evaluate(root=>[...root.querySelectorAll('button,input,select,textarea')].filter(e=>e.getClientRects().length).filter(e=>{const r=e.getBoundingClientRect();return r.left< -1||r.right>innerWidth+1;}).map(e=>e.textContent||e.getAttribute('aria-label')));assert.deepEqual(outside,[],label);};
   for(const width of [2560,1920,1440,1200,1024,900,860,768,540,412,360,320]){await page.setViewportSize({width,height:915});await layout(role+' '+width);if(worker&&(width===1920||width===412))await page.screenshot({path:`/tmp/lift-ticket-detail-${width===412?'mobile':'desktop'}.png`,fullPage:true});}
   await page.setViewportSize({width:412,height:915});
-  const scale=await page.evaluate(()=>({locked:document.documentElement.classList.contains('pwa-fixed-scale'),viewport:document.querySelector('meta[name="viewport"]').content,wheel:document.dispatchEvent(new WheelEvent('wheel',{ctrlKey:true,cancelable:true})),key:document.dispatchEvent(new KeyboardEvent('keydown',{key:'+',ctrlKey:true,cancelable:true})),scroll:document.dispatchEvent(new WheelEvent('wheel',{deltaY:100,cancelable:true}))}));assert(scale.locked&&scale.viewport.includes('maximum-scale=1'));assert.equal(scale.wheel,false);assert.equal(scale.key,false);assert.equal(scale.scroll,true);
+  const scale=await page.evaluate(()=>({locked:document.documentElement.classList.contains('pwa-fixed-scale'),viewport:document.querySelector('meta[name="viewport"]').content,wheel:document.dispatchEvent(new WheelEvent('wheel',{ctrlKey:true,cancelable:true})),key:document.dispatchEvent(new KeyboardEvent('keydown',{key:'+',ctrlKey:true,cancelable:true})),scroll:document.dispatchEvent(new WheelEvent('wheel',{deltaY:100,cancelable:true}))}));assert(scale.locked&&scale.viewport.includes('maximum-scale=1')&&scale.viewport.includes('viewport-fit=cover'));assert.equal(scale.wheel,false);assert.equal(scale.key,false);assert.equal(scale.scroll,true);
   if(worker){
    const cdp=await context.newCDPSession(page);await cdp.send('Input.synthesizePinchGesture',{x:200,y:300,scaleFactor:1.6,relativeSpeed:800,gestureSourceType:'touch'});assert(Math.abs(await page.evaluate(()=>visualViewport.scale)-1)<.02,'Installed PWA must remain at 1x after native pinch');
    await dialog.getByLabel('Добавить комментарий',{exact:true}).fill('Проверка хронологии');await dialog.getByRole('button',{name:'Отправить комментарий',exact:true}).click();await dialog.getByText('Комментарий сохранён.',{exact:true}).waitFor();assert((await dialog.locator('.ticket-timeline-row').first().innerText()).includes('Проверка хронологии'));
-   await dialog.getByRole('button',{name:'Добавить результат',exact:true}).click();let action=page.getByRole('dialog',{name:'Результат ремонта',exact:true});await action.getByLabel('Выполненные работы',{exact:true}).fill('Отрегулирован привод, проверены двери.');await action.getByRole('button',{name:'Назад к заявке',exact:true}).click();await dialog.getByRole('button',{name:'Добавить результат',exact:true}).click();action=page.getByRole('dialog',{name:'Результат ремонта',exact:true});assert.equal(await action.getByLabel('Выполненные работы',{exact:true}).inputValue(),'Отрегулирован привод, проверены двери.');
+   await dialog.getByRole('button',{name:'Добавить результат',exact:true}).click();let action=page.getByRole('dialog',{name:'Результат ремонта',exact:true});await action.waitFor();assert.equal(await dialog.isVisible(),false,'The ticket is hidden while its mobile action is open');await action.getByLabel('Выполненные работы',{exact:true}).fill('Отрегулирован привод, проверены двери.');await action.getByRole('button',{name:'Назад к заявке',exact:true}).click();await dialog.getByRole('button',{name:'Добавить результат',exact:true}).click();action=page.getByRole('dialog',{name:'Результат ремонта',exact:true});assert.equal(await action.getByLabel('Выполненные работы',{exact:true}).inputValue(),'Отрегулирован привод, проверены двери.');
    await action.getByLabel('Фотографии ремонта (необязательно)',{exact:true}).setInputFiles({name:'repair.png',mimeType:'image/png',buffer:png});await action.getByRole('button',{name:'Сохранить результат и завершить',exact:true}).click();await action.getByRole('alert').waitFor();assert.equal(writes.filter(w=>w.path.endsWith('/complete/')).length,0,'Failed attachment cannot complete a ticket');await action.getByRole('button',{name:'Сохранить результат и завершить',exact:true}).click();await action.waitFor({state:'hidden'});await dialog.getByRole('heading',{name:'Выполненные работы',exact:true}).waitFor();assert.equal(ticket.status,'DONE');assert.equal(uploads.length,2);assert.equal(uploads[0],uploads[1]);assert.equal(await dialog.getByRole('button',{name:'Добавить результат',exact:true}).count(),0);
   }else if(admin){
    await dialog.getByRole('button',{name:'Ещё действия',exact:true}).click();await dialog.getByRole('button',{name:'Назначить исполнителя',exact:true}).click();let action=page.getByRole('dialog',{name:'Назначить исполнителя',exact:true});await action.getByLabel('Механик',{exact:true}).selectOption('2');await action.getByLabel('Причина переназначения',{exact:true}).fill('Замена по графику');await action.getByRole('button',{name:'Назначить',exact:true}).click();await action.waitFor({state:'hidden'});assert.equal(ticket.assigned_to,2);
