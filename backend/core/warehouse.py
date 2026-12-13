@@ -6,6 +6,7 @@ from django.db.models import Q, Sum, Value
 from django.db.models.functions import Coalesce
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from rest_framework import serializers
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
@@ -84,9 +85,13 @@ def transfer_targets(organization, sender):
     ).exclude(pk=sender.pk)
 
 
+def active_items(organization):
+    return WarehouseItem.objects.filter(organization=organization, deleted_at__isnull=True)
+
+
 def item_rows(organization, technician):
     own = Q(holdings__technician=technician) if technician else Q(holdings__pk__isnull=True)
-    return WarehouseItem.objects.filter(organization=organization).annotate(
+    return active_items(organization).annotate(
         held=Coalesce(Sum('holdings__quantity'), Value(0)),
         mine=Coalesce(Sum('holdings__quantity', filter=own), Value(0)),
     )
@@ -97,7 +102,7 @@ def item_data(row):
         'id': row.pk, 'code': row.code, 'name': row.name, 'article': row.article,
         'compatibility': row.compatibility, 'location': row.location, 'minimum': row.minimum,
         'on_hand': row.on_hand, 'reserved': row.reserved, 'available': row.on_hand-row.reserved,
-        'held': row.held, 'mine': row.mine, 'revision': row.revision,
+        'held': row.held, 'mine': row.mine, 'revision': row.revision, 'qr_created': row.qr_created,
         'photo': (f'/api/warehouse/items/{row.code}/photo/?organization={row.organization_id}&v={row.photo_id}'
                   if row.photo_id else None),
     }
@@ -111,16 +116,17 @@ def save_item(request, organization, technician, item=None):
     fields = form.validated_data
     with transaction.atomic():
         Organization.objects.select_for_update(no_key=True).get(pk=organization.pk)
-        others = WarehouseItem.objects.filter(organization=organization).exclude(pk=item.pk if item else None)
+        others = active_items(organization).exclude(pk=item.pk if item else None)
         if 'article' in fields and others.filter(article=fields['article']).exists():
             raise ValidationError('Этот артикул уже есть в организации.')
         if item:
-            WarehouseItem.objects.filter(pk=item.pk).update(**fields)
+            get_object_or_404(active_items(organization), pk=item.pk)
+            active_items(organization).filter(pk=item.pk).update(**fields)
         else:
             item = WarehouseItem.objects.create(organization=organization, **fields)
         audit(request.user, 'warehouse.item.save', item.pk, {'fields': sorted(fields)})
-    return Response(item_data(item_rows(organization, technician).get(pk=item.pk)),
-                    status=201 if request.method == 'POST' else 200)
+        current = item_data(item_rows(organization, technician).get(pk=item.pk))
+    return Response(current, status=201 if request.method == 'POST' else 200)
 
 
 @api_view(['GET', 'POST'])
@@ -131,7 +137,8 @@ def items(request):
     if request.method == 'POST':
         return save_item(request, organization, technician)
     can_manage = admin_user(request.user)
-    reserves = WarehouseReservation.objects.select_related('item', 'technician').filter(item__organization=organization)
+    reserves = WarehouseReservation.objects.select_related('item', 'technician').filter(
+        item__organization=organization, item__deleted_at__isnull=True)
     if not can_manage:
         reserves = reserves.filter(technician=technician)
     return Response({'items': [item_data(row) for row in item_rows(organization, technician)],
@@ -143,10 +150,27 @@ def items(request):
                                       for row in reserves.order_by('request_id')]})
 
 
-@api_view(['GET', 'PATCH'])
+@transaction.atomic
+def delete_item(user, organization, code):
+    if not admin_user(user):
+        raise PermissionDenied()
+    Organization.objects.select_for_update(no_key=True).get(pk=organization.pk)
+    item = get_object_or_404(WarehouseItem, organization=organization, code=code)
+    if not item.deleted_at:
+        if item.on_hand or item.reserved or item.holdings.filter(quantity__gt=0).exists():
+            raise Conflict('Удалить карточку можно только при нулевом остатке на складе и у механиков и без резерва.')
+        item.deleted_at = timezone.now()
+        item.save(update_fields=['deleted_at'])
+        audit(user, 'warehouse.item.delete', item.pk, {'article': item.article})
+    return Response(status=204)
+
+
+@api_view(['GET', 'PATCH', 'DELETE'])
 @permission_classes([MemberAccess])
 def item_detail(request, code):
     organization = org(request.user)
+    if request.method == 'DELETE':
+        return delete_item(request.user, organization, code)
     technician = member_technician(membership(request.user))
     row = get_object_or_404(item_rows(organization, technician), code=code)
     if request.method == 'PATCH':
@@ -163,8 +187,8 @@ def item_detail(request, code):
 @permission_classes([MemberAccess])
 def photo(request, code):
     organization = org(request.user)
-    row = get_object_or_404(WarehouseItem.objects.select_related('photo'), organization=organization, code=code)
     if request.method == 'GET':
+        row = get_object_or_404(active_items(organization).select_related('photo'), code=code)
         if not row.photo or row.photo.organization_id != organization.pk or not row.photo.preview:
             raise Http404
         try:
@@ -181,10 +205,29 @@ def photo(request, code):
         raise ValidationError('Выберите фото JPEG, PNG или WebP до 10 МБ.')
     from .media_vault import atomic_media, ingest
     with atomic_media():
+        Organization.objects.select_for_update(no_key=True).get(pk=organization.pk)
+        row = get_object_or_404(active_items(organization), code=code)
         asset = ingest(request.user, file, video=False, organization=organization)
         WarehouseItem.objects.filter(pk=row.pk).update(photo=asset)
         audit(request.user, 'warehouse.item.photo', row.pk, {'asset': str(asset.pk)})
-    return Response(item_data(item_rows(organization, member_technician(membership(request.user))).get(pk=row.pk)))
+        current = item_data(item_rows(organization, member_technician(membership(request.user))).get(pk=row.pk))
+    return Response(current)
+
+
+@api_view(['POST'])
+@permission_classes([MemberAccess])
+@transaction.atomic
+def create_qr(request, code):
+    if not admin_user(request.user):
+        raise PermissionDenied()
+    organization = org(request.user)
+    Organization.objects.select_for_update(no_key=True).get(pk=organization.pk)
+    row = get_object_or_404(item_rows(organization, member_technician(membership(request.user))), code=code)
+    if not row.qr_created:
+        row.qr_created = True
+        row.save(update_fields=['qr_created'])
+        audit(request.user, 'warehouse.item.qr.create', row.pk)
+    return Response(item_data(row))
 
 
 @api_view(['GET'])
@@ -193,7 +236,7 @@ def print_label(request, code):
     if not admin_user(request.user):
         raise PermissionDenied()
     organization = org(request.user)
-    row = get_object_or_404(WarehouseItem, organization=organization, code=code)
+    row = get_object_or_404(active_items(organization), code=code, qr_created=True)
     from .warehouse_labels import label_pdf
     response = FileResponse(label_pdf(row, organization.name), content_type='application/pdf',
                             filename=f'QR-{row.code}.pdf')
@@ -388,16 +431,16 @@ def operate(request, code):
     try:
         with transaction.atomic():
             Organization.objects.select_for_update(no_key=True).get(pk=organization.pk)
-            item = get_object_or_404(WarehouseItem, organization=organization, code=code)
+            item = get_object_or_404(active_items(organization), code=code)
             row = item.movements.filter(token=token).first()
             if row:
                 if row.actor_id != request.user.pk or row.payload != options:
                     raise Conflict('Идентификатор уже использован для другой операции.')
             else:
                 row = apply_operation(request.user, organization, item, options, token)
+            current = item_rows(organization, member_technician(membership(request.user))).get(pk=item.pk)
     except APIException as error:
         logger.info('warehouse rejected org=%s actor=%s kind=%s status=%s',
                     organization.pk, request.user.pk, options['kind'], error.status_code)
         raise
-    current = item_rows(organization, member_technician(membership(request.user))).get(pk=item.pk)
     return Response({'movement': movement_data(row), 'item': item_data(current)})

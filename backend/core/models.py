@@ -1000,11 +1000,14 @@ class WarehouseItem(models.Model):
     reserved = models.PositiveIntegerField(default=0)
     revision = models.PositiveIntegerField(default=0)
     photo = models.ForeignKey(MediaAsset, null=True, blank=True, on_delete=models.PROTECT)
+    qr_created = models.BooleanField(default=False)
+    deleted_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ['name', 'pk']
         constraints = [
-            models.UniqueConstraint(fields=['organization', 'article'], name='warehouse_org_article_unique'),
+            models.UniqueConstraint(fields=['organization', 'article'], condition=models.Q(deleted_at__isnull=True),
+                                    name='warehouse_org_article_unique'),
             models.CheckConstraint(condition=models.Q(reserved__lte=models.F('on_hand')),
                                    name='warehouse_reserve_within_stock'),
         ]

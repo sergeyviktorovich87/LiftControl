@@ -1,5 +1,5 @@
 import React,{lazy,Suspense,useCallback,useEffect,useRef,useState} from 'react';
-import {ChevronRight,ImagePlus,Package,Plus,Printer,ScanLine,Search,Share2} from 'lucide-react';
+import {ChevronRight,ImagePlus,Package,Plus,Printer,ScanLine,Search,Share2,Trash2} from 'lucide-react';
 import {api,record} from './api';
 import {Dialog,Field} from './components';
 import './warehouse.css';
@@ -134,9 +134,52 @@ function LabelDialog({item,organization,organizationId,onClose}) {
     </Dialog>;
 }
 
-function StockCard({item,access,people,requests,user,request,onClose,onChanged}) {
+function DeleteStockCard({item,request,onClose,onDeleted}) {
+  const [busy,setBusy]=useState(false),[error,setError]=useState('');
+  const active=useRef(false);
+  const remove=async()=>{
+    if(active.current)return;
+    active.current=true;
+    setBusy(true);
+    setError('');
+    try{
+      await request(path(item.code),{method:'DELETE'});
+      onDeleted(item.id);
+    }catch(problem){setError(problem.message);}
+    finally{active.current=false;setBusy(false);}
+  };
+  return <Dialog title="Удалить карточку" onClose={onClose} beforeClose={()=>!active.current} confirmChanges={false}>
+    <div className="warehouse-form">
+      <div className="warehouse-context"><b>{item.name}</b><small>{item.article}</small></div>
+      <p>Позиция исчезнет из каталога, её QR перестанет открывать карточку. Журнал движений сохранится.</p>
+      {error&&<p className="error" role="alert">{error}</p>}
+      <div className="warehouse-actions">
+        <button type="button" disabled={busy} onClick={onClose}>Отмена</button>
+        <button type="button" className="danger" disabled={busy} onClick={remove}>Удалить карточку</button>
+      </div>
+    </div>
+  </Dialog>;
+}
+
+function StockCard({item,access,people,requests,user,request,onClose,onChanged,onQrCreated,onDeleted}) {
   const [operation,setOperation]=useState(null),[edit,setEdit]=useState(false),[label,setLabel]=useState(false);
   const [uploading,setUploading]=useState(false),[error,setError]=useState('');
+  const [confirmDelete,setConfirmDelete]=useState(false),[creatingQr,setCreatingQr]=useState(false);
+  const qrPending=useRef(false);
+  const canDelete=item.on_hand===0&&item.held===0&&item.reserved===0;
+  const openLabel=async()=>{
+    if(item.qr_created){setLabel(true);return;}
+    if(qrPending.current)return;
+    qrPending.current=true;
+    setCreatingQr(true);
+    setError('');
+    try{
+      const data=await request(path(item.code)+'qr/',{method:'POST'});
+      onQrCreated(data);
+      setLabel(true);
+    }catch(problem){setError(problem.message);}
+    finally{qrPending.current=false;setCreatingQr(false);}
+  };
   const move=(kind,extra)=>setOperation({kind,extra});
   const reserves=access.reservations.filter(row=>row.item===item.id);
   const upload=async event=>{
@@ -154,7 +197,7 @@ function StockCard({item,access,people,requests,user,request,onClose,onChanged})
     finally{setUploading(false);}
   };
   return <>
-    <Dialog title="Карточка запчасти" onClose={onClose} beforeClose={()=>!uploading} confirmChanges={false}>
+    <Dialog title="Карточка запчасти" onClose={onClose} beforeClose={()=>!uploading&&!qrPending.current} confirmChanges={false}>
       <div className="warehouse-form">
         <div className="warehouse-context">{item.photo&&<img className="warehouse-part-photo" src={item.photo} alt={item.name}/>}
           <h3>{item.name}</h3><span>{item.article}</span>
@@ -184,10 +227,14 @@ function StockCard({item,access,people,requests,user,request,onClose,onChanged})
             <button type="button" onClick={()=>setEdit(true)}>Изменить карточку</button>
           </div>
           <div className="warehouse-actions">
-            <button type="button" onClick={()=>setLabel(true)}><ScanLine size={17}/>Создать QR-наклейку</button>
+            <button type="button" disabled={creatingQr} onClick={openLabel}><ScanLine size={17}/>{item.qr_created?'Посмотреть QR':creatingQr?'Создаём QR…':'Создать QR'}</button>
             <label className="warehouse-photo"><ImagePlus size={17}/>{uploading?'Загружаем…':item.photo?'Заменить фото':'Добавить фото'}
               <input aria-label="Фото запчасти" type="file" accept="image/jpeg,image/png,image/webp" disabled={uploading} onChange={upload}/>
             </label>
+          </div>
+          <div className="warehouse-actions">
+            <button type="button" className="danger" disabled={!canDelete||uploading||creatingQr} onClick={()=>setConfirmDelete(true)}><Trash2 size={17}/>Удалить карточку</button>
+            {!canDelete&&<small>Удаление доступно при нулевом остатке на складе, у механиков и в резерве.</small>}
           </div>
         </>}
         {error&&<p className="error" role="alert">{error}</p>}
@@ -196,6 +243,7 @@ function StockCard({item,access,people,requests,user,request,onClose,onChanged})
     {operation&&<Operation {...operation} {...{item,requests,request}} people={operation.kind==='transfer'?access.transfer_targets:people} onClose={()=>setOperation(null)} onDone={row=>{setOperation(null);onChanged(row);}}/>}
     {edit&&<ItemEditor {...{item,request}} onClose={()=>setEdit(false)} onDone={row=>{setEdit(false);onChanged(row);}}/>}
     {label&&<LabelDialog item={item} organization={user.organization} organizationId={user.organization_id} onClose={()=>setLabel(false)}/>}
+    {confirmDelete&&<DeleteStockCard {...{item,request,onDeleted}} onClose={()=>setConfirmDelete(false)}/>}
   </>;
 }
 
@@ -280,11 +328,12 @@ export default function Warehouse({user,data,requests,onRequestsChanged}) {
       return ()=>abort.abort();
     }
   },[tab,data.parts,load]);
-  const open=async code=>{
+  const open=async (code,scanned=false)=>{
     const sequence=++itemSequence.current;
     setScan(false);setError('');setBusy(true);
     try{
       const row=await request(path(code));
+      if(scanned&&row.qr_created===false)throw Error('Для этой запчасти QR ещё не создан.');
       if(sequence===itemSequence.current)setItem(row);
     }catch(problem){
       record('warehouse_item','lookup',problem.status||'network');
@@ -295,6 +344,14 @@ export default function Warehouse({user,data,requests,onRequestsChanged}) {
     setItem(current=>current?.code===row.code?{...current,...row}:current);
     setNotice('Сохранено.');
     await Promise.all([open(row.code),load(),onRequestsChanged?.()]);
+  };
+  const deleted=id=>{
+    ++itemSequence.current;
+    setItem(null);
+    setBusy(false);
+    setCatalog(current=>current&&({...current,items:current.items.filter(row=>row.id!==id)}));
+    setNotice('Карточка удалена.');
+    load();
   };
   const stock=catalog||empty;
   const labelsForTabs=[['stock','Остатки'],...(stock.can_self_issue?[['mine','У меня']]:[]),['requests','Запросы'],['moves','Движения'],...(stock.can_manage?[['count','Инвентаризация']]:[])];
@@ -341,10 +398,11 @@ export default function Warehouse({user,data,requests,onRequestsChanged}) {
       <button type="button" onClick={()=>{const match=stock.items.find(entry=>entry.id===row.item);if(match)open(match.code);}}>Открыть карточку</button>
     </div>)}{requests}</>}
     {tab==='moves'&&<WarehouseHistory user={user}/>}
-    {scan&&<Suspense fallback={<p role="status">Открываем сканер…</p>}><Scanner onCode={open} onClose={()=>setScan(false)}/></Suspense>}
+    {scan&&<Suspense fallback={<p role="status">Открываем сканер…</p>}><Scanner onCode={code=>open(code,true)} onClose={()=>setScan(false)}/></Suspense>}
     {create&&<ItemEditor request={request} onClose={()=>setCreate(false)} onDone={row=>{setCreate(false);changed(row);}}/>}
     {item&&<StockCard item={item} access={stock} people={data.technicians.filter(row=>row.active&&row.role==='MECHANIC')}
       requests={data.parts.filter(row=>!['ISSUED','CANCELED'].includes(row.status)&&!reserves.has(row.id))}
-      {...{user,request}} onChanged={changed} onClose={()=>{++itemSequence.current;setBusy(false);setItem(null);}}/>}
+      {...{user,request}} onChanged={changed} onDeleted={deleted}
+      onQrCreated={row=>setItem(current=>current?.id===row.id?{...current,...row}:current)} onClose={()=>{++itemSequence.current;setBusy(false);setItem(null);}}/>}
   </section>;
 }
