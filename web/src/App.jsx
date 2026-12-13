@@ -16,7 +16,7 @@ import PwaSwipeHint,{usePwaSwipeMenu} from './PwaSwipeHint';
 import StaffDirectory from './StaffDirectory';
 import {useNotificationSounds} from './notificationSounds';
 import SettingsPage from './SettingsPage';
-import Avatar,{profileRole} from './Avatar';
+import Sidebar from './Sidebar';
 import useAppearance from './useAppearance';
 import {WallpaperBackdrop} from './Wallpaper';
 import Documentation from './Documentation';
@@ -26,19 +26,39 @@ import Commissioning from './Commissioning';
 import Notifications from './Notifications';
 import LiftDocuments from './LiftDocuments';
 import React,{useCallback,useEffect,useMemo,useRef,useState} from 'react';
-import {ArrowLeft,ArrowUp,LayoutDashboard,CalendarDays,Building2,Users,ClipboardList,Wrench,BookOpen,Package,MessageSquare,BarChart3,Bell,Settings,Menu,X,Search,Plus,ChevronRight,ChevronDown,RefreshCw,Download,Send,LogOut,ShieldCheck,Copy} from 'lucide-react';
+import {ArrowLeft,ArrowUp,LayoutDashboard,CalendarDays,Building2,Users,ClipboardList,Wrench,BookOpen,Package,MessageSquare,BarChart3,Bell,Settings,Menu,Search,Plus,RefreshCw,Download,Send,LogOut,ShieldCheck,Copy} from 'lucide-react';
 import {api,PREVIEW,diagnosticEvents,record,download,csv} from './api';
 import {previewRole} from './demo';
 import {Badge,Dialog,Editor,Field} from './components';
 import Duty from './Duty';
 import TicketWorkflow from './TicketWorkflow';
-import {switchOrganization} from './OrganizationControls';
 import DutyStatus from './DutyStatus';
 import ArchiveDialog from './ArchiveDialog';
 import Tasks from './Tasks';
 import ChatMedia from './ChatMedia';
 import useChatOutbox from './useChatOutbox';
-const nav=[['home','Главная',LayoutDashboard],['duty','Графики дежурств',CalendarDays],['vacations','Отпуска',CalendarDays],['objects','Объекты',Building2],['technicians','Сотрудники',Users],['tickets','Заявки',ClipboardList],['tasks','Личные задания',ClipboardList],['commissioning','Пусконаладка',Wrench],['commissioning-chat','Чат наладчиков',MessageSquare],['notifications','Уведомления',Bell],['documents','Документация',BookOpen],['lift-documents','Документы',BookOpen],['parts','Запчасти',Package],['media','Медиаматериалы',BookOpen],['chat','Чат',MessageSquare],['reports','Отчёты и аналитика',BarChart3],['settings','Настройки',Settings]];
+const navGroups=[
+ [
+  ['home','Главная',LayoutDashboard],
+  ['tickets','Заявки',ClipboardList],
+  ['chat','Чат',MessageSquare],
+  ['duty','Графики дежурств',CalendarDays],
+  ['tasks','Личные задания',ClipboardList],
+  ['notifications','Уведомления',Bell]
+ ],
+ [
+  ['objects','Объекты',Building2],
+  ['technicians','Сотрудники',Users],
+  ['vacations','Отпуска',CalendarDays],
+  ['commissioning','Пусконаладка',Wrench],
+  ['documents','Документация',BookOpen],
+  ['lift-documents','Документы',BookOpen],
+  ['parts','Запчасти',Package],
+  ['media','Медиаматериалы',BookOpen],
+  ['reports','Отчёты и аналитика',BarChart3]
+ ]
+];
+const nav=[...navGroups.flat(),['commissioning-chat','Чат наладчиков',MessageSquare],['settings','Настройки',Settings]];
 const commissioningPages=['commissioning','commissioning-chat'];
 function UnreadBadge({count}){
  return count>0?<span className="unread-count" aria-label={count+' непрочитанных'}>{count>99?'99+':count}</span>:null;
@@ -107,7 +127,7 @@ export default function App(){
   let apple=document.querySelector('meta[name="apple-mobile-web-app-title"]');if(!apple){apple=document.createElement('meta');apple.name='apple-mobile-web-app-title';document.head.append(apple);}apple.content=user?.organization||'Рабочая панель';
  },[user?.organization,user?.organization_id]);
  useEffect(()=>{const handler=()=>{if(backNavigation.hasLayers()){if(backNavigation.isRestoring()||backNavigation.currentUrl()===location.href)return;backNavigation.clear();}const next=pageFromHash();if(nav.some(n=>n[0]===next)&&(!commissioningPages.includes(next)||user?.can_commissioning)&&(next!=='lift-documents'||user?.can_manage_lift_documents)&&(!user?.commissioning_only||[...commissioningPages,'notifications','settings','vacations'].includes(next))){setPage(next);setSearch('');setMenu(false);setModal(null);}};window.addEventListener('hashchange',handler);return()=>window.removeEventListener('hashchange',handler);},[user?.commissioning_only,user?.can_commissioning,user?.can_manage_lift_documents]);
- useEffect(()=>{if(!menu)return;const prev=document.activeElement;sidebar.current?.querySelector('.active')?.focus();const unlock=lockBodyScroll();return()=>{unlock();prev?.focus();};},[menu]);
+ useEffect(()=>{if(!menu)return;record('navigation','sidebar','opened');const prev=document.activeElement;sidebar.current?.querySelector('.active')?.focus();const unlock=lockBodyScroll();return()=>{unlock();prev?.focus();};},[menu]);
  useEffect(()=>{
   if(!user?.id||modal)return;
   let start=null;
@@ -236,7 +256,20 @@ export default function App(){
  const heading=nav.find(n=>n[0]===page)?.[1]||'Главная';
  if(!user&&loading)return <div className="boot"><ArrowUp/><h1>Рабочая панель</h1><p>Загрузка рабочего пространства…</p></div>;
  if(!user)return <div className="boot"><h1>Вход в рабочую панель</h1><p className="error">{error||'Нет доступа к организации.'}</p><a className="button primary" href="/login/">Войти</a><button onClick={load}>Повторить</button><section className="panel settings-panel"><OrganizationControls/></section></div>;
- return <><WallpaperBackdrop value={appearance} workspace/><PwaSwipeHint enabled={swipeMenu&&!menu&&!modal}/>{menu&&<MenuBackLayer onClose={()=>setMenu(false)}/>}<MediaViewer key={countScope}/><div className={'shade '+(menu?'open':'')} onClick={()=>setMenu(false)}/><aside ref={sidebar} className={'sidebar '+(menu?'open':'')} aria-label="Боковое меню" onKeyDown={e=>{if(e.key==='Escape')setMenu(false);}}><a className="brand" href="#home" onClick={event=>{event.preventDefault();go('home');}}><span className="brand-icon">{user.organization.trim().slice(0,1)}</span><span><b>{user.organization}</b><small>ЛИФТОВАЯ ОРГАНИЗАЦИЯ</small></span></a>{user.organizations?.length>1&&<select className="organization-brand-select" aria-label="Организация" value={user.organization_id} onChange={e=>switchOrganization(e.target.value).catch(err=>setError(err.message))}>{user.organizations.map(o=><option value={o.id} key={o.id}>{o.name}</option>)}</select>}<button type="button" className="drawer-close" aria-label="Закрыть боковое меню" onClick={()=>setMenu(false)}><X size={21}/></button><button className="side-profile" onClick={()=>go('settings','settings/profile')}><Avatar name={user.name} url={user.avatar_url}/><span><small className="side-profile-label">Мой профиль</small><b>{user.name}</b><small>{profileRole(user)}</small>{PREVIEW&&<em>Демонстрационный профиль</em>}</span><ChevronRight size={16}/></button><span className="nav-caption">УПРАВЛЕНИЕ</span><nav>{nav.filter(n=>!['settings','commissioning-chat'].includes(n[0])&&(n[0]!=='lift-documents'||user.can_manage_lift_documents)&&(n[0]!=='vacations'||user.vacation_api)&&(n[0]==='commissioning'?user.can_commissioning:(n[0]==='notifications'||n[0]==='vacations'||!user.commissioning_only))).map(([id,label,Icon])=><button className={page===id||(id==='commissioning'&&page==='commissioning-chat')?'active':''} key={id} onClick={()=>go(id)}><Icon size={20}/><span>{label}</span><UnreadBadge count={sectionCount(id)}/></button>)}</nav><div className="side-bottom"><button className={page==='settings'?'active':''} onClick={()=>go('settings')}><Settings size={20}/>Настройки</button><small>{PREVIEW?'Предпросмотр интерфейса':user.organization} · {webPackage.version}</small></div></aside>
+ return <><WallpaperBackdrop value={appearance} workspace/><PwaSwipeHint enabled={swipeMenu&&!menu&&!modal}/>{menu&&<MenuBackLayer onClose={()=>setMenu(false)}/>}<MediaViewer key={countScope}/><div className={'shade '+(menu?'open':'')} onClick={()=>setMenu(false)}/><Sidebar sidebarRef={sidebar} user={user} appearance={appearance} open={menu} settingsActive={page==='settings'}
+  onClose={()=>setMenu(false)} onNavigate={go}>
+  {navGroups.map(group=><div className="drawer-nav-group" key={group[0][0]}>
+   {group.filter(([id])=>(
+     (id!=='lift-documents'||user.can_manage_lift_documents)&&
+     (id!=='vacations'||user.vacation_api)&&
+     (id==='commissioning'?user.can_commissioning:(id==='notifications'||id==='vacations'||!user.commissioning_only))
+   )).map(([id,label,Icon])=>{
+    const active=page===id||(id==='commissioning'&&page==='commissioning-chat');
+    return <button type="button" className={active?'active':''} aria-current={active?'page':undefined}
+      key={id} onClick={()=>go(id)}><Icon size={19} aria-hidden="true"/><span>{label}</span><UnreadBadge count={sectionCount(id)}/></button>;
+   })}
+  </div>)}
+ </Sidebar>
  <div className={fullPageChat?'shell chat-shell':page==='home'?'shell home-shell':'shell'} inert={menu&&innerWidth<=860?true:undefined}>
  {!fullPageChat&&<header className={'topbar'+(swipeMenu?' topbar-swipe':'')}>
   {page!=='home'&&<button type="button" className="page-back-button" onClick={pageBack} aria-label="Назад к предыдущему разделу"><ArrowLeft size={21}/><span>Назад</span></button>}

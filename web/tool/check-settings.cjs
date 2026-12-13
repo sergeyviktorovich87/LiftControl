@@ -225,7 +225,23 @@ const sectionTitles={profile:'Профиль',notifications:'Уведомлен�
    await hint.waitFor();
    await page.getByRole('button',{name:'Открыть боковое меню'}).waitFor();
    await page.getByRole('button',{name:'Открыть боковое меню'}).click();
-   await page.locator('.sidebar.open').waitFor();
+   const drawer=page.locator('.sidebar.open');
+   await drawer.waitFor();
+   const menuRows=drawer.locator('nav button');
+   assert.deepEqual((await menuRows.allTextContents()).slice(0,4),['Главная','Заявки','Чат','Графики дежурств']);
+   assert.equal(await menuRows.first().getAttribute('aria-current'),'page');
+   assert.equal(await drawer.getByRole('combobox',{name:'Организация'}).inputValue(),'1');
+   assert.equal(await drawer.getByRole('combobox',{name:'Организация'}).locator('option').count(),2);
+   await page.setViewportSize({width:320,height:560});
+   const menuSettings=drawer.getByRole('button',{name:'Настройки',exact:true});
+   const before=await menuSettings.boundingBox();
+   assert(before.y+before.height<=560,'Settings must be visible on a short screen');
+   assert(await drawer.locator('nav').evaluate(element=>{
+    element.scrollTop=element.scrollHeight;
+    return element.scrollTop>0;
+   }),'Long navigation list can scroll');
+   assert.equal((await menuSettings.boundingBox()).y,before.y,'Scrolling the menu keeps Settings in place');
+   await page.setViewportSize({width:390,height:844});
    await page.keyboard.press('Escape');
    await page.locator('.sidebar.open').waitFor({state:'detached'});
    const name=await page.locator('.topbar-organization').boundingBox();
@@ -248,6 +264,16 @@ const sectionTitles={profile:'Профиль',notifications:'Уведомлен�
    await page.getByRole('heading',{name:'Настройки',exact:true}).waitFor();
    assert.equal(await page.getByRole('button',{name:'Открыть боковое меню'}).count(),0,'Menu button is limited to the PWA home');
    assert.equal(await hint.count(),0,'The hint does not return on subsequent launches');
+   await page.goto(origin+'/#home');
+   await page.getByRole('button',{name:'Открыть боковое меню'}).click();
+   await page.route('**/api/organizations/switch/',async route=>{
+    assert.equal(route.request().postDataJSON().organization,2);
+    await route.fulfill({status:200,json:{organization_id:2}});
+   });
+   await Promise.all([
+    page.waitForURL('**/?organization=2#home'),
+    page.locator('.sidebar').getByRole('combobox',{name:'Организация'}).selectOption('2'),
+   ]);
   }
   assert.deepEqual(errors,[],role+' browser errors');
   console.log('PASS settings: '+role+'; viewport sizes 320–2560; no overflow or overlapping controls');
