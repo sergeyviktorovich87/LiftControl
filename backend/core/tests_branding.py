@@ -1,5 +1,8 @@
+from io import BytesIO
+
 from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
+from PIL import Image
 from .models import Organization, Membership, Technician
 
 
@@ -32,6 +35,55 @@ class OrganizationBrandingTests(TestCase):
             self.assertEqual(data['id'],'/');self.assertEqual(data['scope'],'/')
             self.assertEqual(data['share_target']['action'],'/share-to-chat/')
             self.assertIn('no-store',response['Cache-Control']);self.assertIn('Cookie',response['Vary'])
+
+    def test_organization_icon_is_a_public_letter_tile_and_tracks_rename(self):
+        self.one.name = 'ООО «Мегаполис»'
+        self.one.save(update_fields=['name'])
+        self.two.name = 'Эверест'
+        self.two.save(update_fields=['name'])
+        self.client.force_login(self.user)
+        icons_by_company = []
+        for company, code in ((self.one, '041c'), (self.two, '042d')):
+            manifest = self.client.get('/manifest.webmanifest', {'organization': company.pk}).json()
+            icons = manifest['icons']
+            self.assertEqual([icon['src'] for icon in icons], [
+                f'/pwa-monograms/v1/{code}/192.png',
+                f'/pwa-monograms/v1/{code}/512.png',
+            ])
+            self.assertIn('maskable', icons[1]['purpose'].split())
+            profile = self.client.get('/api/me/', HTTP_X_ORGANIZATION_ID=str(company.pk)).json()
+            self.assertEqual(profile['pwa_icon_url'], icons[0]['src'])
+            icons_by_company.append(icons[1]['src'])
+
+        self.two.name = 'Ёлка'
+        self.two.save(update_fields=['name'])
+        renamed = self.client.get('/manifest.webmanifest', {'organization': self.two.pk}).json()
+        self.assertIn('/0401/', renamed['icons'][0]['src'])
+        self.assertEqual(renamed['id'], '/')
+        self.assertEqual(renamed['start_url'], f'/?organization={self.two.pk}')
+
+        self.client.logout()
+        images = []
+        for url in icons_by_company:
+            response = self.client.get(url)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response['Content-Type'], 'image/png')
+            self.assertIn('immutable', response['Cache-Control'])
+            self.assertNotIn('Cookie', response.get('Vary', ''))
+            with Image.open(BytesIO(response.content)) as icon:
+                self.assertEqual(icon.size, (512, 512))
+                self.assertEqual(icon.getpixel((0, 0)), (24, 34, 46))
+                self.assertEqual(icon.format, 'PNG')
+            images.append(response.content)
+        self.assertNotEqual(*images)
+        thumbnail = self.client.get('/pwa-monograms/v1/041c/192.png')
+        with Image.open(BytesIO(thumbnail.content)) as icon:
+            self.assertEqual(icon.size, (192, 192))
+
+    def test_monogram_endpoint_rejects_unsupported_glyphs_and_sizes(self):
+        for url in ('/pwa-monograms/v1/00ff/192.png', '/pwa-monograms/v1/041c/2048.png'):
+            self.assertEqual(self.client.get(url).status_code, 404)
+        self.assertEqual(self.client.post('/pwa-monograms/v1/041c/192.png').status_code, 405)
 
     def test_foreign_invalid_and_revoked_organization_cannot_supply_branding(self):
         self.client.force_login(self.user)
