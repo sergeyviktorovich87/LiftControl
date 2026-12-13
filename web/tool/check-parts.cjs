@@ -36,13 +36,9 @@ const origin=process.env.PARTS_TEST_ORIGIN||'http://127.0.0.1:5173';
   const layout=async label=>{
    const result=await page.evaluate(()=>{
     const outside=[...document.querySelectorAll('.parts-workspace button,.parts-workspace input,.topbar button')].filter(el=>el.getClientRects().length).filter(el=>{const r=el.getBoundingClientRect();return r.left< -1||r.right>innerWidth+1;}).map(el=>el.getAttribute('aria-label')||el.textContent);
-    const name=document.querySelector('.topbar-duty-text').getBoundingClientRect(),state=document.querySelector('.duty-acceptance').getBoundingClientRect();
-    const overlap=Math.min(name.right,state.right)-Math.max(name.left,state.left)>1&&Math.min(name.bottom,state.bottom)-Math.max(name.top,state.top)>1;
-    const clipped=state.width+1<state.scrollWidth;
-    return {overflow:document.documentElement.scrollWidth>innerWidth+1,outside,overlap,clipped,inline:Math.abs((name.top+name.bottom)-(state.top+state.bottom))<6 && state.left>=name.right};
+    return {overflow:document.documentElement.scrollWidth>innerWidth+1,outside,dutyBanner:!!document.querySelector('.topbar-duty, .duty-status-compact')};
    });
-   assert(!result.overflow&&!result.outside.length&&!result.overlap&&!result.clipped,label+': '+JSON.stringify(result));
-   assert(result.inline,label+': duty name and state should be centered alongside each other');
+   assert(!result.overflow&&!result.outside.length&&!result.dutyBanner,label+': '+JSON.stringify(result));
   };
   assert.equal(await list.locator('.parts-row').count(),25);
   assert.equal(await list.locator('img,.part-card,.parts-grid').count(),0,'List must not load photo thumbnails or tiles');
@@ -88,9 +84,7 @@ const origin=process.env.PARTS_TEST_ORIGIN||'http://127.0.0.1:5173';
   await list.getByText('Для склада без лифта',{exact:true}).waitFor();
   assert(writes.some(write=>write.path==='parts/'&&write.body.elevator===null&&write.body.part==='Для склада без лифта'));
   await list.getByRole('button').filter({hasText:'Для склада без лифта'}).getByText(/№\d+ · Без привязки к лифту/).waitFor();
-  profile.duty_shift.acknowledged_at=null;await list.getByRole('button',{name:'Обновить запчасти',exact:true}).click();
-  await page.locator('.topbar-duty .duty-acceptance.pending').getByText('Смена не принята',{exact:true}).waitFor();
-  await page.setViewportSize({width:320,height:740});await layout('Pending duty on narrow phone');
+  await page.setViewportSize({width:320,height:740});await layout('Parts header on narrow phone');
   parts=[];await list.getByRole('button',{name:'Обновить запчасти',exact:true}).click();await list.getByRole('heading',{name:'Активных запросов пока нет',exact:true}).waitFor();
   await list.getByLabel('Поиск запчасти').fill('нет такой детали');await list.getByRole('heading',{name:'Запросы не найдены',exact:true}).waitFor();
   await list.getByRole('button',{name:'Сбросить фильтры',exact:true}).click();
