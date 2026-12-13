@@ -1,6 +1,6 @@
 export const DEFAULT_APPEARANCE=Object.freeze({
  mode:'dark',color:'#2563eb',font:'system',scale:100,density:'normal',contrast:false,
- wallpaper:'city',wallpaperTransparency:75,customWallpaper:'',
+ wallpaper:'city',wallpaperTransparency:75,customWallpaper:'',lockOrientation:true,
 });
 export const FONT_FAMILIES={system:'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif',inter:'Inter, Arial, sans-serif',roboto:'Roboto, Arial, sans-serif',pt:'"PT Sans", Arial, sans-serif'};
 export const PALETTES=[['#237651','Зелёный'],[DEFAULT_APPEARANCE.color,'Синий'],['#0f766e','Бирюзовый'],['#7c3aed','Фиолетовый'],['#475569','Графитовый'],['#b45309','Янтарный']];
@@ -25,6 +25,7 @@ export function normalizeAppearance(input){
   scale:Number.isFinite(v.scale)?Math.max(90,Math.min(140,Math.round(v.scale))):DEFAULT_APPEARANCE.scale,
   density:['compact','normal','spacious'].includes(v.density)?v.density:DEFAULT_APPEARANCE.density,
   contrast:v.contrast===true,wallpaper,wallpaperTransparency,customWallpaper,
+  lockOrientation:v.lockOrientation!==false,
  };
 }
 export function appearanceKey(user){return user?.id&&user?.organization_id?`workspace.appearance.v1:${user.id}:${user.organization_id}`:null;}

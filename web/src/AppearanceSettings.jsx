@@ -7,7 +7,7 @@ export default function AppearanceSettings({user,value,onSave,onNotice}){
  const [wallpaperBusy,setWallpaperBusy]=useState(false);
  useEffect(()=>setDraft(value),[
   value.mode,value.color,value.font,value.scale,value.density,value.contrast,
-  value.wallpaper,value.wallpaperTransparency,value.customWallpaper,
+  value.wallpaper,value.wallpaperTransparency,value.customWallpaper,value.lockOrientation,
  ]);
  useEffect(()=>{const media=window.matchMedia('(prefers-color-scheme: dark)'),change=()=>setSystemDark(media.matches);media.addEventListener('change',change);return()=>media.removeEventListener('change',change);},[]);
  const set=(name,v)=>setDraft(old=>({...old,[name]:v}));
@@ -22,6 +22,10 @@ export default function AppearanceSettings({user,value,onSave,onNotice}){
    <label className="appearance-size">Размер текста <output>{draft.scale}%</output><input aria-label="Размер текста" type="range" min="90" max="140" step="5" value={draft.scale} onChange={e=>set('scale',Number(e.target.value))}/><span><small>90%</small><small>100%</small><small>125%</small><small>140%</small></span></label>
    <fieldset><legend>Плотность интерфейса</legend><div className="appearance-density">{[['compact','Компактно'],['normal','Обычно'],['spacious','Просторно']].map(([id,label])=><button key={id} type="button" aria-pressed={draft.density===id} onClick={()=>set('density',id)}>{label}</button>)}</div></fieldset>
    <label className="appearance-contrast"><span>Повышенный контраст</span><input role="switch" type="checkbox" checked={draft.contrast} onChange={e=>set('contrast',e.target.checked)}/></label>
+   <div>
+    <label className="appearance-contrast"><span>Запретить поворот экрана</span><input type="checkbox" checked={draft.lockOrientation} onChange={e=>set('lockOrientation',e.target.checked)} aria-describedby="appearance-orientation-help"/></label>
+    <small id="appearance-orientation-help">Для установленного приложения на устройствах с поддержкой блокировки.</small>
+   </div>
    <WallpaperSettings draft={draft} setDraft={setDraft} busy={wallpaperBusy} onBusy={setWallpaperBusy}/>
    <div className="appearance-actions"><button className="primary" type="submit" disabled={wallpaperBusy}>Применить</button><button type="button" disabled={wallpaperBusy} onClick={()=>setDraft({...DEFAULT_APPEARANCE})}><RotateCcw size={16}/>Сбросить</button></div>
   </form>

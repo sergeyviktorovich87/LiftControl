@@ -6,7 +6,8 @@ let workerStatus='pending';
 const listeners=new Set();
 const notify=()=>listeners.forEach(fn=>fn());
 export const subscribePwa=fn=>{listeners.add(fn);return()=>listeners.delete(fn);};
-export const pwaState=()=>({canInstall:!!installPrompt,workerStatus,standalone:window.matchMedia('(display-mode: standalone)').matches||navigator.standalone===true});
+export const pwaState=()=>({canInstall:!!installPrompt,workerStatus,standalone:
+ window.matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches||navigator.standalone===true});
 export function startPwa(){
  if(PREVIEW||started)return;
  started=true;
