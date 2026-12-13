@@ -71,6 +71,7 @@ urlpatterns += [
     path('home/condition/', home_condition.condition),
     path('home/attention/<int:pk>/', home_condition.attention_tickets),
     path('mobile/push/content/', notification_content.fetch_content),
+    path('push/ticket/<int:pk>/', notification_content.web_ticket),
     path('notifications/', notification_inbox.inbox),
     path('notifications/revision/', notification_inbox.revision),
     path('notifications/counts/', notification_inbox.counts),

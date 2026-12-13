@@ -1,13 +1,15 @@
-"""Full text stays on the authenticated server; FCM carries a short-lived capability."""
+"""Authenticated access to full push notification content."""
 from django.core import signing
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.crypto import constant_time_compare
+from rest_framework import serializers
 from rest_framework.decorators import api_view, authentication_classes, permission_classes, throttle_classes
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
+from .access import MemberAccess, org
 from .models import (MobileSession, Membership, TicketEvent, PersonalTaskEvent,
                      ChatMessage, CommissioningMessage, CommissioningProgress,
                      TicketComment)
@@ -25,6 +27,43 @@ def ticket_text(event):
 def task_text(event):
     t = event.task
     return '\n'.join(filter(None, [t.title, t.description, event.reason]))
+
+
+@api_view(['GET'])
+@permission_classes([MemberAccess])
+def web_ticket(request, pk):
+    from .notification_preferences import ticket_recipients
+    from .ticket_flow import can_accept_ticket, can_acknowledge_entrapment, entrapment_acknowledged
+
+    identifier = serializers.IntegerField(min_value=1, max_value=2**63 - 1)
+    recipient_id = identifier.run_validation(request.query_params.get('recipient', ''))
+    event_id = identifier.run_validation(request.query_params.get('event', ''))
+    if recipient_id != request.user.pk:
+        raise PermissionDenied('Уведомление адресовано другому пользователю.')
+    organization = org(request.user)
+    event = get_object_or_404(
+        TicketEvent.objects.select_related(
+            'ticket__building', 'ticket__elevator__building', 'ticket__elevator__assigned_technician',
+            'ticket__second_elevator', 'ticket__organization',
+        ).prefetch_related('ticket__extra_elevators'),
+        pk=event_id, organization=organization, ticket_id=pk, ticket__organization=organization,
+    )
+    ticket = event.ticket
+    if not ticket_recipients(ticket, event.action).filter(user_id=recipient_id).exists():
+        raise PermissionDenied('Нет доступа.')
+    return Response({
+        'status': ticket.status,
+        'priority': ticket.priority,
+        'updated_at': ticket.updated_at.isoformat(),
+        'title': ticket.title,
+        'address': ticket.location_address,
+        'body': ticket_text(event),
+        'organization_name': organization.name,
+        'can_accept': can_accept_ticket(request.user, ticket),
+        'can_acknowledge_entrapment': (
+            can_acknowledge_entrapment(request.user, ticket) and not entrapment_acknowledged(ticket)
+        ),
+    }, headers={'Cache-Control': 'private, no-store'})
 
 
 def inbox_text(row):

@@ -27,23 +27,35 @@ async function foreground(company){
  })));return states.some(Boolean);
 }
 function compact(text){return String(text||'').replace(/\s+/g,' ').trim();}
-function notificationActions(url,command){
+function notificationActions(url,commands){
  const route=new URL(url,self.location.origin);
  const labels={'#chat':'Открыть чат','#commissioning-chat':'Открыть чат','#tickets':'К заявке','#tasks':'К заданию','#duty':'К графику','#parts':'К запчастям'};
- const open={action:'open',title:labels[route.hash]||'Открыть'};
- if(!command)return [open];
- return [{action:command.name,title:command.label},open];
+ const actions=commands.map(command=>({action:command.name,title:command.label}));
+ if(actions.length<2)actions.push({action:'open',title:labels[route.hash]||'Открыть'});
+ return actions;
 }
-function display(tag,id,data,title,body,url,critical,command=null){
+function display(tag,id,data,title,body,url,critical,{commands=[],confirm=true,fullBody=false}={}){
  const previous=displayJobs.get(tag)||Promise.resolve();
  const job=previous.catch(()=>{}).then(async()=>{
   const shown=await cursor(tag);
   if(shown>=id){if(shown===id)await receipt(data);return;}
   const active=await foreground(Number(data.organization_id));
-  await self.registration.showNotification(title.slice(0,120),{body:body.slice(0,1000),actions:notificationActions(url,command),icon:'/pwa-icon-192.png',tag,silent:active,renotify:critical,requireInteraction:critical,...(active?{}:{vibrate:critical?[600,120,600,120,600]:[250,100,250]}),data:{url,event_id:id,command}});
-  // Commit only AFTER successful display. Storage failures cannot drop a push.
-  await cursor(tag,id);await receipt(data);
+  await self.registration.showNotification(title.slice(0,120),{body:fullBody?body:body.slice(0,1000),actions:notificationActions(url,commands),icon:'/pwa-icon-192.png',tag,silent:active,renotify:critical,requireInteraction:critical,...(active?{}:{vibrate:critical?[600,120,600,120,600]:[250,100,250]}),data:{url,event_id:id,commands}});
+  // Leave temporary previews unconfirmed so the delivery worker can retry them.
+  if(confirm){await cursor(tag,id);await receipt(data);}
  });displayJobs.set(tag,job);job.finally(()=>{if(displayJobs.get(tag)===job)displayJobs.delete(tag);}).catch(()=>{});return job;
+}
+async function ticketPushContent(url){
+ for(let attempt=0;attempt<2;attempt++){
+  try{
+   const response=await privateFetch(url);
+   if(response.ok)return {current:await response.json()};
+   if(response.status===404)return {skip:true};
+   if(response.status===401||response.status===403)return {confirm:true};
+   if(response.status!==429&&response.status<500)break;
+  }catch{}
+ }
+ return {confirm:false};
 }
 async function handlePush(data){
  if(!data)return;
@@ -65,19 +77,34 @@ async function handlePush(data){
  }
  const url=ticketURL(data);if(!url)return;
  const personal=data.target==='task',objectId=Number(personal?data.task_id:data.ticket_id),tag=`org-${company}-${personal?'task':'ticket'}-${objectId}`;
- let command=null,title='Рабочая панель',body='Новое уведомление. Откройте приложение для просмотра.',critical=!personal&&data.priority==='ENTRAPMENT'&&['created','reassigned','escalated'].includes(data.kind);
- try{const result=await privateFetch(`/api/${personal?'tasks':'tickets'}/${objectId}/?organization=${company}`);
+ const commands=[],recipient=data.recipient_id;
+ let title='Рабочая панель',body='Новое уведомление. Откройте приложение для просмотра.';
+ let critical=!personal&&data.priority==='ENTRAPMENT'&&['created','reassigned','escalated'].includes(data.kind);
+ if(!personal){
+  if(!Number.isSafeInteger(recipient)||recipient<1)return;
+  const {current,skip,confirm}=await ticketPushContent(`/api/push/ticket/${objectId}/?organization=${company}&event=${id}&recipient=${recipient}`);
+  if(skip)return;
+  if(!current)return display(tag,id,data,title,body,url,critical,{confirm});
+  if(current.status!==data.status||(data.priority&&current.priority!==data.priority))return;
+  const heading=critical?'Застревание':compact(data.title)||'Заявка';
+  title=[heading,compact(current.address)||compact(current.title)].filter(Boolean).join(' · ');
+  body=[current.body,compact(current.organization_name)].filter(Boolean).join('\n')||body;
+  if(current.updated_at){
+   if(current.can_accept)commands.push({name:'accept',label:'Принять заявку',recipient,updated_at:current.updated_at});
+   if(current.can_acknowledge_entrapment)commands.push({name:'acknowledge-entrapment',label:'Подтвердить вызов',recipient,updated_at:current.updated_at});
+  }
+  return display(tag,id,data,title,body,url,critical,{commands,fullBody:true});
+ }
+ try{const result=await privateFetch(`/api/tasks/${objectId}/?organization=${company}`);
   if(result.status===404)return;
-  if(result.ok){const current=await result.json();critical=!personal&&current.priority==='ENTRAPMENT'&&['created','reassigned','escalated'].includes(data.kind);if(current.status!==data.status||(!personal&&data.priority&&current.priority&&current.priority!==data.priority))return;const heading=compact(data.title)||title,subject=compact(current.title),address=compact(current.address);
-   title=[critical?'Застревание':heading, address||subject, address&&subject!==address?subject:''].filter(Boolean).join(' · ');
+  if(result.ok){const current=await result.json();if(current.status!==data.status)return;const heading=compact(data.title)||title,subject=compact(current.title);
+   title=[heading,subject].filter(Boolean).join(' · ');
    body=[subject,compact(data.body),compact(data.organization_name)].filter(Boolean).join(' · ')||body;
-   if(Number.isSafeInteger(data.recipient_id)&&data.recipient_id>0&&current.updated_at){
-    if(!personal&&current.can_acknowledge_entrapment&&!current.entrapment_acknowledged)command={name:'acknowledge-entrapment',label:'Подтвердить вызов'};
-    else if(current.can_accept)command={name:'accept',label:personal?'Принять задание':'Принять заявку'};
-    if(command)Object.assign(command,{recipient:data.recipient_id,updated_at:current.updated_at});
-   }}
+   if(Number.isSafeInteger(recipient)&&recipient>0&&current.updated_at&&current.can_accept)
+    commands.push({name:'accept',label:'Принять задание',recipient,updated_at:current.updated_at});
+  }
  }catch{}
- await display(tag,id,data,title,body,url,critical,command);
+ await display(tag,id,data,title,body,url,false,{commands});
 }
 self.addEventListener('push',event=>event.waitUntil((async()=>{let data;try{data=event.data?.json();}catch{return;}await handlePush(data);})()));
 async function openPush(url){
@@ -89,7 +116,8 @@ async function openPush(url){
  return clients.openWindow(url);
 }
 async function handleClick(notification,action){
- const {url:raw,command}=notification.data||{};
+ const {url:raw,commands,command:legacyCommand}=notification.data||{};
+ const command=commands?.find(item=>item.name===action)||legacyCommand;
  const url=safeURL(raw)?raw:'/#notifications';
  if(!command||action!==command.name||!safeURL(raw)||!['accept','acknowledge-entrapment'].includes(action))return openPush(url);
  const route=new URL(raw,self.location.origin),personal=route.hash==='#tasks';
