@@ -7,9 +7,9 @@ import subprocess
 import sys
 import tempfile
 import time
-from urllib.parse import urljoin
 from urllib.request import urlopen
 
+from PIL import Image
 from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -24,16 +24,33 @@ def download_label(browser, base, cookie, org, destination):
         page.get_by_role('button',name=re.compile('Фотозавеса BLT')).click()
         page.get_by_role('button',name='Создать QR',exact=True).click()
         label = page.get_by_role('dialog',name='QR-наклейка')
-        print_link = label.get_by_role('link',name='Печать',exact=True)
-        expect(print_link).to_be_visible()
-        print_link_url = print_link.get_attribute('href')
-        pdf = page.request.get(urljoin(base,print_link_url))
-        assert pdf.ok and pdf.headers['content-type'] == 'application/pdf'
-        assert len(re.findall(rb'/Type\s*/Page\b',pdf.body())) == 1
-        print('QR label: one A4 PDF page',flush=True)
+        print_button = label.get_by_role('button',name='Печать',exact=True)
+        expect(print_button).to_be_enabled()
+        frame = label.locator('iframe[title="Этикетка для печати"]')
+        frame.evaluate("frame => { frame.contentWindow.print = () => { frame.dataset.printed = 'yes'; }; }")
+        print_button.click()
+        expect(frame).to_have_attribute('data-printed','yes')
+        assert len(context.pages) == 1
+        # Apply print media to the exact isolated label document, without the app's tall layout.
+        document = frame.evaluate("frame => '<!doctype html>' + frame.contentDocument.documentElement.outerHTML")
+        paper = context.new_page()
+        paper.goto(base+'/api/health/')
+        paper.set_content(document)
+        expect(paper.locator('img')).to_have_js_property('complete',True)
+        paper.wait_for_function("() => document.querySelector('img')?.naturalWidth > 0")
+        for margin in ('0mm','5mm','12mm'):
+            pdf = paper.pdf(format='A4',prefer_css_page_size=True,
+                            margin={side:margin for side in ('top','right','bottom','left')})
+            assert len(re.findall(rb'/Type\s*/Page\b',pdf)) == 1
+        paper.close()
+        print('QR label: isolated native print and one A4 page',flush=True)
         with page.expect_download() as downloaded:
             label.get_by_role('link',name='Скачать PNG').click()
         downloaded.value.save_as(destination)
+        with Image.open(destination) as image:
+            pixels = image.convert('RGB')
+            assert pixels.getpixel((4,20)) == (0,0,0)
+            assert pixels.getpixel((0,20)) == (255,255,255)
         label.get_by_role('button',name='Закрыть',exact=True).click()
         card = page.get_by_role('dialog',name='Карточка запчасти')
         await_qr = card.get_by_role('button',name='Посмотреть QR',exact=True)
@@ -42,7 +59,10 @@ def download_label(browser, base, cookie, org, destination):
         page.reload()
         page.get_by_role('button',name=re.compile('Фотозавеса BLT')).click()
         await_qr.click()
-        expect(label.get_by_role('link',name='Печать',exact=True)).to_have_attribute('href',print_link_url)
+        expect(label.get_by_role('button',name='Печать',exact=True)).to_be_enabled()
+        with page.expect_download() as repeated:
+            label.get_by_role('link',name='Скачать PNG').click()
+        assert repeated.value.path().read_bytes() == destination.read_bytes()
         label.get_by_role('button',name='Закрыть',exact=True).click()
         card.get_by_label('Фото запчасти',exact=True).set_input_files({
             'name':'part.png', 'mimeType':'image/png', 'buffer':destination.read_bytes(),

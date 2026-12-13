@@ -19,6 +19,9 @@ export async function makeLabel(item,organization) {
   context.fillText(organization,label.width/2,qr.height+112,label.width-30);
   context.font='16px monospace';
   context.fillText(item.code,label.width/2,qr.height+138,label.width-30);
+  context.strokeStyle='#000';
+  context.lineWidth=3;
+  context.strokeRect(4.5,4.5,label.width-9,label.height-9);
   const blob=await new Promise((resolve,reject)=>{
     label.toBlob(result=>result?resolve(result):reject(new Error('PNG encoding failed')),'image/png');
   });
