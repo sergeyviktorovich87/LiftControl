@@ -124,8 +124,10 @@ export default function App(){
  useEffect(()=>{
   document.title=user?.organization||'Рабочая панель';
   const manifest=document.querySelector('link[rel="manifest"]');if(manifest){manifest.crossOrigin='use-credentials';manifest.href='/manifest.webmanifest'+(user?.organization_id?'?organization='+user.organization_id:'');}
+  const touchIcon=document.querySelector('link[rel="apple-touch-icon"]');
+  if(touchIcon)touchIcon.href=user?.pwa_icon_url||'/pwa-icon-192.png';
   let apple=document.querySelector('meta[name="apple-mobile-web-app-title"]');if(!apple){apple=document.createElement('meta');apple.name='apple-mobile-web-app-title';document.head.append(apple);}apple.content=user?.organization||'Рабочая панель';
- },[user?.organization,user?.organization_id]);
+ },[user?.organization,user?.organization_id,user?.pwa_icon_url]);
  useEffect(()=>{const handler=()=>{if(backNavigation.hasLayers()){if(backNavigation.isRestoring()||backNavigation.currentUrl()===location.href)return;backNavigation.clear();}const next=pageFromHash();if(nav.some(n=>n[0]===next)&&(!commissioningPages.includes(next)||user?.can_commissioning)&&(next!=='lift-documents'||user?.can_manage_lift_documents)&&(!user?.commissioning_only||[...commissioningPages,'notifications','settings','vacations'].includes(next))){setPage(next);setSearch('');setMenu(false);setModal(null);}};window.addEventListener('hashchange',handler);return()=>window.removeEventListener('hashchange',handler);},[user?.commissioning_only,user?.can_commissioning,user?.can_manage_lift_documents]);
  useEffect(()=>{if(!menu)return;record('navigation','sidebar','opened');const prev=document.activeElement;sidebar.current?.querySelector('.active')?.focus();const unlock=lockBodyScroll();return()=>{unlock();prev?.focus();};},[menu]);
  useEffect(()=>{

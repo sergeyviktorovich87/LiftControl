@@ -9,6 +9,7 @@ from django.views.decorators.http import require_safe
 from rest_framework.exceptions import PermissionDenied
 
 from .access import select_organization, org
+from .pwa_icons import organization_icon_url
 
 
 @require_safe
@@ -27,6 +28,9 @@ def manifest(request):
         data['name'] = company.name
         data['short_name'] = company.name
         data['start_url'] = f'/?organization={company.pk}'
+        for icon in data['icons']:
+            size = int(icon['sizes'].split('x', 1)[0])
+            icon['src'] = organization_icon_url(company.name, size) or icon['src']
     # Keep the installed app ID and scope stable: no duplicate installs or lost push.
     response = JsonResponse(data, content_type='application/manifest+json', json_dumps_params={'ensure_ascii': False})
     response['Cache-Control'] = 'private, no-store'

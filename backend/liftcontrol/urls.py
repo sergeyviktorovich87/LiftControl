@@ -6,9 +6,10 @@ from django.contrib.auth.decorators import login_required
 from django.contrib.auth.views import LoginView
 from django.views.decorators.cache import never_cache
 from django.views.generic import TemplateView
-from django.urls import include, path
+from django.urls import include, path, re_path
 from core.employee_password import password_setup_page
 from core.branding import manifest
+from core.pwa_icons import monogram
 
 # Administrative configuration is reserved to superusers. Operational roles use the app.
 admin.site.has_permission = lambda request: request.user.is_active and request.user.is_superuser
@@ -36,6 +37,7 @@ def pwa_asset(request, filename, content_type):
 
 urlpatterns = [
     path('manifest.webmanifest', manifest, name='pwa-manifest'),
+    re_path(r'^pwa-monograms/v1/(?P<glyph_code>[0-9a-f]{4})/(?P<size>192|512)\.png$', monogram, name='pwa-monogram-v1'),
     path('pwa-icon-192.png', pwa_asset, {'filename': 'pwa-icon-192.png', 'content_type': 'image/png'}, name='pwa-icon-192'),
     path('pwa-icon-512.png', pwa_asset, {'filename': 'pwa-icon-512.png', 'content_type': 'image/png'}, name='pwa-icon-512'),
     path('sw.js', service_worker, name='service-worker'),
