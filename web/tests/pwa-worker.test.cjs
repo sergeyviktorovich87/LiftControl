@@ -40,18 +40,19 @@ function pushWorker(network,{failShow=0}={}){
  const push=async data=>{let done;handlers.push({data:{json:()=>data},waitUntil:value=>done=value});return done;};
  return {push,handlers,shown,receipts,closed,opened,get calls(){return calls;}};
 }
-const pushData={organization_id:1,ticket_id:4,event_id:12,status:'NEW',kind:'created',priority:'NORMAL',title:'Новая заявка',body:'Закрытое описание',receipt_token:'signed-token'};
+const pushData={organization_id:1,ticket_id:4,event_id:12,recipient_id:6,status:'NEW',kind:'created',priority:'NORMAL',title:'Новая заявка',body:'Закрытое описание',receipt_token:'signed-token'};
+const currentTicket={status:'NEW',priority:'NORMAL',body:'Описание с сервера'};
 test('a received push is shown and confirmed even when IndexedDB is unavailable',async()=>{
- const p=pushWorker(async()=>new Response(JSON.stringify({status:'NEW',priority:'NORMAL'})));
- await p.push(pushData);assert.equal(p.shown.length,1);assert.equal(p.shown[0].body,'Закрытое описание');assert.equal(p.receipts.length,1);
+ const p=pushWorker(async()=>Response.json(currentTicket));
+ await p.push(pushData);assert.equal(p.shown.length,1);assert.equal(p.shown[0].body,'Описание с сервера');assert.equal(p.receipts.length,1);
  await p.push(pushData);assert.equal(p.shown.length,1);assert.equal(p.receipts.length,2,'Replays can recover a lost receipt without a second notification');
 });
 test('network failure produces a generic notification without exposing payload content',async()=>{
- const p=pushWorker(async()=>{throw Error('offline');});await p.push(pushData);assert.equal(p.shown.length,1);assert(!p.shown[0].body.includes('Закрытое'));assert.equal(p.shown[0].title,'Рабочая панель');
+ const p=pushWorker(async()=>{throw Error('offline');});await p.push(pushData);assert.equal(p.shown.length,1);assert(!p.shown[0].body.includes('Закрытое'));assert.equal(p.shown[0].title,'Рабочая панель');assert.equal(p.receipts.length,0);
 });
 test('organization branding is shown only after authorized content fetch',async()=>{
  const branded={...pushData,organization_name:'Эверест'};
- const good=pushWorker(async()=>new Response(JSON.stringify({status:'NEW',priority:'NORMAL'})));
+ const good=pushWorker(async()=>Response.json({...currentTicket,organization_name:'Эверест'}));
  await good.push(branded);assert.match(good.shown[0].body,/Эверест/);
  const expired=pushWorker(async()=>new Response('{}',{status:403}));
  await expired.push(branded);assert.equal(expired.shown[0].title,'Рабочая панель');assert(!expired.shown[0].body.includes('Закрытое'));
@@ -62,10 +63,44 @@ test('expired authentication shows only generic content; stale state is suppress
  const stale=pushWorker(async()=>new Response(JSON.stringify({status:'DONE'})));await stale.push(pushData);assert.equal(stale.shown.length,0);assert.equal(stale.closed.length,0);
 });
 test('dedup cursor is committed after successful display, not before',async()=>{
- const p=pushWorker(async()=>new Response(JSON.stringify({status:'NEW'})),{failShow:1});await assert.rejects(p.push(pushData));assert.equal(p.receipts.length,0);await p.push(pushData);assert.equal(p.shown.length,1);assert.equal(p.calls,2);
+ const p=pushWorker(async()=>Response.json(currentTicket),{failShow:1});await assert.rejects(p.push(pushData));assert.equal(p.receipts.length,0);await p.push(pushData);assert.equal(p.shown.length,1);assert.equal(p.calls,2);
 });
 test('concurrent duplicate events produce one notification',async()=>{
- const p=pushWorker(async()=>new Response(JSON.stringify({status:'NEW'})));await Promise.all([p.push(pushData),p.push(pushData)]);assert.equal(p.shown.length,1);
+ const p=pushWorker(async()=>Response.json(currentTicket));await Promise.all([p.push(pushData),p.push(pushData)]);assert.equal(p.shown.length,1);
+});
+test('a burst keeps each ticket address, full description and accept action',async()=>{
+ const details='Не закрываются двери. '.repeat(100)+'Кабина на третьем этаже.';
+ const events=Array.from({length:20},(_,i)=>({...pushData,ticket_id:i+1,event_id:40+i,receipt_token:'signed-'+i}));
+ const p=pushWorker(async url=>{
+  const route=new URL(url,'https://lift.example');
+  const id=Number(route.pathname.split('/')[4]);
+  assert.equal(route.searchParams.get('event'),String(events[id-1].event_id));
+  assert.equal(route.searchParams.get('recipient'),'6');
+  return Response.json({...currentTicket,address:'Ленина, '+id,body:`Лифт 2\n${details}`,can_accept:true,updated_at:'stamp'});
+ });
+ await Promise.all(events.map(p.push));
+ assert.equal(p.shown.length,20);
+ assert.equal(new Set(p.shown.map(notice=>notice.tag)).size,20);
+ assert.equal(p.receipts.length,20);
+ for(const event of events){
+  const notice=p.shown.find(item=>item.tag===`org-1-ticket-${event.ticket_id}`);
+  assert.equal(notice.title,`Новая заявка · Ленина, ${event.ticket_id}`);
+  assert.equal(notice.body,`Лифт 2\n${details}`);
+  assert.equal(notice.actions[0].title,'Принять заявку');
+ }
+});
+test('a retry replaces a generic ticket notification with full content',async()=>{
+ let requests=0;
+ const p=pushWorker(async()=>++requests<=2?new Response(null,{status:503}):
+  Response.json({...currentTicket,can_accept:true,updated_at:'stamp'}));
+ await p.push(pushData);
+ assert.equal(p.receipts.length,0);
+ await p.push(pushData);
+ assert.equal(requests,3);
+ assert.equal(p.shown[0].tag,p.shown[1].tag);
+ assert.equal(p.shown[1].body,currentTicket.body);
+ assert.equal(p.shown[1].actions[0].title,'Принять заявку');
+ assert.equal(p.receipts.length,1);
 });
 test('chat and commissioning inbox pushes use authenticated current content',async()=>{
  const p=pushWorker(async url=>{assert.match(url,/\/api\/push\/inbox\/18/);return new Response(JSON.stringify({id:18,read:false,title:'Чат наладчиков',body:'Новая запись',url:'/?organization=1#commissioning-chat'}));});await p.push({target:'inbox',organization_id:1,inbox_id:18,event_id:18});assert.equal(p.shown[0].title,'Чат наладчиков · Новая запись');assert.equal(p.shown[0].data.url,'/?organization=1#commissioning-chat');
@@ -99,7 +134,7 @@ test('ticket action binds the click to the current recipient, organization and i
  const p=pushWorker(async(url,options)=>{
   if(url==='/api/me/?organization=1')return Response.json({id:6,organization_id:1,csrf:'current'});
   if(options.method==='POST'){update={url,options};return Response.json({status:'IN_PROGRESS'});}
-  return Response.json({status:'NEW',title:'Не открываются двери',address:'Ленина, 10',can_accept:true,updated_at:'stamp'});
+  return Response.json({...currentTicket,title:'Не открываются двери',address:'Ленина, 10',can_accept:true,updated_at:'stamp'});
  });
  await p.push({...pushData,recipient_id:6});
  const notice=p.shown[0];assert.match(notice.title,/Ленина, 10/);assert.equal(notice.actions[0].action,'accept');
@@ -108,13 +143,16 @@ test('ticket action binds the click to the current recipient, organization and i
  assert.deepEqual(JSON.parse(update.options.body),{push_context:{recipient:6,updated_at:'stamp'}});
  assert.match(p.opened[0],/pushResult=accepted/);
 });
-test('duty acknowledgement takes precedence and cannot be applied from another account',async()=>{
+test('duty entrapment offers both actions and cannot be changed from another account',async()=>{
  const p=pushWorker(async url=>url.startsWith('/api/me/')?Response.json({id:7,csrf:'new',organization_id:1}):
  Response.json({status:'NEW',priority:'ENTRAPMENT',can_accept:true,can_acknowledge_entrapment:true,updated_at:'stamp'}));
  await p.push({...pushData,priority:'ENTRAPMENT',recipient_id:6});
- const notice=p.shown[0];assert.equal(notice.actions[0].action,'acknowledge-entrapment');
- let done;p.handlers.notificationclick({action:notice.actions[0].action,notification:{...notice,close(){}},waitUntil:value=>done=value});await done;
- assert.match(p.opened[0],/pushResult=review/);
+ const notice=p.shown[0];assert.equal(notice.actions[0].action,'accept');assert.equal(notice.actions[1].action,'acknowledge-entrapment');
+ for(const {action} of notice.actions){
+  let done;p.handlers.notificationclick({action,notification:{...notice,close(){}},waitUntil:value=>done=value});await done;
+ }
+ assert.equal(p.opened.length,2);
+ assert.ok(p.opened.every(url=>url.includes('pushResult=review')));
 });
 test('only an assigned personal task offers acceptance',async()=>{
  for(const allowed of [false,true]){

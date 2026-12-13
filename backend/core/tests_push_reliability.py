@@ -28,6 +28,35 @@ class PushReliabilityTests(TestCase):
         with patch('pywebpush.webpush') as transport:
             self.assertEqual(deliver_one(row,self.config),'SENT')
         payload=json.loads(transport.call_args.kwargs['data']);self.assertIn('receipt_token',payload);self.assertIn('Тестовый адрес',payload['body']);self.assertLessEqual(len(transport.call_args.kwargs['data'].encode('utf8')),3000);self.assertGreater(transport.call_args.kwargs['ttl'],300)
+    def test_web_ticket_content_and_actions_are_scoped_to_recipient_and_event(self):
+        ticket = self.ticket()
+        description = 'Не закрываются двери. ' * 200 + 'Кабина на третьем этаже.'
+        Ticket.objects.filter(pk=ticket.pk).update(description=description)
+        event = ticket.events.get(action='created')
+        other_event = self.ticket().events.get(action='created')
+        other_tech = Technician.objects.create(full_name='Другой механик')
+        other_worker = self.user('other-worker', 'MECHANIC', other_tech)
+        other_org = Organization.objects.create(name='Другая организация')
+        Membership.objects.create(organization=other_org, user=self.worker, role='DISPATCHER')
+        url = f'/api/push/ticket/{ticket.pk}/'
+        params = {'organization': self.company.pk, 'event': event.pk, 'recipient': self.worker.pk}
+
+        self.client.force_authenticate(self.worker)
+        response = self.client.get(url, params)
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response['Cache-Control'], 'private, no-store')
+        self.assertEqual(response.data['address'], 'Тестовый адрес')
+        self.assertIn(description, response.data['body'])
+        self.assertTrue(response.data['can_accept'])
+        self.assertEqual(self.client.get(url, {**params, 'event': other_event.pk}).status_code, 404)
+        self.assertEqual(self.client.get(url, {**params, 'organization': other_org.pk}).status_code, 404)
+
+        self.client.force_authenticate(other_worker)
+        self.assertEqual(self.client.get(url, params).status_code, 403)
+        response = self.client.get(url, {**params, 'recipient': other_worker.pk})
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertFalse(response.data['can_accept'])
+
     def test_tray_accept_requires_matching_user_and_current_ticket(self):
         ticket = self.ticket()
         self.client.force_authenticate(self.worker)
