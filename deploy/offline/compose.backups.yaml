@@ -1,0 +1,9 @@
+services:
+  api:
+    volumes:
+      - type: bind
+        source: /srv/liftcontrol-data/backups
+        target: /server-backups
+        read_only: true
+        bind:
+          create_host_path: false

@@ -9,8 +9,12 @@ import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
-REPORTLAB_WHEEL = 'reportlab-4.4.9-py3-none-any.whl'
-REPORTLAB_SHA256 = '68e2d103ae8041a37714e8896ec9b79a1c1e911d68c3bd2ea17546568cf17bfd'
+WHEELS = {
+    'defusedxml-0.7.1-py2.py3-none-any.whl': 'a352e7e428770286cc899e2542b6cdaedb2b4953ff269a210103ec58f6198a61',
+    'et_xmlfile-2.0.0-py3-none-any.whl': '7a91720bc756843502c3b7504c77b8fe44217c85c537d85037f0f536151b2caa',
+    'openpyxl-3.1.5-py2.py3-none-any.whl': '5282c12b107bffeef825f4617dc029afaf41d0ea60823bbb665ef3079dc79de2',
+    'reportlab-4.4.9-py3-none-any.whl': '68e2d103ae8041a37714e8896ec9b79a1c1e911d68c3bd2ea17546568cf17bfd',
+}
 FONT_DIR = Path('/usr/share/fonts/truetype/dejavu')
 
 
@@ -34,9 +38,9 @@ def main():
     if '/static/web/assets/' not in (web/'index.html').read_text():
         raise ValueError('Build web with npm run build -- --base=/static/web/')
     version = re.search(r"^VERSION = '(\d+\.\d+\.\d+)'$", (ROOT/'backend/core/updates.py').read_text(), re.M).group(1)
-    wheel = args.wheel_dir/REPORTLAB_WHEEL
-    if hashlib.sha256(wheel.read_bytes()).hexdigest() != REPORTLAB_SHA256:
-        raise ValueError('Unexpected ReportLab wheel checksum')
+    for filename, checksum in WHEELS.items():
+        if hashlib.sha256((args.wheel_dir / filename).read_bytes()).hexdigest() != checksum:
+            raise ValueError(f'Unexpected wheel checksum: {filename}')
     destination=Path(args.output).resolve();destination.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='liftcontrol-offline-update-') as temp:
         package=Path(temp)/f'LiftControl-v{version}-update'
@@ -50,11 +54,12 @@ def main():
         shutil.copyfile(ROOT/'backend/requirements.txt',payload/'requirements.txt')
         shutil.copyfile(ROOT/'deploy/api/PUBLISH-ANDROID.md',package/'PUBLISH-ANDROID.md')
         (package/'wheels').mkdir()
-        shutil.copyfile(wheel,package/'wheels'/wheel.name)
+        for filename in WHEELS:
+            shutil.copyfile(args.wheel_dir / filename, package / 'wheels' / filename)
         fonts=payload/'fonts'; fonts.mkdir()
         shutil.copyfile(FONT_DIR/'DejaVuSans.ttf',fonts/'DejaVuSans.ttf')
         shutil.copyfile('/usr/share/doc/fonts-dejavu-core/copyright',fonts/'DejaVu-LICENSE.txt')
-        for filename in ('Dockerfile','update-panel.sh','UPDATE.md','compose.media.yaml','compose.uploads.yaml','compose.fcm-updates.yaml','compose.inspections.yaml','copy-media.py','backup-media.py','compact-image.py','load-release-image.py','retire-rollback-images.py','check-workers.py','liftcontrol-workers.service','liftcontrol-workers.timer','github-updater.py','install-auto-update.sh','liftcontrol-github-update.service','liftcontrol-github-update.timer','github-update-bridge.py','liftcontrol-github-bridge.service','liftcontrol-github-bridge.timer'):
+        for filename in ('Dockerfile','update-panel.sh','UPDATE.md','compose.media.yaml','compose.uploads.yaml','compose.fcm-updates.yaml','compose.inspections.yaml','compose.backups.yaml','copy-media.py','backup-media.py','liftcontrol-panel-backup.service','liftcontrol-panel-backup.timer','compact-image.py','load-release-image.py','retire-rollback-images.py','check-workers.py','liftcontrol-workers.service','liftcontrol-workers.timer','github-updater.py','install-auto-update.sh','liftcontrol-github-update.service','liftcontrol-github-update.timer','github-update-bridge.py','liftcontrol-github-bridge.service','liftcontrol-github-bridge.timer'):
             shutil.copyfile(ROOT/'deploy/offline'/filename,package/filename)
         for filename in ('access.py','setup-public.sh','renew-public.sh','status-public.sh','rollback-public.sh'):
             shutil.copyfile(ROOT/'deploy/public'/filename,package/filename)

@@ -209,6 +209,44 @@ const sectionTitles={profile:'Профиль',notifications:'Уведомлен�
    assert.equal(await page.getByRole('button',{name:'Проверить обновления',exact:true}).count(),0,'Only server owner can update');
   }
   if(admin){
+   let backupState='idle', applied=0;
+   await page.route('**/api/data/**',async route=>{
+    const request=route.request(), suffix=new URL(request.url()).pathname.replace('/api/data/','');
+    const archive={name:'liftcontrol-20261213-033000.tar.gz',updated:1797132600,bytes:1024};
+    if(suffix==='backups/'&&request.method()==='POST'){
+     backupState='completed';
+     return route.fulfill({status:202,json:{request_id:1}});
+    }
+    if(suffix==='backups/')return route.fulfill({json:{available:true,state:backupState,archive}});
+    if(suffix==='inspections/export/')return route.fulfill({body:'test export'});
+    if(suffix==='inspections/preview/'){
+     assert(request.postData()?.includes('dates.xlsx'));
+     return route.fulfill({json:{changes:[{row:2,address:'Ленина, 5',lift:'001',before:null,after:'2027-03-15'}],
+      errors:[],unchanged:1,token:'approved-plan'}});
+    }
+    if(suffix==='inspections/apply/'){
+     assert.equal(request.postDataJSON().token,'approved-plan');applied++;
+     return route.fulfill({json:{updated:1}});
+    }
+    return route.fulfill({status:404});
+   });
+   await page.setViewportSize({width:320,height:680});
+   await page.goto(origin+'/#settings/data');
+   const exchange=page.getByRole('region',{name:'Освидетельствование',exact:true});
+   const backup=page.getByRole('region',{name:'Полная резервная копия',exact:true});
+   await exchange.getByRole('button',{name:'Загрузить Excel',exact:true}).waitFor();
+   const [file]=await Promise.all([page.waitForEvent('download'),exchange.getByRole('button',{name:'Выгрузить Excel'}).click()]);
+   assert.equal(file.suggestedFilename(),'Освидетельствования.xlsx');
+   await exchange.locator('input[type=file]').setInputFiles({name:'dates.xlsx',mimeType:'application/octet-stream',buffer:Buffer.from('fixture')});
+   await exchange.getByText('Проверка импорта',{exact:true}).waitFor();
+   assert.equal(applied,0);
+   await exchange.getByRole('button',{name:'Применить изменения'}).click();
+   await exchange.getByText('Обновлено карточек: 1',{exact:true}).waitFor();
+   assert.equal(applied,1);
+   await backup.getByRole('button',{name:'Создать резервную копию'}).click();
+   await backup.getByText('Резервная копия создана',{exact:true}).waitFor();
+   assert((await backup.getByRole('link',{name:'Скачать архив'}).getAttribute('href')).includes('liftcontrol-20261213-033000.tar.gz'));
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,'Data tools fit 320px');
    await page.goto(origin+'/#technicians');await page.getByRole('heading',{name:'Сотрудники',exact:true}).waitFor();
    assert.equal(await page.locator('.staff-row').count(),20);
    await page.getByLabel('Поиск сотрудника',{exact:true}).fill('Сотрудник 099');

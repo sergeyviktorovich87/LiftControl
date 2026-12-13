@@ -111,7 +111,8 @@ secrets:
             # Exercise the checker directly against the isolated CI Docker socket.
             run('systemctl', 'stop', 'liftcontrol-workers.timer', 'liftcontrol-workers.service')
         current=command+['-f',str(root/'compose.updates.yaml'),'-f',str(root/'compose.media.yaml'),
-                         '-f',str(root/'compose.uploads.yaml'),'-f',str(root/'compose.inspections.yaml')]
+                         '-f',str(root/'compose.uploads.yaml'),'-f',str(root/'compose.inspections.yaml'),
+                         '-f',str(root/'compose.backups.yaml')]
         run(*current,'exec','-T','inspection-reminder-worker','python','manage.py',
             'run_inspection_reminders','--once',cwd=root)
         check=f"""import hashlib;from core.models import Ticket,TicketPhoto,MediaAsset,HomePreference;from django.core.files.storage import default_storage;from django.test import Client;from django.conf import settings;assert settings.FILE_UPLOAD_TEMP_DIR=='/app/upload_tmp';t=Ticket.objects.get();p=TicketPhoto.objects.get();a=MediaAsset.objects.get();assert t.description=='Keep report';h,_=HomePreference.objects.get_or_create(organization_id=1,defaults=dict(attention_count=4));assert h.attention_count==4;assert t.priority=='ENTRAPMENT' and t.status=='NEW';assert a.file.name.startswith('org_1/');assert p.asset_id==a.pk;assert p.file.name!=a.file.name;assert default_storage.exists(p.file.name);assert hashlib.sha256(p.file.read()).hexdigest()==a.sha256;assert hashlib.sha256(a.file.read()).hexdigest()==a.sha256;assert a.preview.size>0;assert Client(HTTP_HOST='localhost').get('/api/health/').json()['version']=={version!r};print('MIGRATED ORIGINAL AND LEGACY PATH VERIFIED')"""
@@ -132,6 +133,35 @@ secrets:
         run(*current, 'stop', worker, cwd=root)
         run('bash',str(package/'update-panel.sh'),cwd=package)
         assert json.loads(status_file.read_text())['workers'][worker]['state'] == 'running'
+        if Path('/run/systemd/system').is_dir():
+            run('systemctl', 'is-enabled', 'liftcontrol-panel-backup.timer')
+            run('systemctl', 'stop', 'liftcontrol-panel-backup.timer', 'liftcontrol-panel-backup.service')
+        backup_tool = ('python3', str(root / 'backup-media.py'), '--panel')
+        run(*backup_tool, cwd=root)
+        queue_backup = """from django.contrib.auth import get_user_model
+from django.test import Client
+owner = get_user_model().objects.filter(is_superuser=True).first()
+if owner is None:
+    owner = get_user_model().objects.create_superuser('backup-check', password=None)
+client = Client(HTTP_HOST='localhost')
+client.force_login(owner)
+assert client.get('/api/data/backups/').json()['available']
+assert client.post('/api/data/backups/', data={}, content_type='application/json').status_code == 202
+"""
+        run(*current, 'exec', '-T', 'api', 'python', 'manage.py', 'shell', '-c', queue_backup, cwd=root)
+        run(*backup_tool, cwd=root)
+        check_download = """from django.contrib.auth import get_user_model
+from django.test import Client
+owner = get_user_model().objects.filter(is_superuser=True).first()
+client = Client(HTTP_HOST='localhost')
+client.force_login(owner)
+backup = client.get('/api/data/backups/').json()
+assert backup['state'] == 'completed' and backup['archive']['bytes'] > 0, backup
+response = client.get('/api/data/backups/' + backup['archive']['name'] + '/')
+assert response.status_code == 200 and next(iter(response.streaming_content)).startswith(bytes([31, 139]))
+response.close()
+"""
+        run(*current, 'exec', '-T', 'api', 'python', 'manage.py', 'shell', '-c', check_download, cwd=root)
         archive=sorted(Path('/srv/liftcontrol-data/backups').glob('*.tar.gz'))[-1]
         restore=Path('/tmp/lc-media-restore');restore.mkdir(mode=0o755)
         run('python3',str(root/'backup-media.py'),'--verify',str(archive))
