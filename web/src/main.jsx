@@ -4,6 +4,7 @@ import App from './App.jsx';
 import './styles.css';
 import './fonts.css';
 import './appearance.css';
+import './sidebar.css';
 import PwaUpdateNotice from './PwaUpdateNotice.jsx';
 import './pwa-update.css';
 import {startPwa} from './pwa.js';

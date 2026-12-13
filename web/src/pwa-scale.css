@@ -24,8 +24,8 @@ html.pwa-fixed-scale,html.pwa-fixed-scale body{touch-action:pan-x pan-y}
  }
  .pwa-fixed-scale .ticket-detail-action .dialog { width: 100%; height: 100%; }
  .pwa-fixed-scale .sidebar {
-  padding-top: calc(25px + env(safe-area-inset-top));
-  padding-bottom: calc(20px + env(safe-area-inset-bottom));
+  padding-top: calc(10px + env(safe-area-inset-top));
+  padding-bottom: calc(8px + env(safe-area-inset-bottom));
+  padding-inline-start: calc(10px + env(safe-area-inset-left));
  }
- .pwa-fixed-scale .sidebar .drawer-close { top: calc(18px + env(safe-area-inset-top)); }
 }
