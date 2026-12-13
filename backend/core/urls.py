@@ -2,7 +2,7 @@ from django.urls import include,path
 from rest_framework.routers import DefaultRouter
 from . import views, organizations, mobile_auth, native_push, updates, system_updates
 from . import notification_preferences, mobile_sync, self_push, ticket_delivery, duty_analytics, roster, vacations, duty_planning, planning_push
-from . import avatars, mechanics, webpush_health, duty_routing, inspection_exchange, system_backups
+from . import avatars, mechanics, webpush_health, duty_routing, inspection_exchange, system_backups, warehouse
 from .work_orders import TaskViewSet
 router = DefaultRouter()
 router.register('tasks',TaskViewSet)
@@ -125,4 +125,13 @@ urlpatterns += [
     path('data/inspections/apply/', inspection_exchange.apply),
     path('data/backups/', system_backups.backups),
     path('data/backups/<str:name>/', system_backups.download),
+]
+
+urlpatterns += [
+    path("warehouse/", warehouse.items),
+    path("warehouse/movements/", warehouse.movements),
+    path("warehouse/items/<uuid:code>/", warehouse.item_detail),
+    path("warehouse/items/<uuid:code>/photo/", warehouse.photo),
+    path("warehouse/items/<uuid:code>/label.pdf", warehouse.print_label),
+    path("warehouse/items/<uuid:code>/operations/", warehouse.operate),
 ]

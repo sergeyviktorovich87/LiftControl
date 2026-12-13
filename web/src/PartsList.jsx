@@ -4,7 +4,7 @@ import {entranceLabel} from './LiftDocuments';
 import './parts.css';
 const labels={NEW:'Новый запрос',APPROVED:'Согласовано',ORDERED:'Заказано',RECEIVED:'Получено',ISSUED:'Выдано',CANCELED:'Отменено'};
 const closed=new Set(['ISSUED','CANCELED']);
-export default function PartsList({user,data,onCreate,onOpen,onRefresh,refreshing=false}){
+export default function PartsList({user,data,onCreate,onOpen,onRefresh,refreshing,embedded=false}){
  const [query,setQuery]=useState(''),[filter,setFilter]=useState('all'),[history,setHistory]=useState(false),[page,setPage]=useState(0);
  const lifts=useMemo(()=>new Map(data.elevators.map(lift=>[lift.id,lift])),[data.elevators]);
  const parts=useMemo(()=>data.parts.filter(part=>{
@@ -17,7 +17,7 @@ export default function PartsList({user,data,onCreate,onOpen,onRefresh,refreshin
  const showHistory=()=>{setHistory(!history);setFilter('all');setPage(0);};
  const date=value=>new Date(value).toLocaleDateString('ru-RU',{timeZone:user.timezone||'Asia/Chita',day:'2-digit',month:'short'});
  return <section className="parts-workspace">
-  <header className="page-heading parts-heading"><div><span className="eyebrow">СНАБЖЕНИЕ</span><h1>Запчасти</h1><p>{history?'Выданные и отменённые запросы':'Запросы, закупка и выдача'}</p></div><div className="actions"><button type="button" className="primary" onClick={onCreate}><Plus size={18}/>Запросить запчасть</button></div></header>
+  <header className="page-heading parts-heading"><div>{embedded?<h2>Запросы запчастей</h2>:<><span className="eyebrow">СНАБЖЕНИЕ</span><h1>Запчасти</h1></>}<p>{history?'Выданные и отменённые запросы':'Запросы, закупка и выдача'}</p></div><div className="actions"><button type="button" className="primary" onClick={onCreate}><Plus size={18}/>Запросить запчасть</button></div></header>
   <div className="parts-toolbar"><label className="parts-search"><Search size={18} aria-hidden="true"/><input type="search" aria-label="Поиск запчасти" placeholder="Название, адрес или номер" value={query} onChange={event=>{setQuery(event.target.value);setPage(0);}}/></label>
    <div className="parts-filters" role="group" aria-label="Статусы запросов запчастей">{[['all','Все'],...(history?[['ISSUED','Выданы'],['CANCELED','Отменены']]:[['NEW','Новые'],['APPROVED','Согласованы'],['ORDERED','Заказаны'],['RECEIVED','Получены']])].map(([id,label])=><button type="button" key={id} aria-pressed={filter===id} onClick={()=>choose(id)}>{label}</button>)}</div>
    <button type="button" className="icon-button parts-refresh" aria-label="Обновить запчасти" title="Обновить запчасти" disabled={refreshing} onClick={onRefresh}><RefreshCw size={18}/></button>

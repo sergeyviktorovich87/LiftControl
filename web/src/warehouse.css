@@ -1,0 +1,42 @@
+.warehouse,.warehouse-form{display:grid;gap:12px;min-width:0}
+.warehouse-heading{margin-bottom:0}
+.warehouse-tabs,.warehouse-actions,.warehouse-inline{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.warehouse-tabs{border-bottom:1px solid var(--line);gap:4px}
+.warehouse-tabs button{border-radius:8px 8px 0 0;background:transparent;border-color:transparent;padding-inline:12px}
+.warehouse-tabs button[aria-current]{border-bottom:3px solid var(--accent,var(--green));font-weight:750}
+.warehouse-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.warehouse-summary>div,.warehouse-row,.warehouse-row-note,.warehouse-context{border:1px solid var(--line);border-radius:14px;background:var(--surface);padding:12px}
+.warehouse-summary>div,.warehouse-part,.warehouse-quantities>span,.warehouse-context,.warehouse-row-note>span{display:grid;gap:4px;min-width:0;overflow-wrap:anywhere}
+.warehouse-summary b{font-size:clamp(1rem,3vw,1.45rem)}
+.warehouse-search{display:flex;align-items:center;gap:7px;min-width:0;flex:1}
+.warehouse-search input{width:100%;min-width:0}
+.warehouse-row{width:100%;min-width:0;display:grid;grid-template-columns:auto minmax(0,1fr) minmax(250px,46%) auto;text-align:left;gap:12px}
+.warehouse-icon{position:relative;display:grid;place-items:center;width:40px;height:40px;overflow:hidden;border-radius:10px;background:var(--pale)}
+.warehouse-icon img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.warehouse-quantities{display:flex;justify-content:space-between;gap:8px;text-align:right;font-variant-numeric:tabular-nums}
+.warehouse-quantities small,.warehouse-row-note small{font-size:.77em;font-weight:500}
+.warehouse-low b{color:var(--warn,#b46b22)}
+.warehouse-row-note{display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap}
+.warehouse-row-note>span:first-child{flex:1 1 190px}
+.warehouse-balances{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 14px;margin:0}
+.warehouse-balances dd{font-size:1.04em;font-weight:700;margin:4px 0 0}
+.warehouse-balances dt{font-size:.82em}
+.warehouse-video{position:relative;overflow:hidden;border-radius:14px;background:#0e1725;aspect-ratio:4/3;max-height:360px;display:grid;place-items:center}
+.warehouse-video video{width:100%;height:100%;object-fit:contain}
+.warehouse-video svg{position:absolute;width:37%;height:47%;color:white;filter:drop-shadow(0 1px 5px #0e1725);stroke-width:1}
+.warehouse-photo{position:relative;display:flex;align-items:center;gap:8px;width:fit-content;padding:8px 10px;border:1px solid var(--line);border-radius:9px;cursor:pointer}
+.warehouse-photo input{position:absolute;inset:0;opacity:0;width:100%;cursor:pointer}
+.warehouse-photo:focus-within{outline:2px solid currentColor}
+.warehouse-inline .field{flex:1;min-width:180px}
+.warehouse-inline{align-items:end}
+.warehouse-label{width:min(100%,320px);height:auto;justify-self:center}
+.warehouse-part-photo{width:min(100%,240px);max-height:180px;object-fit:contain;object-position:left;border-radius:8px}
+.warehouse-context h3{margin:0}
+@media(max-width:680px){
+  .warehouse-row{grid-template-columns:40px minmax(0,1fr) auto;gap:8px}
+  .warehouse-quantities{grid-column:2/4;grid-row:2;text-align:left;gap:5px}
+  .warehouse-arrow{grid-row:1;grid-column:3}
+  .warehouse-summary{gap:6px}
+  .warehouse-summary>div{padding:8px;align-content:space-between}
+  .warehouse-summary small{font-size:.76em;line-height:1.2}
+}

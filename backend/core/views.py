@@ -76,7 +76,7 @@ def me(request):
     return Response({'avatar_api': 1, 'avatar_url': avatar, 'pwa_icon_url': pwa_icon, 'staff_directory_api': 1,
         'commissioning_only':False, 'can_commissioning':has_commissioning, 'commissioning_sync_api':1,
         'notification_live_api':1, 'notification_counts_api':1, 'notification_push_read_api':1, 'lift_documents_api':1, 'commissioning_notification_tabs':1,
-        'chat_design_api':1, 'nameplates_api':1, 'home_condition_api':1, 'message_receipts_api':1, 'notification_content_api':1, 'ticket_delivery_api':1, 'duty_analytics_api':1, 'mechanics_api':1,
+        'chat_design_api':1, 'nameplates_api':1, 'home_condition_api':1, 'message_receipts_api':1, 'notification_content_api':1, 'ticket_delivery_api':1, 'duty_analytics_api':1, 'mechanics_api':1, 'warehouse_api':1, 'can_manage_part_requests':admin_user(request.user),
         'can_manage_lift_documents': admin_user(request.user),
         'home_feed_api':1, 'ticket_history_api':1, 'can_configure_home':admin_user(request.user),
         'media_api':1,'offline_sync_api':1,'self_push_api':1, 'offline_grant':offline_grant(request.user),
@@ -601,6 +601,9 @@ class PartViewSet(TenantViewSet):
         before = {k: getattr(serializer.instance, k) for k in ('elevator_id', 'part', 'quantity', 'notes', 'status')}
         part = serializer.save()
         after = {k: getattr(part, k) for k in before}
+        if part.status == PartRequest.Status.CANCELED and before['status'] != part.status:
+            from .warehouse import release_canceled_reservation
+            release_canceled_reservation(self.request.user, part)
         if before != after:
             event = audit(self.request.user, 'part.edit', part.pk, {'before': before, 'after': after})
             if before['status'] != after['status']:
@@ -611,8 +614,8 @@ class PartViewSet(TenantViewSet):
     def upload_photo(self, request, pk=None):
         from .media_vault import atomic_media, ingest
         part = self.get_object()
-        if not (manager(request.user) or (part.requested_by_id == request.user.pk and part.status == 'NEW')):
-            raise PermissionDenied('Добавить фото может автор новой заявки или руководитель.')
+        if not (admin_user(request.user) or (part.requested_by_id == request.user.pk and part.status == 'NEW')):
+            raise PermissionDenied('Добавить фото может автор новой заявки или администратор.')
         if part.status in ('ORDERED', 'RECEIVED', 'ISSUED'):
             raise ValidationError('После заказа поставщику нельзя менять фотографии заявки.')
         upload = request.FILES.get('file')
@@ -623,8 +626,8 @@ class PartViewSet(TenantViewSet):
             part.refresh_from_db()
             if part.status in ('ORDERED', 'RECEIVED', 'ISSUED'):
                 raise ValidationError('После заказа поставщику нельзя менять фотографии заявки.')
-            if not (manager(request.user) or (part.requested_by_id == request.user.pk and part.status == 'NEW')):
-                raise PermissionDenied('Добавить фото может автор новой заявки или руководитель.')
+            if not (admin_user(request.user) or (part.requested_by_id == request.user.pk and part.status == 'NEW')):
+                raise PermissionDenied('Добавить фото может автор новой заявки или администратор.')
             if part.photos.filter(deleted_at__isnull=True).count() >= 8:
                 raise ValidationError('Не более восьми фотографий к заявке.')
             asset = ingest(request.user, upload, video=False)
@@ -653,8 +656,8 @@ class PartViewSet(TenantViewSet):
             pk=photo_id, part=part, organization=org(request.user), deleted_at__isnull=True)
         if request.method == 'GET':
             return serve(photo, request)
-        if not (manager(request.user) or (part.requested_by_id == request.user.pk and part.status == 'NEW')):
-            raise PermissionDenied('Удалить фото может автор новой заявки или руководитель.')
+        if not (admin_user(request.user) or (part.requested_by_id == request.user.pk and part.status == 'NEW')):
+            raise PermissionDenied('Удалить фото может автор новой заявки или администратор.')
         if part.status in ('ORDERED', 'RECEIVED', 'ISSUED'):
             raise ValidationError('Фото заказанной запчасти сохраняются в истории.')
         with transaction.atomic():
@@ -662,6 +665,8 @@ class PartViewSet(TenantViewSet):
             part.refresh_from_db()
             if part.status in ('ORDERED', 'RECEIVED', 'ISSUED'):
                 raise ValidationError('Фото заказанной запчасти сохраняются в истории.')
+            if not (admin_user(request.user) or (part.requested_by_id == request.user.pk and part.status == 'NEW')):
+                raise PermissionDenied('Удалить фото может автор новой заявки или администратор.')
             photo.deleted_at = timezone.now()
             photo.deleted_by = request.user
             photo.save(update_fields=['deleted_at', 'deleted_by'])

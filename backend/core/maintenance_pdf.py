@@ -41,12 +41,13 @@ MAX_ROWS = 1000
 _FONT_PATH = '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'
 
 
-def _font():
+def cyrillic_pdf_font():
     if _FONT not in pdfmetrics.getRegisteredFontNames():
         font_path = Path(os.getenv('LIFTCONTROL_PDF_FONT', _FONT_PATH))
         if not font_path.is_file():
             raise RuntimeError('Cyrillic PDF font is not installed on the server')
         pdfmetrics.registerFont(TTFont(_FONT, str(font_path)))
+    return _FONT
 
 
 def _date(value, key):
@@ -65,7 +66,7 @@ def _paragraph(value, style):
 
 
 def _pdf(lift, rows, organization, start, end):
-    _font()
+    cyrillic_pdf_font()
     buffer = io.BytesIO()
     doc = SimpleDocTemplate(
         buffer, pagesize=landscape(A4), topMargin=13*mm, bottomMargin=37*mm,
