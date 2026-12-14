@@ -1,11 +1,12 @@
 import {backNavigation} from './useBackLayer';
 import React,{useEffect,useRef,useState} from 'react';
-import {Camera,Paperclip,X,TriangleAlert,Check} from 'lucide-react';
-import {Dialog,Field,AddressPicker} from './components';
+import {Camera,Paperclip,X,TriangleAlert} from 'lucide-react';
+import {Dialog,Field} from './components';
 import {api,record} from './api';
 import {prepareImages} from './imageCompression';
 import {MAX_FILE_BYTES} from './uploadLimits';
-import TicketLiftPicker,{formatLiftCount} from './TicketLiftPicker';
+import {formatLiftCount} from './TicketLiftPicker';
+import TicketLocation from './TicketLocation';
 import './tickets.css';
 export default function TicketCreate({item={},data,user,onClose,onSaved}){
  const lift=data.elevators.find(e=>e.id===item.elevator);
@@ -47,12 +48,7 @@ export default function TicketCreate({item={},data,user,onClose,onSaved}){
   {!user.can_create_ticket&&<p className="notice">Создание доступно диспетчеру или дежурному механику.</p>}
   <fieldset disabled={busy||locked||!user.can_create_ticket}>
    <section className="ticket-form-section ticket-assignee"><Field label="Исполнитель"><select disabled={dutyRouting} required={!missingDuty&&!dutyRouting&&differentAssignees} value={dutyRouting?'':form.assigned_to} onChange={e=>set('assigned_to',e.target.value)}><option value="">{dutyRouting?'Все новые заявки — '+user.duty_shift.technician_name:missingDuty?'Без исполнителя — дежурный недоступен':form.priority==='ENTRAPMENT'?'Автоматически — текущий дежурный механик':form.noAddress?'Без исполнителя':differentAssignees?'Выберите исполнителя':'Закреплённый механик'}</option>{eligible.map(t=><option key={t.id} value={t.id}>{t.full_name}</option>)}</select></Field>{dutyRouting&&<p className="ticket-hint">{route?.reason==='day_off'?'Сегодня выходной по графику.':route?.reason==='after_hours'?'Сейчас нерабочее время организации.':'В этой смене все заявки назначаются дежурному.'}</p>}{missingDuty&&<p className="notice">Нет доступного дежурного. Выберите исполнителя вручную или сохраните заявку без назначения.</p>}</section>
-   <section className="ticket-form-section ticket-location"><div className="ticket-lift-choice" role="group" aria-label="Место заявки"><button type="button" aria-pressed={!form.noAddress} onClick={()=>set('noAddress',false)}>По адресу</button><button type="button" aria-pressed={form.noAddress} onClick={()=>setForm(f=>({...f,noAddress:true,building:'',elevator:'',secondElevator:'',extraElevators:[],unknown:false,entrance_hint:'',floor_hint:''}))}>Без адреса</button></div>
-    {form.noAddress?<p className="ticket-hint">Адрес и лифт не требуются.</p>:<><AddressPicker buildings={data.buildings} value={form.building} label="Адрес дома *" onChange={value=>setForm(f=>({...f,building:value,elevator:'',secondElevator:'',extraElevators:[],unknown:false}))}/>
-    <div className="ticket-field"><span>Лифт</span><div className="ticket-lift-choice"><button type="button" aria-pressed={!form.unknown} onClick={()=>set('unknown',false)}>Выбрать лифт</button><button type="button" aria-pressed={form.unknown} onClick={()=>setForm(f=>({...f,unknown:true,elevator:'',secondElevator:'',extraElevators:[]}))}>{form.unknown&&<Check size={16}/>}Лифт пока неизвестен</button></div></div>
-    {form.unknown?<p className="ticket-hint">Лифт можно уточнить после создания заявки.</p>:form.building?<TicketLiftPicker key={form.building} lifts={lifts} selected={selected} limit={form.priority==='ENTRAPMENT'?1:undefined} onChange={ids=>setForm(f=>({...f,elevator:ids[0]||'',secondElevator:ids[1]||'',extraElevators:ids.slice(2)}))}/>:<p className="ticket-hint">Сначала выберите адрес.</p>}
-    <div className="ticket-two-fields"><Field label="Подъезд, если известен"><input maxLength={50} value={form.entrance_hint} onChange={e=>set('entrance_hint',e.target.value)}/></Field><Field label="Этаж"><input maxLength={30} value={form.floor_hint} onChange={e=>set('floor_hint',e.target.value)}/></Field></div></>}
-   </section>
+   <TicketLocation {...{form,data,setForm}} />
    <section className="ticket-form-section"><h3>Что случилось</h3><div className="ticket-kind" role="group" aria-label="Тип обращения">{[['fault','Неисправность'],['entrapment','Застревание'],['other','Другой вопрос']].map(([kind,label])=><button key={kind} type="button" aria-pressed={form.kind===kind} className={kind==='entrapment'?'ticket-urgent-choice':''} onClick={()=>setType(kind,kind==='entrapment'?'ENTRAPMENT':'NORMAL')}>{kind==='entrapment'&&<TriangleAlert size={16}/ >}{label}</button>)}</div>
     {form.kind==='entrapment'&&<p className="ticket-urgent-note">Люди в кабине. Причину можно уточнить позже. По умолчанию исполнитель — текущий дежурный механик.</p>}
     <Field label={form.priority==='ENTRAPMENT'?'Описание · необязательно':'Описание *'}><textarea required={form.priority!=='ENTRAPMENT'} maxLength={2000} rows={4} placeholder="Что произошло и что сообщил заявитель" value={form.description} onChange={e=>set('description',e.target.value)}/></Field>

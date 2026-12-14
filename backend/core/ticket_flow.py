@@ -421,8 +421,9 @@ def change_assignee(ticket, person, actor, reason, *, allow_acceptance=False):
     if allow_acceptance and before == Ticket.Status.ASSIGNED:
         ticket.status = Ticket.Status.NEW
     ticket.save(update_fields=['assigned_to','duty_shift','status','updated_at'])
+    current = person.full_name if person else ('По закреплению' if ticket.responsible_id else 'Не назначен')
     add_event(ticket, actor, 'reassigned', before=before, after=ticket.status,
-              reason=(f'{previous} → {person.full_name}. {reason}')[:1000])
+              reason=(f'{previous} → {current}. {reason}')[:1000])
     return ticket
 
 
@@ -470,6 +471,17 @@ def can_change_ticket_type(user, ticket):
     return ticket.status in (Ticket.Status.NEW,Ticket.Status.IN_PROGRESS,Ticket.Status.STOPPED,Ticket.Status.LONG_REPAIR) and (role(user) in PRIVILEGED or is_on_duty(user) or can_finish_ticket(user,ticket))
 
 
+def require_entrapment_release(previous_priority, people_released):
+    if previous_priority == Ticket.Priority.ENTRAPMENT and people_released is not True:
+        raise ValidationError({'people_released': 'Подтвердите, что люди освобождены из кабины.'})
+
+
+def record_ticket_type_change(ticket, user, previous_priority, reason):
+    add_event(ticket, user, 'type_changed', before=previous_priority, after=ticket.priority, reason=reason)
+    if ticket.priority == Ticket.Priority.ENTRAPMENT:
+        add_event(ticket, user, 'escalated', before=ticket.status, after=ticket.status, reason=reason)
+
+
 @transaction.atomic
 def change_ticket_type(user, ticket_id, priority, reason, people_released=False):
     ticket=Ticket.objects.select_for_update().get(pk=ticket_id,organization=org(user))
@@ -485,14 +497,11 @@ def change_ticket_type(user, ticket_id, priority, reason, people_released=False)
     before=ticket.priority
     if before==priority:
         raise ValidationError({'priority':'Этот тип уже установлен.'})
-    if before==Ticket.Priority.ENTRAPMENT and people_released is not True:
-        raise ValidationError({'people_released':'Подтвердите, что люди освобождены из кабины.'})
+    require_entrapment_release(before, people_released)
     ticket.priority=priority
     ticket.title=current_ticket_title(ticket)
     ticket.save(update_fields=['priority','title','updated_at'])
-    add_event(ticket,user,'type_changed',before=before,after=priority,reason=text)
-    if priority==Ticket.Priority.ENTRAPMENT:
-        add_event(ticket,user,'escalated',before=ticket.status,after=ticket.status,reason=text)
+    record_ticket_type_change(ticket, user, before, text)
     return ticket
 
 
