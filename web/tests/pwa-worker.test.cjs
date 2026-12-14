@@ -129,22 +129,52 @@ test('release followed by repair suppresses old entrapment at the same status',a
  assert.equal(p.shown.length,0);assert.equal(p.receipts.length,0);
 });
 
-test('ticket action binds the click to the current recipient, organization and item version',async()=>{
+test('ticket acceptance saves in the shade and offers opening the original ticket',async()=>{
  let update;
  const p=pushWorker(async(url,options)=>{
-  if(url==='/api/me/?organization=1')return Response.json({id:6,organization_id:1,csrf:'current'});
+  if(url==='/api/push/action-session/?organization=1')return Response.json({id:6,organization_id:1,csrf:'current'});
   if(options.method==='POST'){update={url,options};return Response.json({status:'IN_PROGRESS'});}
-  return Response.json({...currentTicket,title:'Не открываются двери',address:'Ленина, 10',can_accept:true,updated_at:'stamp'});
+  return Response.json({...currentTicket,title:'Не открываются двери',address:'Ленина, 10',
+   can_accept:true,updated_at:'stamp',accept_context:'ticket-scope'});
  });
- await p.push({...pushData,recipient_id:6});
- const notice=p.shown[0];assert.match(notice.title,/Ленина, 10/);assert.equal(notice.actions[0].action,'accept');
- let done;p.handlers.notificationclick({action:'accept',notification:{...notice,close(){}},waitUntil:value=>done=value});await done;
- assert.equal(update.url,'/api/tickets/4/accept/');assert.equal(update.options.headers['X-CSRFToken'],'current');
- assert.deepEqual(JSON.parse(update.options.body),{push_context:{recipient:6,updated_at:'stamp'}});
- assert.match(p.opened[0],/pushResult=accepted/);
+ await p.push(pushData);
+ const notice=p.shown[0];
+ assert.match(notice.title,/Ленина, 10/);
+ assert.equal(notice.actions.map(action=>action.title).join('|'),'Принять заявку|Открыть заявку');
+ let done;
+ p.handlers.notificationclick({action:'accept',notification:{...notice,close(){}},waitUntil:value=>done=value});await done;
+ assert.equal(update.url,'/api/tickets/4/accept/');
+ assert.equal(update.options.headers['X-CSRFToken'],'current');
+ assert.deepEqual(JSON.parse(update.options.body),{push_context:{recipient:6,updated_at:'stamp',ticket_context:'ticket-scope'}});
+ assert.equal(p.opened.length,0);
+ assert.equal(p.shown[1].tag,notice.tag);
+ assert.match(p.shown[1].body,/Принята в работу/);
+ assert.equal(p.shown[1].actions.length,1);
+ p.handlers.notificationclick({action:'open',notification:{...p.shown[1],close(){}},waitUntil:value=>done=value});await done;
+ assert.deepEqual(p.opened,['/?organization=1&ticket=4#tickets']);
 });
+
+test('temporary accept failure keeps a retry button and never claims success early',async()=>{
+ let writes=0;
+ const p=pushWorker(async(url,options)=>{
+  if(url.startsWith('/api/push/action-session/'))return Response.json({id:6,organization_id:1,csrf:'current'});
+  if(options.method==='POST')return ++writes===1?new Response(null,{status:503}):Response.json({status:'IN_PROGRESS'});
+  return Response.json({...currentTicket,can_accept:true,updated_at:'stamp'});
+ });
+ await p.push(pushData);
+ let done;
+ p.handlers.notificationclick({action:'accept',notification:{...p.shown[0],close(){}},waitUntil:value=>done=value});await done;
+ assert.equal(p.shown[1].actions[0].title,'Повторить принятие');
+ assert.doesNotMatch(p.shown[1].body,/Принята в работу/);
+ p.handlers.notificationclick({action:'accept',notification:{...p.shown[1],close(){}},waitUntil:value=>done=value});await done;
+ assert.equal(writes,2);
+ assert.match(p.shown[2].body,/Принята в работу/);
+ assert.doesNotMatch(p.shown[2].body,/Сервер не подтвердил/);
+ assert.equal(p.opened.length,0);
+});
+
 test('duty entrapment offers both actions and cannot be changed from another account',async()=>{
- const p=pushWorker(async url=>url.startsWith('/api/me/')?Response.json({id:7,csrf:'new',organization_id:1}):
+ const p=pushWorker(async url=>url.startsWith('/api/me/')||url.startsWith('/api/push/action-session/')?Response.json({id:7,csrf:'new',organization_id:1}):
  Response.json({status:'NEW',priority:'ENTRAPMENT',can_accept:true,can_acknowledge_entrapment:true,updated_at:'stamp'}));
  await p.push({...pushData,priority:'ENTRAPMENT',recipient_id:6});
  const notice=p.shown[0];assert.equal(notice.actions[0].action,'accept');assert.equal(notice.actions[1].action,'acknowledge-entrapment');

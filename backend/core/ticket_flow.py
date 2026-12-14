@@ -202,7 +202,7 @@ def create_ticket(user, validated, *, offline_at=None):
 @transaction.atomic
 def accept_ticket(user, ticket_id, *, push_context=None):
     ticket = Ticket.objects.select_for_update(of=('self',)).select_related('elevator').get(pk=ticket_id, organization=org(user))
-    check_push_context(user, ticket, push_context)
+    check_push_context(user, ticket, push_context, accept_ticket=True)
     if not can_accept_ticket(user, ticket):
         raise PermissionDenied('Новую заявку принимает назначенный механик. Заявку без исполнителя может принять дежурный.')
     now = timezone.now()

@@ -1,5 +1,6 @@
 """Authenticated access to full push notification content."""
 from django.core import signing
+from django.middleware.csrf import get_token
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.crypto import constant_time_compare
@@ -31,8 +32,18 @@ def task_text(event):
 
 @api_view(['GET'])
 @permission_classes([MemberAccess])
+def action_session(request):
+    return Response({
+        'id': request.user.pk, 'organization_id': org(request.user).pk,
+        'csrf': get_token(request),
+    }, headers={'Cache-Control': 'private, no-store'})
+
+
+@api_view(['GET'])
+@permission_classes([MemberAccess])
 def web_ticket(request, pk):
     from .notification_preferences import ticket_recipients
+    from .push_actions import ticket_accept_context
     from .ticket_flow import can_accept_ticket, can_acknowledge_entrapment, entrapment_acknowledged
 
     identifier = serializers.IntegerField(min_value=1, max_value=2**63 - 1)
@@ -51,6 +62,7 @@ def web_ticket(request, pk):
     ticket = event.ticket
     if not ticket_recipients(ticket, event.action).filter(user_id=recipient_id).exists():
         raise PermissionDenied('Нет доступа.')
+    can_accept = can_accept_ticket(request.user, ticket)
     return Response({
         'status': ticket.status,
         'priority': ticket.priority,
@@ -59,7 +71,8 @@ def web_ticket(request, pk):
         'address': ticket.location_address,
         'body': ticket_text(event),
         'organization_name': organization.name,
-        'can_accept': can_accept_ticket(request.user, ticket),
+        'can_accept': can_accept,
+        'accept_context': ticket_accept_context(ticket) if can_accept else None,
         'can_acknowledge_entrapment': (
             can_acknowledge_entrapment(request.user, ticket) and not entrapment_acknowledged(ticket)
         ),
