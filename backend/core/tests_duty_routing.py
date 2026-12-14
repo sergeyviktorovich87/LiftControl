@@ -3,7 +3,8 @@ from unittest.mock import patch
 from zoneinfo import ZoneInfo
 from django.utils import timezone
 from . import tests_field_ops as fixture
-from .models import DutyShift, Ticket, Membership, Building, AuditEvent
+from .models import DutyShift, Ticket, Membership, Building, AuditEvent, NotificationInbox, Elevator
+from .duty_handover import handover_due_tickets
 
 
 class DutyRoutingTests(fixture.TestCase):
@@ -43,6 +44,71 @@ class DutyRoutingTests(fixture.TestCase):
         self.assertEqual(self.client.get('/api/me/').data['duty_shift']['assignment_mode'],'DUTY')
         rows=self.roster(shift)
         self.assertEqual(next(s for day in rows for s in day['shifts'] if s['id']==shift.pk)['assignment_mode'],'DUTY')
+
+    def test_handover_transfers_new_and_in_progress_without_touching_completed(self):
+        self.lift.assigned_technician = self.tech
+        self.lift.save(update_fields=['assigned_technician'])
+        shift = self.shift(assignment_mode='DUTY')
+        new_id, accepted_id, finished_id = [self.create().data['id'] for _ in range(3)]
+        self.login(self.colleague)
+        accepted = self.client.post(f'/api/tickets/{accepted_id}/accept/', {}, format='json')
+        self.assertEqual(accepted.status_code, 200, accepted.data)
+        finished = self.client.post(f'/api/tickets/{finished_id}/complete/',
+                                    {'work_description':'Двери отрегулированы'}, format='json')
+        self.assertEqual(finished.status_code, 200, finished.data)
+        self.assertEqual(handover_due_tickets(), 0)
+        accepted_at = Ticket.objects.get(pk=accepted_id).accepted_at
+
+        with patch('core.duty_handover.timezone.now', return_value=shift.end):
+            self.assertEqual(handover_due_tickets(), 2)
+            self.assertEqual(handover_due_tickets(), 0)
+        new, working, finished = (Ticket.objects.get(pk=pk) for pk in (new_id, accepted_id, finished_id))
+        self.assertEqual((new.assigned_to_id, new.status, new.duty_shift_id), (self.tech.pk, 'NEW', None))
+        self.assertEqual((working.assigned_to_id, working.status, working.accepted_at),
+                         (self.tech.pk, 'IN_PROGRESS', accepted_at))
+        self.assertEqual((finished.assigned_to_id, finished.status), (self.second.pk, 'DONE'))
+        event = working.events.get(action='reassigned')
+        self.assertIsNone(event.actor_id)
+        self.assertTrue(working.delivery_receipts.filter(event=event, recipient=self.worker).exists())
+        self.assertTrue(NotificationInbox.objects.filter(user=self.worker, event_type='ticket',
+                                                         event_id=event.pk).exists())
+
+    def test_handover_requires_one_eligible_mechanic_and_leaves_manual_assignment(self):
+        self.lift.assigned_technician = self.tech
+        self.lift.save(update_fields=['assigned_technician'])
+        other_lift = Elevator.objects.create(organization=self.org, building=self.lift.building,
+                                             assigned_technician=self.second, inventory_number='OPS-2')
+        shift = self.shift(assignment_mode='DUTY')
+        blocked_id = self.create(second_elevator=other_lift.pk).data['id']
+        manual_id = self.create().data['id']
+        changed = self.client.post(f'/api/tickets/{manual_id}/assign/',
+                                   {'assigned_to':self.tech.pk, 'reason':'Передано вручную'}, format='json')
+        self.assertEqual(changed.status_code, 200, changed.data)
+        self.assertIsNone(Ticket.objects.get(pk=manual_id).duty_shift_id)
+
+        with patch('core.duty_handover.timezone.now', return_value=shift.end):
+            self.assertEqual(handover_due_tickets(), 1)
+            self.assertEqual(handover_due_tickets(), 0)
+        blocked = Ticket.objects.get(pk=blocked_id)
+        self.assertEqual((blocked.assigned_to_id, blocked.status), (self.second.pk, 'NEW'))
+        event = blocked.events.get(action='duty_handover_blocked')
+        self.assertEqual(set(NotificationInbox.objects.filter(event_type='ticket', event_id=event.pk)
+                             .values_list('user_id', flat=True)), {self.owner.pk})
+        self.assertEqual(Ticket.objects.get(pk=manual_id).events.filter(action='reassigned').count(), 1)
+
+    def test_early_swap_uses_ended_shift_and_skips_tickets_routed_by_lift(self):
+        self.lift.assigned_technician = self.tech
+        self.lift.save(update_fields=['assigned_technician'])
+        ordinary_id = self.create().data['id']
+        shift = self.shift(assignment_mode='DUTY')
+        duty_id = self.create().data['id']
+        ended = timezone.now()
+        DutyShift.objects.filter(pk=shift.pk).update(end=ended)
+        DutyShift.objects.create(organization=self.org, technician=self.tech, start=ended,
+                                 end=shift.end, assignment_mode='DUTY')
+        self.assertEqual(handover_due_tickets(), 1)
+        self.assertEqual(Ticket.objects.get(pk=duty_id).assigned_to_id, self.tech.pk)
+        self.assertFalse(Ticket.objects.get(pk=ordinary_id).events.filter(action='reassigned').exists())
 
     def test_roster_uses_company_calendar_when_utc_date_differs(self):
         self.org.timezone='Asia/Chita';self.org.save(update_fields=['timezone'])

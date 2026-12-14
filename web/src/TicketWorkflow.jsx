@@ -13,7 +13,7 @@ import {api,record} from './api';
 import {prepareImages} from './imageCompression';
 import {MAX_FILE_BYTES} from './uploadLimits';
 import './ticket-detail.css';
-const eventNames={repair_requested:'Передана в ремонт',type_changed:'Тип заявки изменён',created:'Заявка создана',lift_identified:'Уточнён лифт',escalated:'Приоритет повышен до застревания',entrapment_acknowledged:'Дежурный подтвердил застревание',accepted:'Принята в работу',completed:'Выполнена',canceled:'Отменена',reassigned:'Исполнитель изменён',stopped:'Лифт остановлен',resumed:'Ремонт продолжен',long_repair:'Длительный ремонт',corrected:'Сведения уточнены'};
+const eventNames={repair_requested:'Передана в ремонт',type_changed:'Тип заявки изменён',created:'Заявка создана',lift_identified:'Уточнён лифт',escalated:'Приоритет повышен до застревания',entrapment_acknowledged:'Дежурный подтвердил застревание',accepted:'Принята в работу',completed:'Выполнена',canceled:'Отменена',reassigned:'Исполнитель изменён',duty_handover_blocked:'Требуется назначить исполнителя',stopped:'Лифт остановлен',resumed:'Ремонт продолжен',long_repair:'Длительный ремонт',corrected:'Сведения уточнены'};
 const priorityNames={NORMAL:'Ремонт',HIGH:'Высокий',LOW:'Низкий',EMERGENCY:'Аварийный',ENTRAPMENT:'Застревание'};
 const openStates=new Set(['NEW','IN_PROGRESS','STOPPED','LONG_REPAIR']);
 export default function TicketWorkflow(props){return props.item?.id?<TicketDetail {...props}/>:<TicketCreate {...props}/>;}

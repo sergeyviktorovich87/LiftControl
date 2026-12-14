@@ -207,7 +207,7 @@ class TicketSerializer(TenantSerializer):
     class Meta:
         extra_kwargs = {'title': {'required': False, 'allow_blank': True}}
         model = Ticket
-        fields = '__all__'
+        exclude = ('duty_shift',)
         read_only_fields = [
             'organization', 'created_by', 'status',
             'repair', 'completed_at', 'accepted_at', 'canceled_at',
