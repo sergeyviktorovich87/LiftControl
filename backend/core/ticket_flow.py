@@ -7,7 +7,7 @@ from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from .push_actions import check_push_context
 from .access import org, role, technician_id, audit
-from .models import DutyShift, Membership, Ticket, TicketComment, TicketEvent, PushSubscription, PushDelivery
+from .models import AuditEvent, DutyShift, Membership, Ticket, TicketComment, TicketEvent, PushSubscription, PushDelivery
 
 
 PRIVILEGED = frozenset(('ADMIN', 'DIRECTOR', 'DISPATCHER'))
@@ -76,11 +76,14 @@ def add_event(ticket, user, action, before='', after='', reason=''):
         organization=ticket.organization, ticket=ticket, actor=user,
         action=action, before=before, after=after, reason=reason,
     )
-    audit(user, 'ticket.' + action, ticket.pk)
+    if user is None:
+        AuditEvent.objects.create(organization=ticket.organization, action='ticket.' + action, object_id=str(ticket.pk))
+    else:
+        audit(user, 'ticket.' + action, ticket.pk)
     # Only new tickets and state changes warrant delivery to their recipients.
     # Comments, corrections and photo uploads stay in the timeline without push spam.
     if action not in ('created', 'accepted', 'completed', 'reassigned', 'escalated', 'stopped', 'resumed', 'long_repair'):
-        return
+        return row
     from .notification_inbox import enqueue_ticket
     enqueue_ticket(row)
     # Durable per-device queue. Nothing is posted to an external endpoint from an HTTP request.
@@ -88,7 +91,7 @@ def add_event(ticket, user, action, before='', after='', reason=''):
     from .ticket_delivery import track_dispatch
     recipients = ticket_recipients(ticket, action)
     track_dispatch(row, recipients.filter(role='MECHANIC'))
-    recipients = recipients.exclude(user_id=user.pk)
+    recipients = recipients.exclude(user_id=row.actor_id)
     subscriptions = PushSubscription.objects.filter(user_id__in=recipients.values('user_id'))
     PushDelivery.objects.bulk_create([
         PushDelivery(organization=ticket.organization, ticket=ticket,
@@ -97,6 +100,7 @@ def add_event(ticket, user, action, before='', after='', reason=''):
     ])
     from .native_push import enqueue_native
     enqueue_native(ticket, action)
+    return row
 
 
 def eligible_assignee(user, value):
@@ -148,14 +152,17 @@ def create_ticket(user, validated, *, offline_at=None):
     lift = lifts.get(selected_lift.pk) if selected_lift else None
     other = lifts.get(selected_other.pk) if selected_other else None
     validated['building'] = building
-    # Routing is a server decision at creation time. Existing tickets keep their assignee.
-    now = timezone.now()
-    routing = DutyShift.objects.select_for_update().filter(organization=org(user), start__lte=now, end__gt=now).order_by('-start','-pk').first()
+    # Record the duty assignment independently of the mechanic's regular lift assignments.
+    routing_at = offline_at or timezone.now()
+    active_shifts = DutyShift.objects.filter(organization=company, start__lte=routing_at, end__gt=routing_at).order_by('-start','-pk')
+    routing = active_shifts.select_for_update().first()
     from .duty_routing import decision
-    route = decision(company, routing, now)
+    route = decision(company, routing, routing_at)
+    duty_shift = None
     if routing and route != 'lift':
         try:
             assignee = eligible_assignee(user, routing.technician_id)
+            duty_shift = routing
         except ValidationError:
             if route == 'shift' and validated.get('priority') != Ticket.Priority.ENTRAPMENT:
                 raise
@@ -166,10 +173,10 @@ def create_ticket(user, validated, *, offline_at=None):
     if route == 'lift' and len(lifts) > 1 and assignee is None and len({row.assigned_technician_id for row in lifts.values()}) > 1:
         raise ValidationError({'assigned_to': 'У лифтов разное закрепление. Выберите одного исполнителя для заявки.'})
     if assignee is None and validated.get('priority') == Ticket.Priority.ENTRAPMENT:
-        now = timezone.now()
-        for shift in DutyShift.objects.filter(organization=org(user), start__lte=now, end__gt=now).order_by('-start', '-pk'):
+        for shift in active_shifts:
             try:
                 assignee = eligible_assignee(user, shift.technician_id)
+                duty_shift = shift
                 break
             except ValidationError:
                 continue
@@ -178,9 +185,11 @@ def create_ticket(user, validated, *, offline_at=None):
             assignee = eligible_assignee(user, lift.assigned_technician_id)
         except ValidationError:
             pass
+    if duty_shift is None and selected and routing and assignee and assignee.pk == routing.technician_id:
+        duty_shift = routing
     ticket = Ticket.objects.create(
         organization=org(user), created_by=user, status=Ticket.Status.NEW,
-        assigned_to=assignee, repair='', **validated,
+        assigned_to=assignee, duty_shift=duty_shift, repair='', **validated,
     )
     if extras:
         ticket.extra_elevators.set([lifts[row.pk] for row in extras])
@@ -196,10 +205,16 @@ def accept_ticket(user, ticket_id, *, push_context=None):
     check_push_context(user, ticket, push_context)
     if not can_accept_ticket(user, ticket):
         raise PermissionDenied('Новую заявку принимает назначенный механик. Заявку без исполнителя может принять дежурный.')
-    ticket.assigned_to_id = technician_id(user)
-    ticket.accepted_at = timezone.now()
+    now = timezone.now()
+    technician = technician_id(user)
+    if not ticket.responsible_id:
+        ticket.duty_shift = DutyShift.objects.filter(
+            organization=ticket.organization, technician_id=technician, start__lte=now, end__gt=now,
+        ).order_by('-start', '-pk').first()
+    ticket.assigned_to_id = technician
+    ticket.accepted_at = now
     ticket.status = Ticket.Status.IN_PROGRESS
-    ticket.save(update_fields=['assigned_to','accepted_at','status','updated_at'])
+    ticket.save(update_fields=['assigned_to','duty_shift','accepted_at','status','updated_at'])
     add_event(ticket, user, 'accepted', before=Ticket.Status.NEW, after=Ticket.Status.IN_PROGRESS)
     return ticket
 
@@ -394,11 +409,20 @@ def reassign_ticket(user, ticket_id, assigned_to, reason):
         raise ValidationError({'assigned_to': 'Выберите механика с действующим аккаунтом организации.'})
     if ticket.assigned_to_id == person.pk:
         return ticket
+    return change_assignee(ticket, person, user, text)
+
+
+def change_assignee(ticket, person, actor, reason, *, allow_acceptance=False):
     previous = ticket.assigned_to.full_name if ticket.assigned_to_id else 'Не назначен'
+    before = ticket.status
     ticket.assigned_to = person
-    ticket.save(update_fields=['assigned_to','updated_at'])
-    add_event(ticket, user, 'reassigned', before=ticket.status,
-              after=ticket.status, reason=(f'{previous} → {person.full_name}. {text}')[:1000])
+    ticket.duty_shift_id = None
+    # Legacy ASSIGNED tickets need to reach NEW so the mechanic can accept them.
+    if allow_acceptance and before == Ticket.Status.ASSIGNED:
+        ticket.status = Ticket.Status.NEW
+    ticket.save(update_fields=['assigned_to','duty_shift','status','updated_at'])
+    add_event(ticket, actor, 'reassigned', before=before, after=ticket.status,
+              reason=(f'{previous} → {person.full_name}. {reason}')[:1000])
     return ticket
 
 

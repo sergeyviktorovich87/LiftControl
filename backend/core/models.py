@@ -181,6 +181,7 @@ class Ticket(models.Model):
     priority = models.CharField('Приоритет', max_length=20, choices=Priority.choices, default=Priority.NORMAL)
     status = models.CharField('Статус', max_length=20, choices=Status.choices, default=Status.NEW, db_index=True)
     assigned_to = models.ForeignKey(Technician, on_delete=models.SET_NULL, null=True, blank=True, related_name='tickets')
+    duty_shift = models.ForeignKey('DutyShift', on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     completed_at = models.DateTimeField(null=True, blank=True)
