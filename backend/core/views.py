@@ -283,13 +283,14 @@ class TicketViewSet(TenantViewSet):
     def correct(self, request, pk=None):
         from django.shortcuts import get_object_or_404
         from django.utils.dateparse import parse_datetime
-        from .ticket_flow import can_correct_ticket, add_event
+        from .ticket_flow import can_correct_ticket
+        from .ticket_corrections import LABELS, apply_correction
         ticket = get_object_or_404(Ticket.objects.select_for_update(), pk=pk, organization=org(request.user))
         if not can_correct_ticket(request.user, ticket):
             raise PermissionDenied('Нет права исправлять эту заявку.')
-        allowed = {'title', 'description', 'entrance_hint', 'floor_hint', 'contact_name', 'contact_phone'}
-        if not request.data or set(request.data) - allowed - {'reason', 'expected_updated_at'}:
-            raise ValidationError('Разрешено исправить описание, название, контакт и уточнения места.')
+        allowed = LABELS.keys()
+        if not request.data or set(request.data) - allowed - {'reason', 'expected_updated_at', 'people_released'}:
+            raise ValidationError('Переданы поля, недоступные для исправления.')
         reason = request.data.get('reason', '')
         if not isinstance(reason, str) or not 5 <= len(reason.strip()) <= 500:
             raise ValidationError('Укажите причину исправления: от 5 до 500 символов.')
@@ -303,15 +304,14 @@ class TicketViewSet(TenantViewSet):
         values = {k:v for k,v in request.data.items() if k in allowed}
         if not values:
             raise ValidationError('Нет полей для исправления.')
+        if 'building' in values and str(values['building']) != str(ticket.building_id):
+            values.setdefault('elevator', None)
+            values.setdefault('second_elevator', None)
+            values.setdefault('extra_elevators', [])
         serializer = self.get_serializer(ticket, data=values, partial=True)
         serializer.is_valid(raise_exception=True)
-        changed = sorted(k for k in values if getattr(ticket, k) != serializer.validated_data.get(k))
-        if changed:
-            labels = {'title':'название', 'description':'описание', 'entrance_hint':'подъезд / номер лифта',
-                      'floor_hint':'этаж', 'contact_name':'имя заявителя', 'contact_phone':'телефон'}
-            serializer.save()
-            add_event(ticket, request.user, 'corrected', before=ticket.status, after=ticket.status,
-                      reason=reason.strip() + '. Изменено: ' + ', '.join(labels[k] for k in changed))
+        ticket = apply_correction(request.user, ticket, serializer, set(values), reason.strip(),
+                                  request.data.get('people_released'))
         return Response(self.get_serializer(ticket).data)
 
     @action(detail=True, methods=['post'], url_path='change-type')

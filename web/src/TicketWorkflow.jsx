@@ -3,6 +3,7 @@ import React,{useCallback,useEffect,useRef,useState} from 'react';
 import {ArrowLeft,MoreHorizontal,Camera,Clock,TriangleAlert,Send,Paperclip,CheckCircle2,Play,Plus,MessageSquare,Wrench} from 'lucide-react';
 import TicketCreate from './TicketCreate';
 import TicketAction from './TicketAction';
+import {correctionBody,correctionForm} from './TicketCorrectionFields';
 import {TicketStock} from './Warehouse';
 import MessageReceipt from './MessageReceipt';
 import Avatar from './Avatar';
@@ -13,7 +14,7 @@ import {api,record} from './api';
 import {prepareImages} from './imageCompression';
 import {MAX_FILE_BYTES} from './uploadLimits';
 import './ticket-detail.css';
-const eventNames={repair_requested:'Передана в ремонт',type_changed:'Тип заявки изменён',created:'Заявка создана',lift_identified:'Уточнён лифт',escalated:'Приоритет повышен до застревания',entrapment_acknowledged:'Дежурный подтвердил застревание',accepted:'Принята в работу',completed:'Выполнена',canceled:'Отменена',reassigned:'Исполнитель изменён',duty_handover_blocked:'Требуется назначить исполнителя',stopped:'Лифт остановлен',resumed:'Ремонт продолжен',long_repair:'Длительный ремонт',corrected:'Сведения уточнены'};
+const eventNames={repair_requested:'Передана в ремонт',type_changed:'Тип заявки изменён',created:'Заявка создана',lift_identified:'Уточнён лифт',escalated:'Тревога о застревании',entrapment_acknowledged:'Дежурный подтвердил застревание',accepted:'Принята в работу',completed:'Выполнена',canceled:'Отменена',reassigned:'Исполнитель изменён',duty_handover_blocked:'Требуется назначить исполнителя',stopped:'Лифт остановлен',resumed:'Ремонт продолжен',long_repair:'Длительный ремонт',corrected:'Сведения уточнены'};
 const priorityNames={NORMAL:'Ремонт',HIGH:'Высокий',LOW:'Низкий',EMERGENCY:'Аварийный',ENTRAPMENT:'Застревание'};
 const openStates=new Set(['NEW','IN_PROGRESS','STOPPED','LONG_REPAIR']);
 export default function TicketWorkflow(props){return props.item?.id?<TicketDetail {...props}/>:<TicketCreate {...props}/>;}
@@ -41,7 +42,7 @@ function TicketDetail({item,data,user,onClose,onSaved,onOpenLift,onDiscuss}){
  const permissions={markRepair:ticket.can_mark_repair,correct:ticket.can_correct,repair:ticket.priority==='ENTRAPMENT'&&openStates.has(ticket.status)&&ticket.can_change_type,type:ticket.can_change_type,result:ticket.can_complete,attachments:canUpload,stop:ticket.can_stop,delay:ticket.can_record_work??ticket.can_complete,assign:ticket.can_assign??(ticket.status==='NEW'&&(user.can_manage||user.on_duty)),cancel:ticket.can_cancel,identify:ticket.can_identify_lift};
  useEffect(()=>{if(action&&!permissions[action])setAction(null);},[ticket,action]);
  const close=()=>{if(!working.current)onClose();};
- const openAction=kind=>{if(working.current||!permissions[kind])return;setMenu(false);setError('');if(kind==='cancel')set('falseAlarm',false);if(kind==='markRepair')set('markRepairReason','');if(kind==='correct')setValues(old=>({...old,correction:{title:ticket.title,description:ticket.description||'',entrance_hint:ticket.entrance_hint||'',floor_hint:ticket.floor_hint||'',contact_name:ticket.contact_name||'',contact_phone:ticket.contact_phone||''},correctionReason:'',correctionStamp:ticket.updated_at}));if(kind==='repair'||kind==='result')setValues(old=>({...old,peopleReleased:false}));if(kind==='type')setValues(old=>({...old,priority:ticket.priority,typeReason:'',remaining:'',peopleReleased:false}));setAction(kind);};
+ const openAction=kind=>{if(working.current||!permissions[kind])return;setMenu(false);setError('');if(kind==='cancel')set('falseAlarm',false);if(kind==='markRepair')set('markRepairReason','');if(kind==='correct'){const correction=correctionForm(ticket,data);setValues(old=>({...old,correction,correctionInitial:correction,correctionReason:'',correctionStamp:ticket.updated_at,peopleReleased:false}));}if(kind==='repair'||kind==='result')setValues(old=>({...old,peopleReleased:false}));if(kind==='type')setValues(old=>({...old,priority:ticket.priority,typeReason:'',remaining:'',peopleReleased:false}));setAction(kind);};
  const run=async(fn,{closeAction=false}={})=>{
   if(working.current)return;working.current=true;setBusy(true);setError('');setInfo('');
   try{const message=await fn();await refresh();await loadMedia();await onSaved();if(closeAction)setAction(null);if(message)setInfo(message);record('ticket_action',action||'transition','ok');}
@@ -59,7 +60,7 @@ function TicketDetail({item,data,user,onClose,onSaved,onOpenLift,onDiscuss}){
   const path=`tickets/${ticket.id}/`;
   if(action==='result'){await uploadFiles('RESULT');await request(path+'complete/',{method:'POST',body:{work_description:values.repair.trim(),...(ticket.priority==='ENTRAPMENT'?{people_released:values.peopleReleased}:{})}});set('repair','');return 'Работы сохранены, заявка выполнена.';}
   if(action==='markRepair'){await request(path+'mark-repair/',{method:'POST',body:{reason:values.markRepairReason.trim()}});return 'Заявка передана в ремонт. Исполнитель сохранён.';}
-  if(action==='correct'){await request(path+'correct/',{method:'POST',body:{...values.correction,reason:values.correctionReason.trim(),expected_updated_at:values.correctionStamp}});return 'Исправления сохранены в истории заявки.';}
+  if(action==='correct'){await request(path+'correct/',{method:'POST',body:{...correctionBody(values),reason:values.correctionReason.trim(),expected_updated_at:values.correctionStamp}});return 'Исправления сохранены в истории заявки.';}
   if(action==='attachments'){await uploadFiles('OTHER');return 'Вложения сохранены.';}
   const operations={repair:['transfer-to-repair/',{description:values.remaining.trim(),people_released:values.peopleReleased},'Люди освобождены. Заявка переведена в ремонт.'],type:['change-type/',{priority:values.priority,reason:values.typeReason.trim(),people_released:values.peopleReleased},'Тип заявки изменён. История сохранена.'],stop:['stop/',{reason:values.stopReason.trim()},'Остановка сохранена. Заявка остаётся открытой.'],delay:['long-repair/',{reason:values.delayReason.trim(),expected_date:values.expectedDate||null},'Длительный ремонт сохранён.'],assign:['assign/',{assigned_to:Number(values.assigned),reason:values.assignReason.trim()},'Исполнитель изменён с записью причины.'],cancel:['cancel/',{reason:values.reason.trim(),...(values.falseAlarm?{outcome:'false_alarm'}:{})},'Заявка отменена. Причина сохранена.'],identify:['identify-lift/',{elevator:Number(values.elevator)},'Лифт уточнён. История заявки сохранена.']};
   const [route,body,message]=operations[action];await request(path+route,{method:'POST',body});return message;

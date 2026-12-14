@@ -73,6 +73,35 @@ class PushReliabilityTests(TestCase):
         ticket.refresh_from_db()
         self.assertEqual(ticket.status,'IN_PROGRESS')
 
+    def test_real_session_accepts_from_push_after_text_correction_but_checks_location(self):
+        ticket = self.ticket()
+        event = ticket.events.get(action='created')
+        client = APIClient(enforce_csrf_checks=True)
+        self.assertTrue(client.login(username='worker', password='long-test-password'))
+        params = {'organization': self.company.pk, 'event': event.pk, 'recipient': self.worker.pk}
+        content_url = f'/api/push/ticket/{ticket.pk}/'
+        shown = client.get(content_url, params, secure=True)
+        session = client.get('/api/push/action-session/', {'organization': self.company.pk}, secure=True)
+        self.assertEqual(session.data['id'], self.worker.pk)
+        self.assertEqual(session['Cache-Control'], 'private, no-store')
+        url = f'/api/tickets/{ticket.pk}/accept/'
+        context = {'recipient': self.worker.pk, 'ticket_context': shown.data['accept_context']}
+        headers = {'HTTP_X_ORGANIZATION_ID': self.company.pk, 'HTTP_ORIGIN': 'https://testserver'}
+        self.assertEqual(client.post(url, {'push_context': context}, format='json', secure=True, **headers).status_code, 403)
+        headers['HTTP_X_CSRFTOKEN'] = session.data['csrf']
+
+        ticket.floor_hint = '5'
+        ticket.save()
+        self.assertEqual(client.post(url, {'push_context': context}, format='json', secure=True, **headers).status_code, 400)
+        refreshed = client.get(content_url, params, secure=True)
+        context['ticket_context'] = refreshed.data['accept_context']
+        ticket.description = 'Уточнили описание'
+        ticket.save()
+        accepted = client.post(url, {'push_context': context}, format='json', secure=True, **headers)
+        self.assertEqual(accepted.status_code, 200, accepted.data)
+        self.assertEqual(accepted.data['status'], 'IN_PROGRESS')
+        self.assertEqual(ticket.events.filter(action='accepted', actor=self.worker).count(), 1)
+
     def test_poisoned_row_does_not_starve_other_ticket_and_recovers_lease(self):
         first=self.ticket();second=self.ticket();calls=[]
         def send(row,config):

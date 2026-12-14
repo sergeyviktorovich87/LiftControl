@@ -31,7 +31,7 @@ export function Dialog({title,children,onClose,wide=false,footer,backLabel='На
  return <div hidden={hidden} className={'overlay '+className} onMouseDown={e=>{if(e.target===e.currentTarget&&navigation.isTop())navigation.back();}}><section ref={ref} className={'dialog '+(wide?'wide':'')} role="dialog" aria-modal="true" aria-label={title} onFocusCapture={e=>remember(e.target)} onChangeCapture={e=>touched.current.add(e.target)} onInputCapture={e=>touched.current.add(e.target)} onKeyDown={e=>{if(!navigation.isTop()&&[...document.querySelectorAll('[role=dialog]')].filter(element=>element.getClientRects().length).at(-1)!==ref.current)return;if(e.key==='Escape'){e.preventDefault();e.stopPropagation();navigation.back();}if(e.key==='Tab'){const els=[...ref.current.querySelectorAll('button,input,select,textarea,a')].filter(x=>!x.disabled&&x.getClientRects().length);const first=els[0],last=els.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}}}}><header><button type="button" className="dialog-back" onClick={navigation.back} aria-label={'Назад: '+backLabel}><ArrowLeft size={21}/><span>{backLabel}</span></button><h2>{title}</h2><button type="button" className="icon-button" onClick={navigation.back} aria-label="Закрыть"><X size={22}/></button></header><div className="dialog-content">{children}</div>{footer}</section></div>;
 }
 const addressSearch=text=>text.toLocaleLowerCase('ru').replace(/[^а-яёa-z0-9]/gi,'');
-export function AddressPicker({buildings,value,onChange,disabled=false,label='Дом'}) {
+export function AddressPicker({buildings,value,onChange,disabled=false,label='Дом',preserveSelection=false}) {
  const listId=useId(), input=useRef(null), results=useRef(null);
  const [draft,setDraft]=useState(null),[open,setOpen]=useState(false),[active,setActive]=useState(-1);
  const counts=new Map();
@@ -48,7 +48,7 @@ export function AddressPicker({buildings,value,onChange,disabled=false,label='Д
  const activeRow=expanded?suggestions[active]:null;
  const optionId=row=>listId+'-'+row.id;
  useEffect(()=>{
-   input.current.setCustomValidity(query&&!selected?'Выберите адрес из предложенных.':'');
+   input.current.setCustomValidity(query&&(!selected||query!==display(selected))?'Выберите адрес из предложенных.':'');
  },[query,selected]);
  useEffect(()=>{
    if(!expanded)return;
@@ -104,7 +104,7 @@ export function AddressPicker({buildings,value,onChange,disabled=false,label='Д
            setDraft(exact?null:text);
            setOpen(!exact);
            setActive(-1);
-           if((exact?.id??'')!==(selected?.id??''))onChange(exact?.id??'');
+           if((exact||!preserveSelection)&&(exact?.id??'')!==(selected?.id??''))onChange(exact?.id??'');
          }}/>
      </Field>
      <button type="button" className="address-picker-toggle" aria-label="Показать адреса" aria-expanded={expanded}

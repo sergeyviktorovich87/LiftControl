@@ -29,7 +29,7 @@ async function foreground(company){
 function compact(text){return String(text||'').replace(/\s+/g,' ').trim();}
 function notificationActions(url,commands){
  const route=new URL(url,self.location.origin);
- const labels={'#chat':'Открыть чат','#commissioning-chat':'Открыть чат','#tickets':'К заявке','#tasks':'К заданию','#duty':'К графику','#parts':'К запчастям'};
+ const labels={'#chat':'Открыть чат','#commissioning-chat':'Открыть чат','#tickets':'Открыть заявку','#tasks':'К заданию','#duty':'К графику','#parts':'К запчастям'};
  const actions=commands.map(command=>({action:command.name,title:command.label}));
  if(actions.length<2)actions.push({action:'open',title:labels[route.hash]||'Открыть'});
  return actions;
@@ -90,7 +90,8 @@ async function handlePush(data){
   title=[heading,compact(current.address)||compact(current.title)].filter(Boolean).join(' · ');
   body=[current.body,compact(current.organization_name)].filter(Boolean).join('\n')||body;
   if(current.updated_at){
-   if(current.can_accept)commands.push({name:'accept',label:'Принять заявку',recipient,updated_at:current.updated_at});
+   if(current.can_accept)commands.push({name:'accept',label:'Принять заявку',recipient,
+    updated_at:current.updated_at,ticket_context:current.accept_context||undefined});
    if(current.can_acknowledge_entrapment)commands.push({name:'acknowledge-entrapment',label:'Подтвердить вызов',recipient,updated_at:current.updated_at});
   }
   return display(tag,id,data,title,body,url,critical,{commands,fullBody:true});
@@ -123,20 +124,44 @@ async function handleClick(notification,action){
  const route=new URL(raw,self.location.origin),personal=route.hash==='#tasks';
  const id=route.searchParams.get(personal?'task':'ticket'),company=route.searchParams.get('organization');
  if(!id||!(route.hash==='#tickets'||personal&&action==='accept'))return openPush(url);
- let result='review';
+ const acceptFromTray=!personal&&action==='accept';
+ let result='review',retry=false,verified=false;
  try{
-  const response=await privateFetch('/api/me/?organization='+company);
+  const path=acceptFromTray?'/api/push/action-session/':'/api/me/';
+  const response=await privateFetch(path+'?organization='+company);
+  retry=response.status===429||response.status>=500;
   if(response.ok){
    const me=await response.json();
    if(me.id===command.recipient&&String(me.organization_id)===company&&me.csrf){
-    const saved=await fetch('/api/'+(personal?'tasks/':'tickets/')+id+'/'+action+'/',{
-     method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json','X-CSRFToken':me.csrf,'X-Organization-ID':company},
-     body:JSON.stringify({push_context:{recipient:me.id,updated_at:command.updated_at}}),signal:AbortSignal.timeout(6000)
-    });
-    if(saved.ok)result=action==='accept'?'accepted':'acknowledged';
+    verified=true;
+    const context={recipient:me.id,updated_at:command.updated_at};
+    if(acceptFromTray&&command.ticket_context)context.ticket_context=command.ticket_context;
+    const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),8000);
+    try{
+     const saved=await fetch('/api/'+(personal?'tasks/':'tickets/')+id+'/'+action+'/',{
+      method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json','X-CSRFToken':me.csrf,'X-Organization-ID':company},
+      body:JSON.stringify({push_context:context}),signal:abort.signal
+     });
+     retry=saved.status===429||saved.status>=500;
+     if(saved.ok)result=action==='accept'?'accepted':'acknowledged';
+    }finally{clearTimeout(timer);}
    }
   }
- }catch{}
+ }catch{retry=true;}
+ if(acceptFromTray&&(result==='accepted'||retry)){
+  const followup=retry?[{...command,label:'Повторить принятие'}]:[];
+  const status=retry?'Сервер не подтвердил принятие. Можно повторить.':'✓ Принята в работу';
+  try{
+   const originalBody=verified?(notification.data.originalBody??notification.body):'';
+   const title=verified?(notification.title||'Заявка №'+id):'Рабочая панель';
+   await self.registration.showNotification(title,{
+    body:[status,originalBody].filter(Boolean).join('\n\n'),tag:notification.tag,
+    icon:'/pwa-icon-192.png',silent:true,actions:notificationActions(url,followup),
+    data:{url,event_id:notification.data.event_id,commands:followup,originalBody},
+   });
+   return;
+  }catch{}
+ }
  route.searchParams.set('pushResult',result);
  return openPush(route.pathname+route.search+route.hash);
 }
