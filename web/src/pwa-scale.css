@@ -6,14 +6,31 @@ html.pwa-fixed-scale,html.pwa-fixed-scale body{touch-action:pan-x pan-y}
  html.pwa-fixed-scale { overscroll-behavior-x: none; }
 }
 
-/* Let the wallpaper fill the installed viewport while keeping controls in the safe area. */
+html.pwa-fixed-scale {
+ --pwa-inset-top: env(safe-area-inset-top, 0px);
+ --pwa-inset-bottom: env(safe-area-inset-bottom, 0px);
+ --pwa-inset-bottom-max: env(safe-area-max-inset-bottom, 0px);
+ background: var(--ui-bg-base, #111820);
+}
+.pwa-fixed-scale .shell {
+ padding-top: var(--pwa-inset-top);
+ padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+}
+.pwa-fixed-scale .shell:not(.chat-shell) { padding-bottom: var(--pwa-inset-bottom); }
+.pwa-fixed-scale .topbar { top: var(--pwa-inset-top); }
+
+/* A native bar can stay opaque. Fade to its theme color at that viewport edge. */
+.pwa-fixed-scale .workspace-wallpaper {
+ inset: 0;
+ inline-size: 100%;
+ block-size: 100dvh;
+ --wallpaper-top-fade: clamp(0px, calc(32px - var(--pwa-inset-top) * 32), 32px);
+ --wallpaper-bottom-fade: clamp(0px, calc(32px - max(var(--pwa-inset-bottom), var(--pwa-inset-bottom-max)) * 32), 32px);
+ mask-image: linear-gradient(to bottom, transparent, black var(--wallpaper-top-fade),
+  black calc(100% - var(--wallpaper-bottom-fade)), transparent);
+}
+
 @media (max-width: 900px) {
- .pwa-fixed-scale .shell {
-  padding-top: env(safe-area-inset-top);
-  padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
- }
- .pwa-fixed-scale .shell:not(.chat-shell) { padding-bottom: env(safe-area-inset-bottom); }
- .pwa-fixed-scale .topbar { top: env(safe-area-inset-top); }
  .pwa-fixed-scale .ticket-create .overlay {
   inset: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
  }

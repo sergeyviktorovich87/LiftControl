@@ -3,17 +3,14 @@ const assert=require('node:assert/strict');
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.SETTINGS_CHROME_EXECUTABLE||'/usr/bin/chromium',args:['--no-sandbox']});let page;
  try{
-  const context=await browser.newContext({viewport:{width:390,height:844},locale:'ru-RU',hasTouch:true,
-   userAgent:'Mozilla/5.0 (Linux; Android 17) Chrome/150.0.0.0 Mobile Safari/537.36'});
+  const context=await browser.newContext({viewport:{width:390,height:844},locale:'ru-RU',hasTouch:true});
   await context.addInitScript(()=>{
    window.testOrientationRequests=[];
-   window.testOrientationType='portrait-primary';
-   Object.defineProperty(window.screen.orientation,'type',{get:()=>window.testOrientationType});
    Object.defineProperty(window.screen.orientation,'lock',{value:async mode=>window.testOrientationRequests.push(mode)});
    const matchMedia=window.matchMedia.bind(window);
    window.matchMedia=query=>{
     const result=matchMedia(query);
-    if(sessionStorage.getItem('test-pwa-mode')&&query.includes('(display-mode: '+sessionStorage.getItem('test-pwa-mode')+')')){
+    if(sessionStorage.getItem('test-installed')&&query.includes('(display-mode: standalone)')){
      Object.defineProperty(result,'matches',{value:true});
     }
     return result;
@@ -43,48 +40,13 @@ const assert=require('node:assert/strict');
   assert.equal(await page.title(),'Эверест');assert(!(await page.locator('body').innerText()).includes('Лифт Контроль'));
   const before=await page.locator('.tickets-history-list .home-ticket-address b').first().evaluate(e=>parseFloat(getComputedStyle(e).fontSize));
   await open('#settings/appearance');await appearance().waitFor();
+  assert.equal(await appearance().getByRole('checkbox',{name:'Запретить поворот экрана'}).count(),0);
   const checkDefaults=async()=>{
    for(const name of ['Тёмная','Цвет: Синий','Обычно','Набережная'])
     assert.equal(await appearance().getByRole('button',{name,exact:true}).getAttribute('aria-pressed'),'true');
    assert.equal(await page.getByRole('slider',{name:'Размер текста',exact:true}).inputValue(),'100');
    assert.equal(await page.getByRole('slider',{name:'Прозрачность фона',exact:true}).inputValue(),'75');
-   assert(await appearance().getByRole('checkbox',{name:'Запретить поворот экрана'}).isChecked());
   };
-  await checkDefaults();
-  assert.deepEqual(await page.evaluate(()=>window.testOrientationRequests),[],'A regular tab keeps browser orientation');
-  await appearance().getByRole('button',{name:'Открыть на весь экран',exact:true}).click();
-  await page.waitForFunction(()=>window.testOrientationRequests.at(-1)==='portrait-primary');
-  assert(await page.evaluate(()=>document.fullscreenElement===document.documentElement));
-  await page.evaluate(()=>sessionStorage.setItem('test-pwa-mode','standalone'));
-  await page.reload();
-  await appearance().waitFor();
-  assert.deepEqual(await page.evaluate(()=>window.testOrientationRequests),[],'Old standalone shortcut needs user activation');
-  await appearance().locator('.appearance-identity').click();
-  await page.waitForFunction(()=>window.testOrientationRequests.at(-1)==='portrait-primary');
-  assert(await page.evaluate(()=>document.fullscreenElement===document.documentElement));
-  await appearance().getByText('Вертикальное положение зафиксировано.',{exact:true}).waitFor();
-  await page.evaluate(()=>{
-   window.testOrientationType='landscape-primary';
-   window.screen.orientation.dispatchEvent(new Event('change'));
-  });
-  await appearance().getByText('Устройство продолжает поворачивать экран.',{exact:false}).waitFor();
-  await page.evaluate(()=>sessionStorage.setItem('test-pwa-mode','fullscreen'));
-  await page.reload();
-  await page.waitForFunction(()=>window.testOrientationRequests.at(-1)==='portrait-primary');
-  const orientation=appearance().getByRole('checkbox',{name:'Запретить поворот экрана'});
-  await orientation.uncheck();
-  assert.equal(await page.evaluate(()=>window.testOrientationRequests.at(-1)),'portrait-primary','Draft leaves the active orientation alone');
-  await page.getByRole('button',{name:'Применить',exact:true}).click();
-  await page.waitForFunction(()=>window.testOrientationRequests.at(-1)==='any');
-  await page.reload();
-  await page.waitForFunction(()=>window.testOrientationRequests.at(-1)==='any');
-  assert.equal(await orientation.isChecked(),false);
-  await page.getByRole('button',{name:'Сбросить',exact:true}).click();
-  assert(await orientation.isChecked());
-  await page.getByRole('button',{name:'Применить',exact:true}).click();
-  await page.waitForFunction(()=>window.testOrientationRequests.at(-1)==='portrait-primary');
-  await page.evaluate(()=>sessionStorage.removeItem('test-pwa-mode'));
-  await page.reload();
   await checkDefaults();
   await appearance().getByRole('button',{name:'Светлая',exact:true}).click();
   await page.getByRole('button',{name:'Цвет: Синий',exact:true}).click();
@@ -131,6 +93,30 @@ const assert=require('node:assert/strict');
   await page.getByRole('button',{name:'Применить',exact:true}).click();
   await open('#home');await wallpaper.waitFor();
   assert.equal(await wallpaper.evaluate(e=>e.style.opacity),'0.02');
+  await page.evaluate(()=>{
+   sessionStorage.setItem('test-installed','1');
+   const key='workspace.appearance.v1:1:1';
+   localStorage.setItem(key,JSON.stringify({...JSON.parse(localStorage.getItem(key)),lockOrientation:true}));
+  });
+  await page.reload();await wallpaper.waitFor();
+  await page.locator('.home-workspace').waitFor();
+  await page.locator('.topbar-organization').click();
+  assert.deepEqual(await page.evaluate(()=>window.testOrientationRequests),[],'Installed app ignores the retired orientation preference');
+  assert.equal(await page.evaluate(()=>document.fullscreenElement),null);
+  assert.match(await page.locator('meta[name=viewport]').getAttribute('content'),/viewport-fit=cover/);
+  const systemTheme=await page.locator('meta[name=theme-color]').getAttribute('content');
+  assert.equal(await page.locator('html').evaluate(e=>e.style.getPropertyValue('--ui-bg-base')),systemTheme);
+  assert.match(await wallpaper.evaluate(e=>getComputedStyle(e).maskImage),/32px/,'Opaque system bars meet a matching background fade');
+  await page.locator('html').evaluate(e=>{
+   e.style.setProperty('--pwa-inset-top','36px');
+   e.style.setProperty('--pwa-inset-bottom','30px');
+  });
+  assert.equal(await page.locator('.shell').evaluate(e=>getComputedStyle(e).paddingBottom),'30px');
+  assert.equal(await page.locator('.shell').evaluate(e=>getComputedStyle(e).paddingTop),'36px');
+  assert.equal(await wallpaper.evaluate(e=>e.getBoundingClientRect().top),0);
+  assert(!/32px/.test(await wallpaper.evaluate(e=>getComputedStyle(e).maskImage)),'Transparent system areas keep the wallpaper at full strength');
+  await page.evaluate(()=>sessionStorage.removeItem('test-installed'));
+  await page.reload();await wallpaper.waitFor();
   const wallpaperTop=await wallpaper.evaluate(e=>e.getBoundingClientRect().top);
   await page.evaluate(()=>{
    const spacer=document.createElement('div');spacer.id='wallpaper-scroll-test';spacer.style.height='150vh';

@@ -32,6 +32,13 @@ class PwaTests(SimpleTestCase):
         self.assertIn(b"addEventListener('fetch'", worker)
         self.assertNotIn(b'caches.open', worker)
 
+    def test_android_shortcut_uses_device_orientation(self):
+        response = self.client.get('/manifest.webmanifest', HTTP_USER_AGENT='Mozilla/5.0 (Linux; Android 17)')
+        manifest = response.json()
+        self.assertEqual(manifest['id'], '/')
+        self.assertEqual(manifest['display'], 'standalone')
+        self.assertNotIn('orientation', manifest)
+
     def test_manifest_does_not_bypass_login(self):
         self.assertEqual(self.client.get('/').status_code, 302)
         self.assertContains(self.client.get('/login/'), '/manifest.webmanifest')
