@@ -89,6 +89,16 @@ def active_items(organization):
     return WarehouseItem.objects.filter(organization=organization, deleted_at__isnull=True)
 
 
+def chat_snapshot(organization, code):
+    item = active_items(organization).filter(code=code).first()
+    if not item:
+        raise ValidationError({'warehouse_item': 'Запчасть отсутствует в выбранной организации.'})
+    return {
+        'code': str(item.code), 'title': item.name, 'article': item.article,
+        'available': item.on_hand - item.reserved,
+    }
+
+
 def item_rows(organization, technician):
     own = Q(holdings__technician=technician) if technician else Q(holdings__pk__isnull=True)
     return active_items(organization).annotate(

@@ -3,12 +3,14 @@ import Avatar from './Avatar';
 import {MAX_FILE_BYTES,MAX_MULTIPART_FILES} from './uploadLimits.js';
 import MediaLibrary from './MediaLibrary';
 import React,{useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
-import {ArrowDown,ArrowLeft,Camera,ChevronRight,Clipboard,ClipboardList,Copy,Download,FileText,Menu,MessageSquare,MoreVertical,Paperclip,Pin,Reply,Search,Send,X} from 'lucide-react';
+import {ArrowDown,ArrowLeft,Camera,ChevronRight,Clipboard,ClipboardList,Copy,Download,FileText,Menu,MessageSquare,MoreVertical,Package,Paperclip,Pin,Reply,Search,Send,X} from 'lucide-react';
 import {api,download,PREVIEW,record} from './api';
 import {Dialog,Field} from './components';
 import {prepareImages} from './imageCompression';
 import './chat.css';
 import {appendChatText,CHAT_TEXT_MAX,takeChatShare} from './chatShare';
+
+const referenceField={ticket:'linked_ticket',part:'linked_part',warehouse:'warehouse_item'};
 
 export default function ChatMedia({user,data,initialReference,onReferenceChange,onOpenReference,initialMessage,onMessageOpened,onRead,commissioning=false,onBack,onOpenMenu,menuButton,drafts,outbox}){
  const draftKey=(commissioning?'commissioning:':'')+user.id+':'+user.organization_id;
@@ -79,7 +81,7 @@ export default function ChatMedia({user,data,initialReference,onReferenceChange,
  const choose=async e=>{const selected=[...e.target.files];operationId.current=null;e.target.value='';if(selected.some(file=>file.size>MAX_FILE_BYTES)){setError('Размер файла должен быть до 100 МБ.');return;}if(selected.length+files.length>MAX_MULTIPART_FILES){setError('До 5 вложений на сообщение.');return;}setBusy(true);setError('');try{const prepared=await prepareImages(selected);setFiles(prev=>[...prev,...prepared]);}catch(e){setError(e.message);}finally{setBusy(false);}};
  const send=async e=>{e?.preventDefault();if(busy||!body.trim()&&!files.length&&!reference)return;setBusy(true);setError('');try{
   const operation=commissioning?(operationId.current??=globalThis.crypto?.randomUUID?.()):null;
-  let payload={body:body.trim()};if(operation)payload.operation_id=operation;if(reply&&!commissioning)payload.reply_to=reply.id;if(reference)payload[reference.kind==='ticket'?'linked_ticket':'linked_part']=reference.id;
+  let payload={body:body.trim()};if(operation)payload.operation_id=operation;if(reply&&!commissioning)payload.reply_to=reply.id;if(reference)payload[referenceField[reference.kind]]=reference.code??reference.id;
   if(outbox&&!PREVIEW){
     outbox.add(payload,files);
     drafts.delete(draftKey);
@@ -93,11 +95,11 @@ export default function ChatMedia({user,data,initialReference,onReferenceChange,
  const pin=async message=>{try{await api('chat/'+message.id+'/pin/',{method:'POST',body:{pinned:!message.pinned}});await refresh();}catch(e){setError(e.message);}};
  const copy=async message=>{try{await navigator.clipboard.writeText(message.body||'');}catch{setError('Не удалось скопировать текст.');}};
  const day=date=>new Date(date).toLocaleDateString('ru-RU',{timeZone:user.timezone,day:'numeric',month:'long',year:'numeric'});
- const visible=messages.filter(m=>!query||[m.body,m.author_name,m.reference?.title].some(v=>String(v||'').toLocaleLowerCase().includes(query.toLocaleLowerCase())));
+ const visible=messages.filter(m=>!query||[m.body,m.author_name,m.reference?.title,m.reference?.article].some(v=>String(v||'').toLocaleLowerCase().includes(query.toLocaleLowerCase())));
  return <section className="messenger" aria-label="Чат">
   <header className="messenger-header">{onBack&&<button type="button" className="icon-button messenger-back" onClick={onBack} aria-label={commissioning?'К объектам наладки':'Назад к предыдущему разделу'}><ArrowLeft/></button>}{onOpenMenu?<button type="button" ref={menuButton} className="icon-button messenger-nav" aria-label="Открыть боковое меню" onClick={onOpenMenu}><Menu/></button>:<span className="messenger-avatar"><MessageSquare size={23}/></span>}<div className="messenger-title"><h1>{commissioning?'Чат наладчиков':'Чат'}</h1><small>{user.organization}</small></div><button type="button" className="icon-button" aria-label="Поиск в чате" aria-expanded={searching} onClick={()=>{setSearching(v=>!v);setQuery('');}}><Search/><span className="messenger-search-label">Поиск по чату</span></button><div className="messenger-menu"><button type="button" className="icon-button" aria-label="Меню чата" aria-expanded={menu} onClick={()=>setMenu(v=>!v)}><MoreVertical/></button>{menu&&<div className="messenger-dropdown">{<button onClick={()=>{setShowMedia(v=>!v);setMenu(false);}}><Paperclip size={17}/>Вложения чата</button>}{!commissioning&&user.can_export_chat&&<button onClick={()=>{setExporting(true);setMenu(false);}}><Download size={17}/>Выгрузить чат</button>}<button onClick={()=>{refresh();setMenu(false);}}>Обновить</button></div>}</div></header>
   {searching&&<div className="messenger-search"><Search size={18}/><input autoFocus value={query} onChange={e=>setQuery(e.target.value)} placeholder="Текст или автор сообщения" aria-label="Поиск по загруженным сообщениям"/><small>{visible.length}</small><button className="icon-button" aria-label="Закрыть поиск" onClick={()=>{setSearching(false);setQuery('');}}><X size={18}/></button></div>}
-  {pinned&&<button type="button" className="messenger-pinned" onClick={()=>openMessage(pinned.id)}><Pin size={18}/><span><b>Закреплено</b> · {pinned.body||'Вложение'}</span></button>}
+  {pinned&&<button type="button" className="messenger-pinned" onClick={()=>openMessage(pinned.id)}><Pin size={18}/><span><b>Закреплено</b> · {pinned.body||pinned.reference?.title||'Вложение'}</span></button>}
   {showMedia&&<div className="messenger-library"><button onClick={()=>setShowMedia(false)}>Закрыть вложения</button>{commissioning?<><p className="muted">Фотографии из загруженных сообщений</p><div className="messenger-photo-library">{messages.flatMap(m=>(m.attachments||[]).map(a=><a key={m.id+':'+a.id} href={a.url} target="_blank" rel="noreferrer"><img src={a.preview_url||a.url} alt="Фото в чате наладчиков" loading="lazy"/></a>))}</div>{!messages.some(m=>m.attachments?.length)&&<p className="muted">Фотографий пока нет</p>}</>:<MediaLibrary user={user} source="chat"/>}</div>}
   <div className="messenger-body"><div ref={viewport} className="messenger-scroll" onScroll={()=>{const node=viewport.current;atBottom.current=node.scrollHeight-node.clientHeight-node.scrollTop<80;if(atBottom.current)setBelow(0);}} onLoad={()=>{if(atBottom.current)end.current?.scrollIntoView({block:'nearest'});}}><div className="messenger-feed">
    {visible.map((m,index)=>{
@@ -112,7 +114,9 @@ export default function ChatMedia({user,data,initialReference,onReferenceChange,
     {showAuthor&&<b className="messenger-author">{m.author_name}</b>}{m.reply&&<button type="button" className="messenger-quote" onClick={()=>openMessage(m.reply.id)}><b>{m.reply.author_name}</b><span>{m.reply.body}</span></button>}
 <div className="chat-attachments">{(m.attachments||[]).map(a=>a.content_type?.startsWith('video/')?<video key={a.id} src={a.url} controls playsInline preload="metadata" poster={a.preview_url||undefined}/>:a.content_type&&!a.content_type.startsWith('image/')?<a className="messenger-file" key={a.id} href={a.url} target="_blank" rel="noreferrer"><FileText/>{a.name||'Скачать файл'}</a>:<a href={a.url} key={a.id} target="_blank" rel="noreferrer"><img src={a.preview_url||a.url} alt="Фото в чате" loading="lazy"/></a>)}</div>
     {m.body&&<p>{m.body}</p>}
-    {m.reference&&<button className="chat-reference" type="button" onClick={()=>onOpenReference?.(m.reference)}>
+    {m.reference?.kind==='warehouse'?<button className="chat-reference chat-warehouse-reference" type="button" onClick={()=>onOpenReference?.(m.reference)}>
+      <Package aria-hidden="true" size={20}/><span><small>Склад</small><b>{m.reference.title}</b><small>{m.reference.article} · {m.reference.available} шт. к выдаче на момент отправки</small><strong>Открыть на складе</strong></span><ChevronRight aria-hidden="true" size={17}/>
+    </button>:m.reference&&<button className="chat-reference" type="button" onClick={()=>onOpenReference?.(m.reference)}>
       <ClipboardList aria-hidden="true" size={20}/><span><b>{m.reference.kind==='ticket'?'Заявка':'Запчасть'} №{m.reference.id}</b><small>{[m.reference.address,m.reference.elevator&&'лифт '+m.reference.elevator].filter(Boolean).join(' · ')}</small><small>{m.reference.title}</small></span><ChevronRight size={17}/>
     </button>}
     <footer><time title={new Date(m.created_at).toLocaleString('ru-RU',{timeZone:user.timezone})}>{new Date(m.created_at).toLocaleTimeString('ru-RU',{timeZone:user.timezone,hour:'2-digit',minute:'2-digit'})}</time>{m.pinned&&<Pin size={12}/>}
@@ -120,7 +124,7 @@ export default function ChatMedia({user,data,initialReference,onReferenceChange,
     <div className={'messenger-actions'+(actionMessage===m.id?' expanded':'')} onClick={()=>setActionMessage(null)}>{!commissioning&&user.chat_design_api&&<button type="button" aria-label="Ответить" title="Ответить" onClick={()=>{setReply(m);textInput.current?.focus();}}><Reply size={16}/></button>}{m.body&&<button type="button" aria-label="Копировать сообщение" title="Копировать" onClick={()=>copy(m)}><Copy size={16}/></button>}{!commissioning&&user.can_export_chat&&user.chat_design_api&&<button type="button" aria-label={m.pinned?'Открепить':'Закрепить'} title={m.pinned?'Открепить':'Закрепить'} onClick={()=>pin(m)}><Pin size={16}/></button>}</div>
    </article></MessageReceipt></div></React.Fragment>;})}
    {outbox?.entries.map(entry=><div key={entry.key} className="messenger-row own"><article className="messenger-bubble pending" role="status">
-    <p>{entry.payload.body}</p>{entry.files.map((file,i)=><small key={i}>{file.name} </small>)}
+    <p>{entry.payload.body||(entry.payload.warehouse_item?'Позиция склада':'')}</p>{entry.files.map((file,i)=><small key={i}>{file.name} </small>)}
     <footer>{entry.status==='error'?entry.error:entry.status==='sending'?'Отправляется…':'Ожидает сети'}</footer>
     {entry.status==='error'&&<div><button type="button" onClick={()=>outbox.retry(entry.key)}>Повторить</button><button type="button" onClick={()=>outbox.remove(entry.key)}>Убрать</button></div>}
    </article></div>)}

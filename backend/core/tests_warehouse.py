@@ -49,6 +49,32 @@ class Fixtures:
 
 
 class WarehouseTests(Fixtures, TestCase):
+    def test_chat_share_keeps_original_snapshot_and_checks_organization(self):
+        chat = '/api/chat/'
+        code = str(self.item.code)
+        payload = {'warehouse_item': code, 'client_id': str(uuid4())}
+        response = self.request(self.first, 'post', chat, payload)
+        self.assertEqual(response.status_code, 201, response.content)
+        original = response.json()
+        self.assertEqual(original['reference'], {
+            'kind': 'warehouse', 'code': code, 'title': 'Конечник', 'article': 'KN-1', 'available': 7,
+        })
+        other = self.request(self.outsider, 'post', chat, payload, organization=self.other)
+        self.assertEqual(other.status_code, 400, other.content)
+        detail = f"{chat}{original['id']}/"
+        self.assertEqual(self.request(self.outsider, 'get', detail, organization=self.other).status_code, 404)
+        self.assertEqual(self.request(self.second, 'get', detail).json()['reference'], original['reference'])
+
+        WarehouseItem.objects.filter(pk=self.item.pk).update(on_hand=0)
+        self.assertEqual(self.request(self.owner, 'delete', self.url).status_code, 204)
+        self.assertEqual(self.request(self.second, 'get', self.url).status_code, 404)
+        retry = self.request(self.first, 'post', chat, payload)
+        self.assertEqual(retry.status_code, 201, retry.content)
+        self.assertEqual(retry.json()['id'], original['id'])
+        self.assertEqual(retry.json()['reference'], original['reference'])
+        archived = self.request(self.first, 'post', chat, {'warehouse_item': code})
+        self.assertEqual(archived.status_code, 400)
+
     def test_self_issue_and_return_with_idempotency(self):
         token = str(uuid4())
         original = self.move(self.first,'take',quantity=3,token=token)

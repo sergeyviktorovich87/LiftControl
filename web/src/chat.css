@@ -127,3 +127,7 @@
     height: 28px;
   }
 }
+
+.chat-shell .chat-warehouse-reference{grid-template-columns:20px minmax(0,1fr) 17px;max-width:100%;white-space:normal}
+.chat-warehouse-reference strong{font-size:.875rem}
+.chat-warehouse-reference span{overflow-wrap:anywhere}

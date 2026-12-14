@@ -171,7 +171,7 @@ def enqueue_team_chat(message):
         .exclude(user_id=message.author_id)
         .values_list('user_id',flat=True).distinct())
     _enqueue(message.organization,recipients,'team_chat',message.pk,'message',
-             'Новое сообщение в чате команды','chat',message.pk, push=True, body=message.body)
+             'Новое сообщение в чате команды','chat',message.pk, push=True, body=message.text_summary)
 
 def _visible_inbox(user, company):
     # An already-created inbox row is not a permanent access grant.
