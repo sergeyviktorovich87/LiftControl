@@ -92,6 +92,8 @@ export default function App(){
  const commissioningOutbox=useChatOutbox(user,true);
  const chatDrafts=useRef(new Map());
  const [chatQuote,setChatQuote]=useState(null);
+ const [warehouseTarget,setWarehouseTarget]=useState(null);
+ const clearWarehouseTarget=useCallback(()=>setWarehouseTarget(null),[]);
  const [notificationTarget,setNotificationTarget]=useState(null);
  const [countState,setCountState]=useState(null),[countRevision,setCountRevision]=useState(0);
  const countsChanged=useCallback(()=>setCountRevision(n=>n+1),[]);
@@ -238,8 +240,22 @@ export default function App(){
   else if(location.hash.includes('/')){history.replaceState(null,'','#'+page);window.dispatchEvent(new HashChangeEvent('hashchange'));}
   else {const fallback=user?.commissioning_only?'commissioning':'home';history.replaceState(null,'','#'+fallback);setPage(fallback);setSearch('');setMenu(false);}
  };
- const discuss=(kind,row)=>{setChatQuote({kind,id:row.id,title:kind==='ticket'?row.title:row.part});go('chat');};
- const openReference=ref=>{const kind=ref?.kind;const row=(kind==='ticket'?data.tickets:data.parts).find(v=>v.id===ref?.id);if(!row){setNotice('Карточка сейчас недоступна.');return;}open(kind==='ticket'?'tickets':'parts',row);};
+ const changeChatQuote=reference=>setChatQuote(reference?{scope:countScope,reference}:null);
+ const discuss=(kind,row)=>{
+  const reference=kind==='warehouse'
+   ? {kind,code:row.code,title:row.name}
+   : {kind,id:row.id,title:kind==='ticket'?row.title:row.part};
+  changeChatQuote(reference);go('chat');
+ };
+ const openReference=ref=>{
+  if(ref?.kind==='warehouse'&&user.warehouse_api){
+   setWarehouseTarget({scope:countScope,code:ref.code});go('parts');return;
+  }
+  const kind=ref?.kind;
+  const row=(kind==='ticket'?data.tickets:data.parts).find(v=>v.id===ref?.id);
+  if(!row){setNotice('Карточка сейчас недоступна.');return;}
+  open(kind==='ticket'?'tickets':'parts',row);
+ };
  const logoutNow=async()=>{try{
    let sub=null;
    try{
@@ -290,9 +306,11 @@ export default function App(){
  {page==='duty'&&<Duty key={user.organization_id} data={data} user={user} onChanged={load}/>}
  {page==='tickets'&&<TicketsList key={user.organization_id} {...{data,user,search,setSearch}} canCreate={PREVIEW||user.can_create_ticket} onCreate={()=>open('tickets')} onOpen={item=>open('tickets',item)}/>}
  {page==='parts'&&(user.warehouse_api
-   ? <Warehouse key={countScope} user={user} data={data} onRequestsChanged={load} requests={<PartsList user={user} data={data} embedded onCreate={()=>open('parts')} onOpen={part=>open('parts',part)} onRefresh={load} refreshing={loading}/>}/>
+   ? <Warehouse key={countScope} user={user} data={data} onRequestsChanged={load}
+      initialCode={warehouseTarget?.scope===countScope?warehouseTarget.code:null} onInitialOpen={clearWarehouseTarget}
+      onShareToChat={item=>discuss('warehouse',item)} requests={<PartsList user={user} data={data} embedded onCreate={()=>open('parts')} onOpen={part=>open('parts',part)} onRefresh={load} refreshing={loading}/>}/>
    : <PartsList key={countScope} user={user} data={data} onCreate={()=>open('parts')} onOpen={part=>open('parts',part)} onRefresh={load} refreshing={loading}/>)}
- {page==='chat'&&!user.commissioning_only&&<ChatMedia key={countScope} user={user} onBack={pageBack} onOpenMenu={swipeMenu?undefined:()=>setMenu(true)} menuButton={menuButton} drafts={chatDrafts.current} outbox={outbox} onRead={countsChanged} data={data} initialMessage={notificationTarget?.type==='chat'?notificationTarget.id:null} onMessageOpened={()=>setNotificationTarget(null)} initialReference={chatQuote} onReferenceChange={setChatQuote} onOpenReference={openReference}/>}
+ {page==='chat'&&!user.commissioning_only&&<ChatMedia key={countScope} user={user} onBack={pageBack} onOpenMenu={swipeMenu?undefined:()=>setMenu(true)} menuButton={menuButton} drafts={chatDrafts.current} outbox={outbox} onRead={countsChanged} data={data} initialMessage={notificationTarget?.type==='chat'?notificationTarget.id:null} onMessageOpened={()=>setNotificationTarget(null)} initialReference={chatQuote?.scope===countScope?chatQuote.reference:null} onReferenceChange={changeChatQuote} onOpenReference={openReference}/>}
  {page==='tasks'&&<Tasks data={data} user={user} initialTask={notificationTarget?.type==='task'?notificationTarget.id:null} onTaskOpened={()=>setNotificationTarget(null)} onChanged={load} createRequested={taskCreateRequested} onCreateHandled={()=>setTaskCreateRequested(false)}/>}
  {page==='technicians'&&user.mechanics_api===1&&<Mechanics key={user.organization_id} user={user} data={data} onAdd={()=>{go('settings');location.hash='settings/team/add';}} onEdit={t=>open('technicians',t)} onArchive={t=>open('archive-technicians',t)} onOpenLift={lift=>open('lift',lift)} onChanged={refreshAssignments}/>}
  {page==='technicians'&&user.mechanics_api!==1&&<><Heading kicker="КОМАНДА" title="Сотрудники" description="Команда организации и роли"><label><input type="checkbox" checked={showArchived} onChange={e=>setShowArchived(e.target.checked)}/>Показывать архив</label>{user.can_manage_access&&<button onClick={()=>{go('settings');location.hash='settings/team/add';}}><Plus size={17}/>Добавить сотрудника</button>}</Heading><StaffDirectory technicians={data.technicians.filter(t=>(showArchived||t.active)&&matches(t.full_name))} elevators={data.elevators} canManage={user.can_manage_access} onEdit={t=>open('technicians',t)} onArchive={t=>open('archive-technicians',t)}/></>}

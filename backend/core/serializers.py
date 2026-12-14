@@ -370,7 +370,7 @@ class ChatSerializer(serializers.ModelSerializer):
         if not row or row.organization_id != obj.organization_id:
             return None
         return {'id': row.pk, 'author_name': (row.author.get_full_name() or row.author.username) if row.author else 'Удалённый пользователь',
-                'body': row.body[:500] or 'Вложение'}
+                'body': row.text_summary[:500] or 'Вложение'}
 
     def get_receipt(self, obj):
         if obj.author_id != self.context['request'].user.pk:
@@ -386,6 +386,7 @@ class ChatSerializer(serializers.ModelSerializer):
     attachments = serializers.SerializerMethodField()
     linked_ticket = serializers.PrimaryKeyRelatedField(queryset=Ticket.objects.all(), required=False, allow_null=True)
     linked_part = serializers.PrimaryKeyRelatedField(queryset=PartRequest.objects.all(), required=False, allow_null=True)
+    warehouse_item = serializers.UUIDField(required=False, write_only=True)
     reference = serializers.SerializerMethodField()
 
     def get_attachments(self, obj):
@@ -403,6 +404,8 @@ class ChatSerializer(serializers.ModelSerializer):
         return self._author_avatars.get(obj.author_id)
 
     def get_reference(self, obj):
+        if obj.warehouse_snapshot:
+            return {'kind': 'warehouse', **obj.warehouse_snapshot}
         if obj.linked_ticket_id and obj.linked_ticket and obj.linked_ticket.organization_id == obj.organization_id:
             ticket = obj.linked_ticket
             return {'kind': 'ticket', 'id': ticket.pk, 'title': ticket.title,
@@ -419,7 +422,7 @@ class ChatSerializer(serializers.ModelSerializer):
         ticket = attrs.get('linked_ticket')
         part = attrs.get('linked_part')
         reply = attrs.get('reply_to')
-        if ticket is not None and part is not None:
+        if sum(value is not None for value in (ticket, part, attrs.get('warehouse_item'))) > 1:
             raise serializers.ValidationError('Укажите одну связанную запись.')
         company = org(self.context['request'].user)
         if reply is not None and reply.organization_id != company.pk:
@@ -432,7 +435,7 @@ class ChatSerializer(serializers.ModelSerializer):
     class Meta:
         model = ChatMessage
         fields = ['id', 'client_id', 'receipt', 'body', 'author', 'author_name', 'author_avatar_url', 'created_at', 'attachments',
-                  'linked_ticket', 'linked_part', 'reference', 'reply_to', 'reply', 'pinned']
+                  'linked_ticket', 'linked_part', 'warehouse_item', 'reference', 'reply_to', 'reply', 'pinned']
         read_only_fields = ['id', 'author', 'created_at', 'pinned']
 
 

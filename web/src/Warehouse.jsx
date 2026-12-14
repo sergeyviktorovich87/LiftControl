@@ -1,5 +1,5 @@
 import React,{lazy,Suspense,useCallback,useEffect,useRef,useState} from 'react';
-import {ChevronRight,ImagePlus,Package,Plus,Printer,ScanLine,Search,Share2,Trash2} from 'lucide-react';
+import {ChevronRight,Copy,ImagePlus,MessageSquare,Package,Plus,Printer,ScanLine,Search,Share2,Trash2} from 'lucide-react';
 import {api,record} from './api';
 import {Dialog,Field} from './components';
 import './warehouse.css';
@@ -204,10 +204,59 @@ function DeleteStockCard({item,request,onClose,onDeleted}) {
   </Dialog>;
 }
 
-function StockCard({item,access,people,requests,user,request,onClose,onChanged,onQrCreated,onDeleted}) {
+function ShareStockItem({item,organization,onChat,onClose}) {
+  const [external,setExternal]=useState(false),[status,setStatus]=useState('');
+  const [manualCopy,setManualCopy]=useState(false);
+  const text=[item.name,item.article&&'Артикул: '+item.article].filter(Boolean).join('\n');
+  const copy=async()=>{
+    setStatus('');
+    try{
+      await navigator.clipboard.writeText(text);
+      setStatus('Текст скопирован.');
+      record('warehouse_share','warehouse','copied');
+    }catch{
+      setExternal(true);
+      setManualCopy(true);
+      setStatus('Выделите текст и скопируйте вручную.');
+      record('warehouse_share','warehouse','clipboard_unavailable');
+    }
+  };
+  const share=async()=>{
+    setStatus('');
+    try{
+      await navigator.share({text});
+      record('warehouse_share','warehouse','handed_off');
+    }catch(error){
+      if(error.name==='AbortError')return;
+      setStatus('Системное меню не открылось. Скопируйте текст.');
+      record('warehouse_share','warehouse','share_unavailable');
+    }
+  };
+  return <Dialog title={external?'В другое приложение':'Поделиться позицией'} onClose={onClose} confirmChanges={false} className="warehouse-share-overlay">
+    <div className="warehouse-form warehouse-share">
+      {external?
+        <label className="warehouse-share-preview">Текст сообщения
+          <textarea readOnly value={text} rows={3} onFocus={event=>{if(manualCopy)event.currentTarget.select();}}/>
+        </label>:
+        <div className="warehouse-context"><b>{item.name}</b><small>{item.article}</small></div>}
+      {!external&&onChat&&<button type="button" className="warehouse-share-choice" onClick={onChat}>
+        <MessageSquare size={19}/><span><b>В чат организации</b><small>{organization} · общий чат</small></span><ChevronRight size={17}/>
+      </button>}
+      {!external&&<button type="button" className="warehouse-share-choice" onClick={()=>{setStatus('');setExternal(true);}}>
+        <Share2 size={19}/><span><b>В другое приложение</b><small>MAX, WhatsApp и другие</small></span><ChevronRight size={17}/>
+      </button>}
+      {external&&typeof navigator.share==='function'&&<button type="button" className="primary" onClick={share}><Share2 size={18}/>Выбрать приложение</button>}
+      <button type="button" onClick={copy}><Copy size={18}/>{external?'Скопировать текст':'Скопировать описание'}</button>
+      {status&&<p className="notice" role="status">{status}</p>}
+    </div>
+  </Dialog>;
+}
+
+function StockCard({item,access,people,requests,user,request,onClose,onChanged,onQrCreated,onDeleted,onShareToChat}) {
   const [operation,setOperation]=useState(null),[edit,setEdit]=useState(false),[label,setLabel]=useState(false);
   const [uploading,setUploading]=useState(false),[error,setError]=useState('');
   const [confirmDelete,setConfirmDelete]=useState(false),[creatingQr,setCreatingQr]=useState(false);
+  const [sharing,setSharing]=useState(false);
   const qrPending=useRef(false);
   const canDelete=item.on_hand===0&&item.held===0&&item.reserved===0;
   const openLabel=async()=>{
@@ -250,6 +299,7 @@ function StockCard({item,access,people,requests,user,request,onClose,onChanged,o
           <div><dt>На складе</dt><dd>{pieces(item.on_hand)}</dd></div><div><dt>В резерве</dt><dd>{pieces(item.reserved)}</dd></div>
           <div><dt>Можно выдать</dt><dd>{pieces(item.available)}</dd></div>{access.can_self_issue&&<div><dt>У меня</dt><dd>{pieces(item.mine)}</dd></div>}
         </dl>
+        <button type="button" className="warehouse-share-action" onClick={()=>setSharing(true)}><Share2 size={18}/>Поделиться</button>
         {access.can_self_issue&&<div className="warehouse-actions">
           <button type="button" className="primary" disabled={!item.available} onClick={()=>move('take')}>Взять</button>
           <button type="button" disabled={!item.mine} onClick={()=>move('return')}>Вернуть</button>
@@ -283,6 +333,8 @@ function StockCard({item,access,people,requests,user,request,onClose,onChanged,o
         {error&&<p className="error" role="alert">{error}</p>}
       </div>
     </Dialog>
+    {sharing&&<ShareStockItem item={item} organization={user.organization} onClose={()=>setSharing(false)}
+      onChat={onShareToChat?()=>{record('warehouse_share','warehouse','chat_draft');onShareToChat(item);}:null}/>}
     {operation&&<Operation {...operation} {...{item,requests,request}} people={operation.kind==='transfer'?access.transfer_targets:people} onClose={()=>setOperation(null)} onDone={row=>{setOperation(null);onChanged(row);}}/>}
     {edit&&<ItemEditor {...{item,request}} onClose={()=>setEdit(false)} onDone={row=>{setEdit(false);onChanged(row);}}/>}
     {label&&<LabelDialog item={item} organization={user.organization} onClose={()=>setLabel(false)}/>}
@@ -346,7 +398,7 @@ export function TicketStock({user,ticket}) {
   </section>;
 }
 
-export default function Warehouse({user,data,requests,onRequestsChanged}) {
+export default function Warehouse({user,data,requests,onRequestsChanged,initialCode,onInitialOpen,onShareToChat}) {
   const request=useStockApi(user.organization_id);
   const [catalog,setCatalog]=useState(null),[item,setItem]=useState(null),[tab,setTab]=useState('stock');
   const [scan,setScan]=useState(false),[create,setCreate]=useState(false),[search,setSearch]=useState('');
@@ -371,18 +423,26 @@ export default function Warehouse({user,data,requests,onRequestsChanged}) {
       return ()=>abort.abort();
     }
   },[tab,data.parts,load]);
-  const open=async (code,scanned=false)=>{
+  const open=useCallback(async (code,scanned=false,signal)=>{
     const sequence=++itemSequence.current;
     setScan(false);setError('');setBusy(true);
     try{
-      const row=await request(path(code));
+      const row=await request(path(code),{signal});
+      if(signal?.aborted)return;
       if(scanned&&row.qr_created===false)throw Error('Для этой запчасти QR ещё не создан.');
       if(sequence===itemSequence.current)setItem(row);
     }catch(problem){
+      if(signal?.aborted)return;
       record('warehouse_item','lookup',problem.status||'network');
       if(sequence===itemSequence.current)setError(problem.status===404?'Запчасть отсутствует в выбранной организации. Проверьте наклейку и организацию.':problem.message);
-    }finally{if(sequence===itemSequence.current)setBusy(false);}
-  };
+    }finally{if(!signal?.aborted&&sequence===itemSequence.current)setBusy(false);}
+  },[request]);
+  useEffect(()=>{
+    if(!initialCode)return;
+    const abort=new AbortController();
+    open(initialCode,false,abort.signal).then(()=>{if(!abort.signal.aborted)onInitialOpen();});
+    return ()=>abort.abort();
+  },[initialCode,onInitialOpen,open]);
   const changed=async row=>{
     setItem(current=>current?.code===row.code?{...current,...row}:current);
     setNotice('Сохранено.');
@@ -445,7 +505,7 @@ export default function Warehouse({user,data,requests,onRequestsChanged}) {
     {create&&<ItemEditor request={request} onClose={()=>setCreate(false)} onDone={row=>{setCreate(false);changed(row);}}/>}
     {item&&<StockCard item={item} access={stock} people={data.technicians.filter(row=>row.active&&row.role==='MECHANIC')}
       requests={data.parts.filter(row=>!['ISSUED','CANCELED'].includes(row.status)&&!reserves.has(row.id))}
-      {...{user,request}} onChanged={changed} onDeleted={deleted}
+      {...{user,request,onShareToChat}} onChanged={changed} onDeleted={deleted}
       onQrCreated={row=>setItem(current=>current?.id===row.id?{...current,...row}:current)} onClose={()=>{++itemSequence.current;setBusy(false);setItem(null);}}/>}
   </section>;
 }

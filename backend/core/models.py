@@ -375,7 +375,15 @@ class ChatMessage(models.Model):
     pinned = models.BooleanField(default=False, db_default=False)
     linked_ticket = models.ForeignKey(Ticket, null=True, blank=True, on_delete=models.SET_NULL, related_name='chat_references')
     linked_part = models.ForeignKey(PartRequest, null=True, blank=True, on_delete=models.SET_NULL, related_name='chat_references')
+    warehouse_snapshot = models.JSONField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    @property
+    def text_summary(self):
+        if self.body or not self.warehouse_snapshot:
+            return self.body
+        return 'Склад · ' + self.warehouse_snapshot['title']
+
     class Meta:
         ordering = ['created_at','id']
         constraints = [models.UniqueConstraint(fields=['organization','author','client_id'], name='chat_client_message_id')]

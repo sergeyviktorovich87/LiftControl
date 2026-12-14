@@ -85,6 +85,46 @@ def download_label(browser, base, cookie, org, destination):
         print('Admin: persisted QR, read-only print, archive confirmation and thumbnail passed',flush=True)
 
 
+def share_item(browser, base, cookie, org):
+    with browser.new_context(viewport={'width':390,'height':844},is_mobile=True,has_touch=True) as context:
+        context.add_cookies([{'name':'sessionid','value':cookie,'url':base}])
+        context.add_init_script('''
+          Object.defineProperty(navigator, 'share', {value: async data => { window.sharedPart = data; }});
+          Object.defineProperty(navigator, 'clipboard', {value: {
+            writeText: async text => { window.copiedPart = text; },
+          }});
+        ''')
+        page = context.new_page()
+        page.goto(f'{base}/?organization={org}#parts')
+        page.get_by_role('button',name=re.compile('Фотозавеса BLT')).click()
+        card = page.get_by_role('dialog',name='Карточка запчасти')
+        card.get_by_role('button',name='Поделиться',exact=True).click()
+        choices = page.get_by_role('dialog',name='Поделиться позицией')
+        choices.get_by_role('button',name=re.compile('В другое приложение')).click()
+        external = page.get_by_role('dialog',name='В другое приложение')
+        text = 'Фотозавеса BLT\nАртикул: BLT-1'
+        expect(external.get_by_label('Текст сообщения')).to_have_value(text)
+        external.get_by_role('button',name='Выбрать приложение').click()
+        assert page.evaluate('window.sharedPart') == {'text':text}
+        external.get_by_role('button',name='Скопировать текст').click()
+        assert page.evaluate('window.copiedPart') == text
+        external.get_by_role('button',name='Закрыть',exact=True).click()
+        card.get_by_role('button',name='Поделиться',exact=True).click()
+        choices.get_by_role('button',name=re.compile('В чат организации')).click()
+        chat = page.get_by_role('region',name='Чат')
+        expect(chat.get_by_role('button',name='Убрать карточку')).to_be_visible()
+        expect(chat.get_by_role('button',name=re.compile('Открыть на складе'))).to_have_count(0)
+        chat.get_by_role('textbox',name='Сообщение',exact=True).fill('Проверь фотозавесу')
+        with page.expect_response(lambda response: response.url.endswith('/api/chat/') and response.request.method=='POST') as sent:
+            chat.get_by_role('button',name='Отправить',exact=True).click()
+        assert sent.value.ok, sent.value.text()
+        attachment = chat.get_by_role('button',name=re.compile('Открыть на складе'))
+        expect(attachment).to_contain_text('8 шт. к выдаче на момент отправки')
+        attachment.click()
+        expect(card.get_by_role('heading',name='Фотозавеса BLT')).to_be_visible()
+        print('Warehouse sharing: external text and clipboard, chat draft, message and stock card passed',flush=True)
+
+
 def exercise(browser, base, cookie, org, qr, ticket, lift, recipient, width):
     image_url = 'data:image/png;base64,' + base64.b64encode(qr.read_bytes()).decode('ascii')
     with browser.new_context(viewport={'width':width,'height':844}) as context:
@@ -218,6 +258,7 @@ def main():
                     browser = playwright.chromium.launch(executable_path=os.getenv('LIFTCONTROL_CHROMIUM_PATH'))
                     try:
                         download_label(browser,f'http://{address}',admin.cookies['sessionid'].value,org.pk,qr)
+                        share_item(browser,f'http://{address}',client.cookies['sessionid'].value,org.pk)
                         for width in (390,1366):
                             exercise(browser,f'http://{address}',client.cookies['sessionid'].value,
                                      org.pk,qr,ticket.pk,second.pk,recipient.pk,width)

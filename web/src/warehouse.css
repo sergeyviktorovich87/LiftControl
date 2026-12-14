@@ -41,3 +41,13 @@
   .warehouse-summary>div{padding:8px;align-content:space-between}
   .warehouse-summary small{font-size:.76em;line-height:1.2}
 }
+
+.warehouse-share-action{justify-content:center;width:100%}
+.warehouse-share button{justify-content:center}
+.warehouse-share button.warehouse-share-choice{display:grid;grid-template-columns:20px minmax(0,1fr) 17px;text-align:left;gap:12px}
+.warehouse-share-choice span,.warehouse-share-preview{display:grid;gap:4px;overflow-wrap:anywhere}
+.warehouse-share-preview textarea{width:100%;resize:vertical}
+@media(max-width:600px){
+  .overlay.warehouse-share-overlay{align-items:flex-end;padding:0}
+  .warehouse-share-overlay .dialog{width:100%;border-radius:20px 20px 0 0;padding-bottom:env(safe-area-inset-bottom)}
+}

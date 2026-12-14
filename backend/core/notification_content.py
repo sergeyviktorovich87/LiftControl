@@ -72,7 +72,7 @@ def inbox_text(row):
     company = row.organization_id
     if row.event_type == 'team_chat':
         obj = ChatMessage.objects.filter(pk=row.event_id, organization_id=company).first()
-        return (obj.body or 'Вложения / карточка') if obj else ''
+        return (obj.text_summary or 'Вложения / карточка') if obj else ''
     if row.event_type == 'commissioning_team_chat':
         return CommissioningMessage.objects.filter(pk=row.event_id, organization_id=company).values_list('text', flat=True).first() or 'Фотографии'
     if row.event_type == 'commissioning_progress':

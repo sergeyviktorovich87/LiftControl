@@ -734,26 +734,36 @@ class ChatViewSet(mixins.ListModelMixin,mixins.RetrieveModelMixin,mixins.CreateM
         files = self.request.FILES.getlist('files') or self.request.FILES.getlist('file')
         if len(files) > MAX_MULTIPART_FILES or any(f.size > MAX_FILE_BYTES for f in files):
             raise ValidationError(f'До 5 вложений размером до {MAX_FILE_MB} МБ каждое.')
-        if not files and not serializer.validated_data.get('body','').strip() and not (serializer.validated_data.get('linked_ticket') or serializer.validated_data.get('linked_part')):
-            raise ValidationError('Добавьте текст, фото или видео.')
+        data = serializer.validated_data.copy()
+        warehouse_code = data.pop('warehouse_item', None)
+        if not files and not data.get('body', '').strip() and not (
+            data.get('linked_ticket') or data.get('linked_part') or warehouse_code
+        ):
+            raise ValidationError('Добавьте текст, карточку, фото или видео.')
         with atomic_media():
             company = org(self.request.user)
             author = self.request.user
             expected = self.request.data.get('expected_sender')
             if expected is not None and str(expected) != str(author.pk):
                 raise PermissionDenied('Учётная запись изменилась. Откройте чат заново.')
-            client_id = serializer.validated_data.get('client_id')
+            if warehouse_code:
+                from .warehouse import chat_snapshot
+                # Resolve only when creating the message. Retries keep the original snapshot.
+                data['warehouse_snapshot'] = lambda: chat_snapshot(company, warehouse_code)
+            client_id = data.pop('client_id', None)
             if client_id:
                 # The existing unique constraint also serializes concurrent retries.
                 msg, created = ChatMessage.objects.get_or_create(
-                    organization=company, author=author, client_id=client_id,
-                    defaults=serializer.validated_data,
+                    organization=company, author=author, client_id=client_id, defaults=data,
                 )
                 serializer.instance = msg
                 if not created:
                     return
             else:
-                msg = serializer.save(organization=company, author=author)
+                if warehouse_code:
+                    data['warehouse_snapshot'] = data['warehouse_snapshot']()
+                msg = ChatMessage.objects.create(organization=company, author=author, **data)
+                serializer.instance = msg
             for file in files:
                 asset = ingest(self.request.user,file)
                 ChatAttachment.objects.create(organization=org(self.request.user),message=msg,asset=asset,
@@ -779,7 +789,7 @@ class ChatViewSet(mixins.ListModelMixin,mixins.RetrieveModelMixin,mixins.CreateM
             text = str(text)
             return "'"+text if text.lstrip().startswith(('=','+','-','@')) or text.startswith(('\t','\r','\n')) else text
         for msg in self.get_queryset().iterator(chunk_size=100):
-            writer.writerow([timezone.localtime(msg.created_at).isoformat(),safe((msg.author.get_full_name() or msg.author.username) if msg.author else 'Удалённый пользователь'),safe(msg.body)])
+            writer.writerow([timezone.localtime(msg.created_at).isoformat(),safe((msg.author.get_full_name() or msg.author.username) if msg.author else 'Удалённый пользователь'),safe(msg.text_summary)])
         audit(request.user,'chat.export')
         response = HttpResponse('\ufeff'+output.getvalue(),content_type='text/csv; charset=utf-8')
         response['Content-Disposition']='attachment; filename="chat.csv"'
