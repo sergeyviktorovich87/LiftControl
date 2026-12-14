@@ -36,16 +36,6 @@ class OrganizationBrandingTests(TestCase):
             self.assertEqual(data['share_target']['action'],'/share-to-chat/')
             self.assertIn('no-store',response['Cache-Control']);self.assertIn('Cookie',response['Vary'])
 
-    def test_android_manifest_starts_portrait_and_allows_runtime_orientation_override(self):
-        self.client.force_login(self.user)
-        url = '/manifest.webmanifest'
-        params = {'organization': self.one.pk}
-        android = self.client.get(url, params, HTTP_USER_AGENT='Mozilla/5.0 (Linux; Android 17) Chrome/150.0.0.0')
-        desktop = self.client.get(url, params, HTTP_USER_AGENT='Mozilla/5.0 (Windows NT 10.0) Chrome/150.0.0.0')
-        self.assertIn('User-Agent', android['Vary'])
-        self.assertEqual(android.json(), {**desktop.json(), 'display': 'fullscreen', 'orientation': 'portrait-primary'})
-        self.assertEqual(desktop.json()['display'], 'standalone')
-
     def test_organization_icon_is_a_public_letter_tile_and_tracks_rename(self):
         self.one.name = 'ООО «Мегаполис»'
         self.one.save(update_fields=['name'])

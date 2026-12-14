@@ -29,7 +29,7 @@ const sections=[
  {id:'diagnostics',title:'Диагностика',description:'Журнал для решения проблем',icon:Activity},
 ];
 function route(){return location.hash.startsWith('#settings/')?location.hash.slice('#settings/'.length).split('/')[0]:'';}
-export default function SettingsPage({user,data,onChanged,onAvatarChange,appearance,onAppearance,screenOrientation,onNotice,onLogout,onPreviewRole}){
+export default function SettingsPage({user,data,onChanged,onAvatarChange,appearance,onAppearance,onNotice,onLogout,onPreviewRole}){
  const canConfigureRouting=!!(user.can_manage&&user.ticket_routing);
  const canUseData=!PREVIEW&&!!(user.can_manage_lift_documents||user.is_superuser);
  const visible=sections.filter(section=>(!section.manager||user.can_manage_access)&&(!section.homeAdmin||user.can_configure_home===true)&&(!section.routing||canConfigureRouting)&&(!section.data||canUseData));
@@ -77,7 +77,7 @@ export default function SettingsPage({user,data,onChanged,onAvatarChange,appeara
      </>)}
      {panel('notifications',<><PushControls user={user}/><SoundControls user={user}/><NotificationPreferences key={user.organization_id} user={user}/></>)}
      {user.can_configure_home===true&&panel('home',<HomePreferences key={user.organization_id} user={user}/>)}
-     {panel('appearance',<AppearanceSettings user={user} value={appearance} onSave={onAppearance} screenOrientation={screenOrientation} onNotice={onNotice}/>)}
+     {panel('appearance',<AppearanceSettings user={user} value={appearance} onSave={onAppearance} onNotice={onNotice}/>)}
      {canConfigureRouting&&panel('work-schedule',<RoutingCalendar user={user} onSaved={()=>onChanged(true)}/>)}
      {panel('organizations',<OrganizationControls section="organizations" user={user} data={data} onChanged={onChanged}/>)}
      {user.can_manage_access&&panel('team',<><OrganizationControls section="team" user={user} data={data} onChanged={onChanged}/>{!PREVIEW&&user.is_superuser&&<div className="setting-row"><div><h2>Расширенное управление доступом</h2><p>Служебное управление учётными записями владельцем сервера.</p><a className="button" href="/admin/auth/user/"><ShieldCheck size={17}/>Управление доступом</a></div></div>}</>)}
