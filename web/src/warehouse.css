@@ -29,15 +29,36 @@
 .warehouse-photo:focus-within{outline:2px solid currentColor}
 .warehouse-inline .field{flex:1;min-width:180px}
 .warehouse-inline{align-items:end}
-.warehouse-label{width:min(100%,320px);height:auto;justify-self:center}
 .warehouse-label-settings{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .warehouse-label-settings input{width:100%;min-width:0}
-.warehouse-thermal-preview{display:grid;grid-template:minmax(0,1fr) / minmax(0,1fr);place-items:center;justify-self:center;box-sizing:border-box;border:1px solid var(--line);background:#fff}
-.warehouse-thermal-preview img{object-fit:contain}
-.warehouse-printer-help summary{cursor:pointer;width:fit-content}
-.warehouse-printer-help p{margin:8px 0}
-.warehouse-direct-print{display:grid;gap:8px;padding:12px;border:1px solid var(--line);border-radius:12px}
-.warehouse-direct-print .error{margin:0}
+.warehouse-label-dialog .dialog{width:min(600px,100%);border-radius:20px}
+.warehouse-label-dialog .dialog>header{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;padding:20px 24px}
+.warehouse-label-dialog .dialog>header h2{justify-self:start;margin:0;text-align:left;font-size:23px}
+.warehouse-label-dialog .dialog-back{display:none}
+.warehouse-label-dialog .dialog-content{padding:20px 24px}
+.warehouse-label-dialog .warehouse-form{gap:16px}
+.warehouse-print-preview{display:grid;justify-items:center;gap:10px;padding:20px 14px 12px;background:var(--pale);border:1px solid var(--line);border-radius:14px}
+.warehouse-print-preview img{display:block;width:auto;height:auto;max-width:min(100%,316px);max-height:min(28vh,245px);background:white;border-radius:4px;box-shadow:0 4px 14px #091c3224}
+.warehouse-print-preview small{color:var(--muted);font-weight:700}
+.warehouse-print-controls{display:grid;grid-template-columns:minmax(0,1fr) 150px;gap:14px;align-items:end}
+.warehouse-print-controls.single{grid-template-columns:150px;justify-content:end}
+.warehouse-print-controls select{width:100%;min-width:0;height:44px}
+.warehouse-copies{display:grid;gap:6px;min-width:0}
+.warehouse-copies label{font-size:.87em;font-weight:650}
+.warehouse-copy-stepper{display:grid;grid-template-columns:34px minmax(0,1fr) 34px;gap:2px;align-items:center;padding:3px;height:44px;border:1px solid var(--line);border-radius:9px}
+.warehouse-copy-stepper button{min-width:0;min-height:0;height:35px;padding:0;justify-content:center;background:var(--pale);border:0;font-size:1.15em}
+.warehouse-copy-stepper input{width:100%;min-width:0;height:35px;padding:0;text-align:center;border:0;background:transparent;appearance:textfield;font-weight:700}
+.warehouse-copy-stepper input::-webkit-inner-spin-button,.warehouse-copy-stepper input::-webkit-outer-spin-button{appearance:none;margin:0}
+.warehouse-print-footer{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:14px 24px 18px;border-top:1px solid var(--line)}
+.warehouse-print-footer :is(button,a){min-height:44px}
+.warehouse-label-options{display:grid;gap:12px;padding:14px;border:1px solid var(--line);border-radius:12px}
+.warehouse-label-options select{width:100%}
+@media(max-width:480px){
+  .warehouse-label-dialog .dialog>header,.warehouse-label-dialog .dialog-content,.warehouse-print-footer{padding-inline:16px}
+  .warehouse-print-controls{grid-template-columns:minmax(0,1fr) 110px;gap:10px}
+  .warehouse-print-controls.single{grid-template-columns:110px}
+  .warehouse-copy-stepper{grid-template-columns:28px minmax(0,1fr) 28px}
+}
 .warehouse-print-frame{position:fixed;left:-10000px;top:0;width:1px;height:1px;border:0;pointer-events:none}
 .warehouse-part-photo{width:min(100%,240px);max-height:180px;object-fit:contain;object-position:left;border-radius:8px}
 .warehouse-context h3{margin:0}

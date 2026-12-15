@@ -1,7 +1,6 @@
 import qz from 'qz-tray';
 
 const dotsPerMm = 8;
-const insetMm = 1.5;
 const printHeadWidthMm = 76;
 const printerName = /xprinter|\bxp[\s_-]*365b\b/i;
 let connecting;
@@ -28,13 +27,11 @@ export function makeXprinterJob(image, {width, height, copies, gap}) {
       !Number.isInteger(copies) || copies < 1 || copies > 100) {
     throw new RangeError('Invalid label size, gap or copies');
   }
-  const printableWidth = Math.min(width,printHeadWidthMm);
-  const scale = Math.min(
-    (printableWidth - 2 * insetMm) * dotsPerMm / image.width,
-    (height - 2 * insetMm) * dotsPerMm / image.height,
-  );
-  const inkWidth = Math.floor(image.width * scale);
-  const inkHeight = Math.floor(image.height * scale);
+  if(image.width!==Math.round(width*dotsPerMm)||image.height!==Math.round(height*dotsPerMm)){
+    throw new RangeError('Label image and print size differ');
+  }
+  const inkWidth = Math.min(image.width,printHeadWidthMm*dotsPerMm);
+  const inkHeight = image.height;
   const stride = Math.ceil(inkWidth / 8);
   const canvas = document.createElement('canvas');
   canvas.width = stride * 8;
@@ -42,7 +39,7 @@ export function makeXprinterJob(image, {width, height, copies, gap}) {
   const context = canvas.getContext('2d', {alpha:false});
   context.fillStyle = '#fff';
   context.fillRect(0, 0, canvas.width, canvas.height);
-  context.drawImage(image, 0, 0, inkWidth, inkHeight);
+  context.drawImage(image,0,0,inkWidth,inkHeight,0,0,inkWidth,inkHeight);
 
   const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
   const bitmap = new Uint8Array(stride * inkHeight).fill(255);
@@ -50,15 +47,13 @@ export function makeXprinterJob(image, {width, height, copies, gap}) {
   for (let dot = 0; dot < pixels.length / 4; dot++) {
     if (pixels[dot * 4] < 128) bitmap[dot >> 3] &= ~(128 >> (dot & 7));
   }
-  const x = Math.floor((printableWidth * dotsPerMm - inkWidth) / 2);
-  const y = Math.floor((height * dotsPerMm - inkHeight) / 2);
   const rows = [
     `SIZE ${width} mm,${height} mm`,
     `GAP ${gap} mm,0 mm`,
     'DIRECTION 1,0',
     'REFERENCE 0,0',
     'CLS',
-    `BITMAP ${x},${y},${stride},${inkHeight},0,`,
+    `BITMAP 0,0,${stride},${inkHeight},0,`,
   ];
   const head = new TextEncoder().encode(rows.join('\r\n'));
   const tail = new TextEncoder().encode(`\r\nPRINT 1,${copies}\r\n`);

@@ -167,177 +167,215 @@ function LabelPrint({url,onError}) {
   </>;
 }
 
-function ThermalLabelActions({file,width,height,copies}){
-  const [url,setUrl]=useState(''), [failed,setFailed]=useState(false);
+const printerKey='liftcontrol-warehouse-label-printer';
+const gapKey='liftcontrol-warehouse-label-gap';
+const savedSetting=key=>{
+  try{return localStorage.getItem(key);}catch{return null;}
+};
+const saveSetting=(key,value)=>{
+  try{localStorage.setItem(key,value);}catch{}
+};
+
+function useLabelPdf(file,width,height,copies){
+  const [pdf,setPdf]=useState(null);
   useEffect(()=>{
-    let active=true, objectUrl;
+    setPdf(null);
+    if(!file)return;
+    let active=true, url;
     async function prepare(){
       try{
         const {makeThermalPdf}=await import('./warehouseThermalPdf');
         if(!active)return;
-        const pdf=await makeThermalPdf(file,{width,height,copies});
+        const document=await makeThermalPdf(file,{width,height,copies});
         if(!active)return;
-        objectUrl=URL.createObjectURL(pdf);
-        setUrl(objectUrl);
+        url=URL.createObjectURL(document);
+        setPdf({file,width,height,copies,url});
       }catch{
         if(!active)return;
         record('warehouse_label','thermal_pdf','prepare_failed');
-        setFailed(true);
+        setPdf({file,width,height,copies,failed:true});
       }
     }
     prepare();
     return ()=>{
       active=false;
-      if(objectUrl)URL.revokeObjectURL(objectUrl);
+      if(url)URL.revokeObjectURL(url);
     };
   },[file,width,height,copies]);
-  const remember=action=>{
-    record('warehouse_label','thermal_pdf',action);
-    rememberLabelSize(width,height);
-  };
-  if(failed)return <p className="error" role="alert">Не удалось создать PDF. Откройте QR-наклейку заново или скачайте PNG.</p>;
-  if(!url)return <button type="button" className="primary" disabled>Готовим PDF…</button>;
-  const filename=`${file.name.slice(0,-4)}-${width}x${height}.pdf`;
-  return <>
-    <a className="button" href={url} target="_blank" rel="noopener" onClick={()=>remember('open')}>Открыть макет для печати</a>
-    <a className="button" href={url} download={filename} onClick={()=>remember('download')}>Скачать PDF</a>
-  </>;
+  return file&&pdf?.file===file&&pdf.width===width&&pdf.height===height&&pdf.copies===copies?pdf:null;
 }
 
-function XprinterPrint({file,thermal}){
-  const [queues,setQueues]=useState([]), [printer,setPrinter]=useState('');
-  const [gap,setGap]=useState('2'), [busy,setBusy]=useState(false);
-  const [status,setStatus]=useState(''), [error,setError]=useState('');
+function LabelDialog({item,organization,onClose}) {
+  const isWindows=/Windows/i.test(navigator.userAgent);
+  const [saved]=useState(savedLabelSize);
+  const [format,setFormat]=useState('thermal'),[more,setMore]=useState(false);
+  const [width,setWidth]=useState(saved?.width??58),[height,setHeight]=useState(saved?.height??40);
+  const [gap,setGap]=useState(()=>savedSetting(gapKey)??'2'),[copies,setCopies]=useState(1);
+  const [printer,setPrinter]=useState(()=>isWindows?savedSetting(printerKey)??'':'');
+  const [queues,setQueues]=useState(()=>printer?[printer]:[]);
+  const [busy,setBusy]=useState(''),[printerHelp,setPrinterHelp]=useState(false);
+  const [status,setStatus]=useState(''),[error,setError]=useState('');
   const pending=useRef(false);
+  const options=useRef(null);
+  const direct=format==='thermal'&&isWindows;
+  const thermalSize=validMillimetres(width,20,82)&&validMillimetres(height,20,300);
+  const validCopies=Number.isInteger(Number(copies))&&Number(copies)>=1&&Number(copies)<=100;
   const validGap=gap!==''&&validMillimetres(gap,0,10);
-  const run=async action=>{
-    if(pending.current)return;
+  const printWidth=format==='thermal'&&thermalSize?Number(width):null;
+  const printHeight=format==='thermal'&&thermalSize?Number(height):null;
+  const [image,setImage]=useState(null);
+  const label=image?.item===item&&image.organization===organization&&image.format===format&&
+    image.width===printWidth&&image.height===printHeight?image:null;
+  useEffect(()=>{
+    setImage(null);
+    if(format==='thermal'&&printWidth===null)return;
+    let active=true,url;
+    import('./warehouseLabels').then(async module=>{
+      const file=format==='thermal'?await module.makeThermalLabel(item,organization,printWidth,printHeight)
+        :await module.makeLabel(item,organization);
+      if(!active)return;
+      url=URL.createObjectURL(file);
+      setImage({file,url,item,organization,format,width:printWidth,height:printHeight});
+    }).catch(()=>{
+      if(!active)return;
+      record('warehouse_label','preview','prepare_failed');
+      setError('Не удалось подготовить этикетку.');
+    });
+    return ()=>{
+      active=false;
+      if(url)URL.revokeObjectURL(url);
+    };
+  },[item,organization,format,printWidth,printHeight]);
+  useEffect(()=>{
+    if(more)options.current?.scrollIntoView({block:'nearest'});
+  },[more]);
+  const pdfFile=format==='thermal'&&validCopies&&(more||!direct)?label?.file:null;
+  const pdf=useLabelPdf(pdfFile,printWidth,printHeight,Number(copies));
+
+  const runPrinter=async action=>{
+    if(pending.current||action==='print'&&(!label||!thermalSize||!validCopies||!validGap))return;
     pending.current=true;
-    setBusy(true);
-    setStatus('');
+    setBusy(action);
     setError('');
+    setStatus('');
+    setPrinterHelp(false);
     try{
       const {findXprinters,printOnXprinter}=await import('./warehouseXprinter');
       if(action==='find'){
         const found=await findXprinters();
+        const selected=found.includes(printer)?printer:found[0]??'';
         setQueues(found);
-        setPrinter(found.includes(printer)?printer:found[0]??'');
-        if(!found.length)setError('QZ Tray подключён, но очередь Xprinter не найдена. Проверьте название принтера в Windows.');
+        setPrinter(selected);
+        saveSetting(printerKey,selected);
+        if(!found.length){
+          setPrinterHelp(true);
+          setError('QZ Tray подключён, но очередь Xprinter не найдена. Проверьте её название в Windows.');
+        }
         record('warehouse_label','xprinter',found.length?'found':'missing');
       }else{
-        await printOnXprinter(printer,file,{...thermal,gap:Number(gap)});
-        rememberLabelSize(thermal.width,thermal.height);
+        await printOnXprinter(printer,label.file,{width:printWidth,height:printHeight,copies:Number(copies),gap:Number(gap)});
+        rememberLabelSize(printWidth,printHeight);
+        saveSetting(gapKey,gap);
+        saveSetting(printerKey,printer);
         setStatus('Задание отправлено в очередь Xprinter.');
         record('warehouse_label','xprinter','queued');
       }
     }catch{
       if(action==='find'){
-        setQueues([]);
-        setPrinter('');
-        setError('Не удалось получить список принтеров. Запустите QZ Tray и разрешите подключение LiftControl.');
+        setPrinterHelp(true);
+        setError('Запустите QZ Tray и разрешите подключение LiftControl.');
       }else{
-        setError('QZ Tray не подтвердил отправку. Проверьте очередь Xprinter в Windows перед повтором.');
+        setPrinterHelp(true);
+        setError('QZ Tray не подтвердил отправку. Проверьте очередь Xprinter перед повтором.');
       }
       record('warehouse_label','xprinter',action==='find'?'connection_failed':'print_unconfirmed');
     }finally{
       pending.current=false;
-      setBusy(false);
+      setBusy('');
     }
   };
-  return <section className="warehouse-direct-print" aria-label="Прямая печать на Xprinter">
-    {queues.length>0&&<div className="warehouse-inline">
-      <Field label="Принтер"><select value={printer} disabled={busy} onChange={event=>setPrinter(event.target.value)}>
-        {queues.map(name=><option key={name}>{name}</option>)}
-      </select></Field>
-      <Field label="Зазор между наклейками, мм"><input type="number" min="0" max="10" step="0.1" value={gap}
-        disabled={busy} onChange={event=>setGap(event.target.value)}/></Field>
-    </div>}
-    <div className="warehouse-actions">
-      {printer&&<button type="button" className="primary" disabled={busy||!thermal||!validGap} onClick={()=>run('print')}>
-        <Printer size={17}/>Печать на Xprinter
-      </button>}
-      <button type="button" className={printer?'':'primary'} disabled={busy} onClick={()=>run('find')}>
-        {printer?'Обновить список':'Найти Xprinter'}
-      </button>
-    </div>
-    {!printer&&<small>Для прямой печати установите и запустите <a href="https://qz.io/download/?os=windows"
-      target="_blank" rel="noopener noreferrer">QZ Tray для Windows</a>.</small>}
-    {busy&&<small role="status">Ожидаем QZ Tray…</small>}
-    {status&&<small role="status">{status}</small>}
-    {error&&<p className="error" role="alert">{error}</p>}
-  </section>;
-}
-
-function LabelDialog({item,organization,onClose}) {
-  const [label,setLabel]=useState(null), [error,setError]=useState('');
-  const [saved]=useState(savedLabelSize);
-  const [format,setFormat]=useState(saved?'thermal':'a4');
-  const [width,setWidth]=useState(saved?.width??''), [height,setHeight]=useState(saved?.height??'');
-  const [copies,setCopies]=useState(1);
-  const thermalSize=validMillimetres(width,20,82)&&validMillimetres(height,20,300);
-  const thermal=format==='thermal'&&thermalSize&&Number.isInteger(Number(copies))&&Number(copies)>=1&&Number(copies)<=100
-    ?{width:Number(width),height:Number(height),copies:Number(copies)}:null;
-  useEffect(()=>{
-    let active=true, url;
-    import('./warehouseLabels').then(async module=>{
-      const file=await module.makeLabel(item,organization);
-      if(active){
-        url=URL.createObjectURL(file);
-        setLabel({file,url});
-      }
-    }).catch(()=>{if(active)setError('Не удалось подготовить QR-наклейку.');});
-    return ()=>{
-      active=false;
-      if(url)URL.revokeObjectURL(url);
-    };
-  },[item,organization]);
-  const canShare=label&&navigator.canShare?.({files:[label.file]});
+  const saveSize=action=>{
+    rememberLabelSize(printWidth,printHeight);
+    record('warehouse_label','thermal_pdf',action);
+  };
   const share=async()=>{
     try{await navigator.share({files:[label.file]});}
     catch(problem){if(problem.name!=='AbortError')setError('Не удалось отправить этикетку. Скачайте PNG.');}
   };
-  const alt='QR-наклейка · '+item.name;
-  return <Dialog title="QR-наклейка" onClose={onClose} confirmChanges={false}>
-      {label?<div className="warehouse-form">
-        <Field label="Формат печати"><select value={format} onChange={event=>{setFormat(event.target.value);setError('');}}>
-          <option value="a4">Лист A4</option>
-          <option value="thermal">Термоэтикетка</option>
-        </select></Field>
-        {format==='thermal'&&<>
-          <div className="warehouse-label-settings">
-            <Field label="Ширина, мм"><input type="number" min="20" max="82" step="0.1" value={width} onChange={event=>setWidth(event.target.value)}/></Field>
-            <Field label="Высота, мм"><input type="number" min="20" max="300" step="0.1" value={height} onChange={event=>setHeight(event.target.value)}/></Field>
-            <Field label="Копий"><input type="number" min="1" max="100" step="1" value={copies} onChange={event=>setCopies(event.target.value)}/></Field>
+  const canShare=label&&navigator.canShare?.({files:[label.file]});
+  const stepCopies=step=>setCopies(Math.min(100,Math.max(1,(Number(copies)||1)+step)));
+  const pdfName=pdf?.url?`${label.file.name.slice(0,-4)}-${printWidth}x${printHeight}.pdf`:'';
+  const openPdf=pdf?.url?<a className="button primary" href={pdf.url} target="_blank" rel="noopener"
+    onClick={()=>saveSize('open')}>Открыть PDF</a>:<button type="button" className="primary" disabled>Открыть PDF</button>;
+  const primary=direct
+    ?<button className="primary" type="button" disabled={!!busy||!!printer&&(!label||!validGap||!validCopies)}
+      onClick={()=>runPrinter(printer?'print':'find')}>{busy?'Ожидаем QZ Tray…':printer?'Печать этикетки':'Найти принтер'}</button>
+    :format==='thermal'?openPdf:label?<LabelPrint key={label.url} url={label.url} onError={setError}/>
+      :<button className="primary" type="button" disabled>Печать</button>;
+  const footer=<div className="warehouse-print-footer">
+    <button className="button" type="button" aria-expanded={more} aria-controls={more?'warehouse-label-options':undefined}
+      onClick={()=>setMore(!more)}><span aria-hidden="true">···</span> Ещё</button>
+    {primary}
+  </div>;
+  const changeFormat=event=>{setFormat(event.target.value);setError('');setStatus('');};
+  return <Dialog title="Печать этикетки" onClose={onClose} confirmChanges={false}
+    className="warehouse-label-dialog" beforeClose={()=>!pending.current} footer={footer}>
+    <div className="warehouse-form">
+      <div className="warehouse-print-preview">
+        {label?<img src={label.url} alt={'QR-наклейка · '+item.name}/>
+          :<p role="status">{format==='thermal'&&!thermalSize?'Укажите размер этикетки в меню «Ещё».':error||'Готовим этикетку…'}</p>}
+        {format==='thermal'&&thermalSize&&<small>{printWidth} × {printHeight} мм</small>}
+        {format==='a4'&&<small>Лист A4</small>}
+      </div>
+      {format==='thermal'&&<div className={direct?'warehouse-print-controls':'warehouse-print-controls single'}>
+        {direct&&<Field label="Принтер"><select value={printer} disabled={!!busy||!queues.length}
+          onChange={event=>{setPrinter(event.target.value);saveSetting(printerKey,event.target.value);}}>
+          {!queues.length&&<option value="">Не выбран</option>}
+          {queues.map(name=><option key={name}>{name}</option>)}
+        </select></Field>}
+        <div className="warehouse-copies">
+          <label htmlFor="warehouse-print-copies">Копий</label>
+          <div className="warehouse-copy-stepper">
+            <button type="button" aria-label="Уменьшить количество копий" disabled={!!busy||Number(copies)<=1}
+              onClick={()=>stepCopies(-1)}>−</button>
+            <input id="warehouse-print-copies" type="number" min="1" max="100" step="1" value={copies}
+              disabled={!!busy} onChange={event=>setCopies(event.target.value)}/>
+            <button type="button" aria-label="Увеличить количество копий" disabled={!!busy||Number(copies)>=100}
+              onClick={()=>stepCopies(1)}>+</button>
           </div>
-        </>}
-        {format==='thermal'&&thermalSize
-          ?<div className="warehouse-thermal-preview" style={{
-            aspectRatio:`${Number(width)} / ${Number(height)}`,
-            width:`min(100%, 300px, ${240*Number(width)/Number(height)}px)`,
-          }}>
-            <img src={label.url} alt={alt} style={{width:`${Math.min(Number(width)-3,76)/Number(width)*100}%`,height:`${(Number(height)-3)/Number(height)*100}%`}}/>
-          </div>
-          :<img className="warehouse-label" src={label.url} alt={alt}/>}
-        {format==='thermal'&&/Windows/i.test(navigator.userAgent)&&<XprinterPrint file={label.file} thermal={thermal}/>}
-        <div className="warehouse-actions">
-          {format==='a4'?<LabelPrint key={label.url} url={label.url} onError={setError}/>
-            :thermal?<ThermalLabelActions key={`${label.url}:${thermal.width}:${thermal.height}:${thermal.copies}`}
-              file={label.file} {...thermal}/>
-            :<button type="button" disabled>Открыть макет для печати</button>}
-          {canShare&&<button type="button" onClick={share}><Share2 size={17}/>Поделиться PNG</button>}
-          <a className="button" href={label.url} download={label.file.name}>Скачать PNG</a>
         </div>
-        {format==='thermal'&&<>
-          <small>В PDF каждая страница соответствует одной наклейке. При печати выберите тот же размер бумаги, масштаб 100% и одну копию.</small>
-          <details className="warehouse-printer-help">
-            <summary>Принтера нет в списке</summary>
-            <p>Проверьте, есть ли Xprinter в разделе «Принтеры и сканеры» Windows. Если есть, скачайте PDF, откройте его на компьютере и выберите Xprinter в окне печати. Если принтера нет и там, добавьте его в Windows.</p>
-            <a className="button" href="ms-settings:printers">Открыть параметры принтеров Windows</a>
-          </details>
-        </>}
-      </div>:!error&&<p role="status">Готовим наклейку…</p>}
-      {error&&<p className="error" role="alert">{error}</p>}
-    </Dialog>;
+      </div>}
+      {status&&<small role="status">{status}</small>}
+      {error&&(label||printerHelp)&&<p className="error" role="alert">{error}</p>}
+      {direct&&printerHelp&&<div className="warehouse-actions">
+        <a href="https://qz.io/download/?os=windows" target="_blank" rel="noopener noreferrer">QZ Tray для Windows</a>
+        <a href="ms-settings:printers">Параметры принтеров Windows</a>
+        <button type="button" disabled={!!busy} onClick={()=>runPrinter('find')}>Найти заново</button>
+      </div>}
+      {more&&<div className="warehouse-label-options" id="warehouse-label-options" ref={options}>
+        <Field label="Формат печати"><select value={format} disabled={!!busy} onChange={changeFormat}>
+          <option value="thermal">Термоэтикетка</option>
+          <option value="a4">Лист A4</option>
+        </select></Field>
+        {format==='thermal'&&<div className="warehouse-label-settings">
+          <Field label="Ширина, мм"><input type="number" min="20" max="82" step="0.1" value={width}
+            disabled={!!busy} onChange={event=>setWidth(event.target.value)}/></Field>
+          <Field label="Высота, мм"><input type="number" min="20" max="300" step="0.1" value={height}
+            disabled={!!busy} onChange={event=>setHeight(event.target.value)}/></Field>
+          {direct&&<Field label="Зазор, мм"><input type="number" min="0" max="10" step="0.1" value={gap}
+            disabled={!!busy} onChange={event=>setGap(event.target.value)}/></Field>}
+        </div>}
+        <div className="warehouse-actions">
+          {pdf?.url&&<a className="button" href={pdf.url} download={pdfName} onClick={()=>saveSize('download')}>Скачать PDF</a>}
+          {direct&&pdf?.url&&<a className="button" href={pdf.url} target="_blank" rel="noopener" onClick={()=>saveSize('open')}>Открыть PDF</a>}
+          {label&&<a className="button" href={label.url} download={label.file.name}>Скачать PNG</a>}
+          {canShare&&<button type="button" onClick={share}>Поделиться PNG</button>}
+          {direct&&<button type="button" disabled={!!busy} onClick={()=>runPrinter('find')}>Настроить принтер</button>}
+        </div>
+        {pdf?.failed&&<p className="error" role="alert">Не удалось создать PDF. Можно скачать PNG.</p>}
+      </div>}
+    </div>
+  </Dialog>;
 }
 
 function DeleteStockCard({item,request,onClose,onDeleted}) {
