@@ -30,6 +30,10 @@
 .warehouse-inline .field{flex:1;min-width:180px}
 .warehouse-inline{align-items:end}
 .warehouse-label{width:min(100%,320px);height:auto;justify-self:center}
+.warehouse-label-settings{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.warehouse-label-settings input{width:100%;min-width:0}
+.warehouse-thermal-preview{display:grid;grid-template: minmax(0,1fr) / minmax(0,1fr);justify-self:center;width:min(100%,220px);max-height:250px;box-sizing:border-box;padding:6px;border:1px solid var(--line);background:#fff}
+.warehouse-thermal-preview img{width:100%;height:100%;object-fit:contain}
 .warehouse-print-frame{position:fixed;left:-10000px;top:0;width:1px;height:1px;border:0;pointer-events:none}
 .warehouse-part-photo{width:min(100%,240px);max-height:180px;object-fit:contain;object-position:left;border-radius:8px}
 .warehouse-context h3{margin:0}
