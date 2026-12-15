@@ -11,7 +11,7 @@ function Report({item,date,user}){
  </MessageReceipt>;
 }
 
-export default function CommissioningLiftDetail({user,project,lift,canManage,locked,busy,date,onReport,onAction,onResolve,onReportResolution,onDecision,onNameplates,onExpenses}){
+export default function CommissioningLiftDetail({user,project,lift,actions,canManage,locked,busy,date,onReport,onAction,onResolve,onReportResolution,onDecision,onNameplates,onExpenses}){
  const history=[...(lift.history||[])].sort((a,b)=>+new Date(b.created_at)-+new Date(a.created_at));
  const last=history[0];
  const needs=project.needs.filter(n=>n.lift===lift.id);
@@ -22,7 +22,8 @@ export default function CommissioningLiftDetail({user,project,lift,canManage,loc
  const progress=Math.max(0,Math.min(100,Number(lift.progress)||0));
  const shared={user,canManage,locked,busy,onResolve,onReportResolution,onDecision};
  return <div className="comm-lift-card">
-  <header className="comm-screen-heading"><div><h1>{lift.label}</h1><p>{[lift.factory_number?'Зав. № '+lift.factory_number:'',lift.assignees.map(a=>a.name).join(', ')||'Наладчик не назначен'].filter(Boolean).join(' · ')}</p></div></header>
+  <header className="comm-screen-heading"><div><h1>{lift.label}</h1><p>{[lift.factory_number?'Зав. № '+lift.factory_number:'',lift.assignees.map(a=>a.name).join(', ')||'Наладчик не назначен'].filter(Boolean).join(' · ')}</p></div>{actions}</header>
+  {lift.notes&&<details className="comm-card-notes"><summary>Информация о лифте</summary><p>{lift.notes}</p></details>}
   {!canManage&&!lift.can_edit&&<p className="comm-access-note">Только просмотр. Изменения вносит назначенный наладчик.</p>}
   <section className="comm-readiness">
    <div><h2>Пусконаладка</h2><b>{progress}<small>%</small></b></div>

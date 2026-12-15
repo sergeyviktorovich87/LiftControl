@@ -95,6 +95,7 @@ urlpatterns += [
     path('commissioning/<int:pk>/photos/<int:photo_id>/preview/', commissioning.photo, {'preview': True}),
     path('commissioning/<int:pk>/sync/', commissioning.sync_record),
     path('commissioning/<int:pk>/lifts/', commissioning.add_lift),
+    path('commissioning/<int:pk>/lifts/<int:lift_id>/', commissioning.edit_lift),
     path('commissioning/<int:pk>/lifts/<int:lift_id>/assign/', commissioning.assign),
     path('commissioning/<int:pk>/lifts/<int:lift_id>/progress/', commissioning.update_progress),
     path('commissioning/<int:pk>/lifts/<int:lift_id>/nameplates/', commissioning.nameplates),

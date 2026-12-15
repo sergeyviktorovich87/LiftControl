@@ -6,6 +6,7 @@ uses organization-level commissioning access. Audit/progress are append-only.
 import hashlib
 import json
 import logging
+from collections.abc import Mapping
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from uuid import UUID
@@ -272,12 +273,13 @@ def _project_info(p, user):
 
 def _details(p, user):
     result = _project_info(p, user)
+    result['notes'] = p.notes
     managing = _manager(user)
     result['can_manage'] = managing
     result['can_write'] = not p.archived_at and (managing or Assignment.objects.filter(
         lift__project=p, user=user, active=True).exists())
     result['lifts'] = [{
-        'id': l.pk, 'label': l.label, 'factory_number': l.factory_number,
+        'id': l.pk, 'label': l.label, 'factory_number': l.factory_number, 'notes': l.notes,
         'elevator': l.elevator_id, 'progress': l.progress, 'revision': l.revision,
         'entrance': l.elevator.entrance if l.elevator and l.elevator.organization_id == p.organization_id else '',
         'entrance_kind': l.elevator.entrance_kind if l.elevator and l.elevator.organization_id == p.organization_id else 'ENTRANCE',
@@ -356,6 +358,7 @@ def projects(request):
     with transaction.atomic():
         p = Project.objects.create(
             organization=org(request.user), name=name, address=address,
+            notes=_string(request.data, 'notes', 2000, required=False),
             contract_amount=_money(request.data, 'contract_amount') if 'contract_amount' in request.data else 0,
             adjuster_fee=_money(request.data, 'adjuster_fee') if 'adjuster_fee' in request.data else 0,
             created_by=request.user,
@@ -365,10 +368,46 @@ def projects(request):
     return Response(_project_info(p, request.user), status=201)
 
 
-@api_view(['GET'])
+def _metadata_changes(item, data, fields):
+    if not isinstance(data, Mapping) or data.keys() - fields.keys():
+        raise ValidationError('Переданы недопустимые поля карточки.')
+    changes = {}
+    for key in data:
+        limit, required = fields[key]
+        value = _string(data, key, limit, required=required)
+        if value != getattr(item, key):
+            changes[key] = value
+    return changes
+
+
+def _save_metadata(user, item, changes, action, project_id):
+    if changes:
+        for field, value in changes.items():
+            setattr(item, field, value)
+        item.save(update_fields=list(changes))
+        audit(user, action, item.pk, {'project': project_id, 'fields': list(changes)})
+        log.info('%s project=%s id=%s fields=%s', action, project_id, item.pk, ','.join(changes))
+
+
+@api_view(['GET', 'PATCH'])
 @permission_classes([MemberAccess])
 def project(request, pk):
-    return Response(_details(_project(request, pk), request.user))
+    if request.method == 'GET':
+        return Response(_details(_project(request, pk), request.user))
+    _require_manager(request.user)
+    with transaction.atomic():
+        p = _write_project(request, pk)
+        changes = _metadata_changes(p, request.data, {
+            'name': (200, True), 'address': (300, True), 'notes': (2000, False),
+        })
+        _save_metadata(request.user, p, changes, 'commissioning.project_updated', p.pk)
+    return Response({'id': p.pk, 'name': p.name, 'address': p.address, 'notes': p.notes})
+
+
+def _check_lift_identifiers(lifts, *, label=None, factory_number=None):
+    if ((label is not None and lifts.filter(label=label).exists()) or
+            (factory_number and lifts.filter(factory_number=factory_number).exists())):
+        raise ValidationError('Лифт с таким обозначением или заводским номером уже существует на объекте.')
 
 
 @api_view(['POST'])
@@ -376,20 +415,34 @@ def project(request, pk):
 @transaction.atomic
 def add_lift(request, pk):
     _require_manager(request.user)
-    p = _project(request, pk)
-    _editable(p)
+    p = _write_project(request, pk)
     label = _string(request.data, 'label', 150)
     factory = _string(request.data, 'factory_number', 100, required=False)
+    notes = _string(request.data, 'notes', 2000, required=False)
     related = None
     if request.data.get('elevator'):
         related = get_object_or_404(Elevator, organization=p.organization, pk=request.data['elevator'])
-    if Lift.objects.filter(project=p, label=label).exists() or (
-        factory and Lift.objects.filter(project=p, factory_number=factory).exists()
-    ):
-        raise ValidationError('Лифт с таким номером уже существует на объекте.')
-    lift = Lift.objects.create(project=p, label=label, factory_number=factory, elevator=related)
+    _check_lift_identifiers(p.lifts, label=label, factory_number=factory)
+    lift = Lift.objects.create(project=p, label=label, factory_number=factory, notes=notes, elevator=related)
     audit(request.user, 'commissioning.lift_created', lift.pk, {'project': p.pk})
     return Response({'id': lift.pk}, status=201)
+
+
+@api_view(['PATCH'])
+@permission_classes([MemberAccess])
+@transaction.atomic
+def edit_lift(request, pk, lift_id):
+    _require_manager(request.user)
+    p = _write_project(request, pk)
+    lift = _lift(p, lift_id)
+    changes = _metadata_changes(lift, request.data, {
+        'label': (150, True), 'factory_number': (100, False), 'notes': (2000, False),
+    })
+    _check_lift_identifiers(p.lifts.exclude(pk=lift.pk), label=changes.get('label'),
+                            factory_number=changes.get('factory_number'))
+    _save_metadata(request.user, lift, changes, 'commissioning.lift_updated', p.pk)
+    return Response({'id': lift.pk, 'label': lift.label, 'factory_number': lift.factory_number,
+                     'notes': lift.notes})
 
 
 def _eligible_assignees(organization):

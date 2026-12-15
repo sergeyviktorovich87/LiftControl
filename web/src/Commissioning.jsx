@@ -27,7 +27,7 @@ const address=value=>/^(?:нет(?: адреса)?|[-–—])?$/iu.test(value?.t
 function Actions({children}){
  return <details className="comm-actions"><summary aria-label="Ещё"><Ellipsis size={20}/></summary><div onClick={event=>{if(event.target.closest('button'))event.currentTarget.parentElement.open=false;}}>{children}</div></details>;
 }
-const forms=new Set(['project','lift','expense','expense-request','need','extra','request','archive']);
+const forms=new Set(['project','lift','edit-project','edit-lift','expense','expense-request','need','extra','request','archive']);
 const percent=value=>Math.max(0,Math.min(100,Number(value)||0));
 const amount=value=>Number(value||0).toLocaleString('ru-RU',{style:'currency',currency:'RUB'});
 function Meter({value,label}){return <div className="comm-meter" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent(value)}><span style={{width:percent(value)+'%'}}/></div>;}
@@ -113,6 +113,7 @@ export default function Commissioning({user,initialProject,onProjectOpened,onOpe
   finally{working.current=false;setBusy(false);}
  }
  const post=(path,body)=>api(path,{method:'POST',body});
+ const patch=(path,body)=>api(path,{method:'PATCH',body});
  async function loadMembers(){setMembersError('');try{setMembers(await api('commissioning/assignees/'));}catch(e){setMembersError(e.message);}}
  const participants=()=>{newAction('members');loadMembers();};
  const openLift=lift=>{lastLift.current.set(project.id,lift.id);go(base(project.id)+'/lift/'+lift.id);};
@@ -140,7 +141,8 @@ export default function Commissioning({user,initialProject,onProjectOpened,onOpe
  const activeForms=route.action&&forms.has(route.action);
  const authorization=route.authorization?project?.expense_requests?.find(row=>row.id===route.authorization&&row.is_author&&row.status==='APPROVED'&&!row.actual_expense):null;
  const expenseKey=`${project?.id}:${route.lift||''}:${route.authorization||''}`;
- const writable=route.action==='project'?!!user.can_manage_access:!!project&&!locked&&(['lift','archive'].includes(route.action)?canManage:['expense','expense-request'].includes(route.action)?!canManage&&canWrite&&(!route.lift||!!chosen?.can_edit)&&(!route.authorization||!!authorization):canWrite&&(!route.lift||canManage||lifts.some(l=>l.id===route.lift&&l.can_edit)));
+ const editableCard=route.action==='edit-project'?!route.lift:route.action==='edit-lift'&&!!chosen;
+ const writable=route.action==='project'?!!user.can_manage_access:!!project&&!locked&&(['edit-project','edit-lift'].includes(route.action)?canManage&&editableCard:['lift','archive'].includes(route.action)?canManage:['expense','expense-request'].includes(route.action)?!canManage&&canWrite&&(!route.lift||!!chosen?.can_edit)&&(!route.authorization||!!authorization):canWrite&&(!route.lift||canManage||lifts.some(l=>l.id===route.lift&&l.can_edit)));
  if(route.action==='expense'&&project&&!expenses.current.has(expenseKey))expenses.current.set(expenseKey,{});
  const changeTab=tab=>{setError('');go(base(project.id)+(tab==='lifts'?'':'/tab/'+tab));};
  const liftAction=(lift,kind)=>{setError('');lastLift.current.set(project.id,lift.id);go(base(project.id)+'/lift/'+lift.id+'/action/'+kind);};
@@ -151,7 +153,7 @@ export default function Commissioning({user,initialProject,onProjectOpened,onOpe
  const openExpense=row=>row?go(tabPath()+'/authorization/'+row.id+'/action/expense'):newAction('expense');
  const setBlockedFilter=()=>{setLiftQuery('');setLiftFilter('blocked');if(route.tab!=='lifts')changeTab('lifts');};
  const decideExtra=(id,approve)=>run(approve?'extra-approve':'extra-reject',()=>post(`commissioning/${project.id}/extra-work/${id}/decision/`,{approve}));
- const reportView=lift=><CommissioningLiftDetail key={lift.id} user={user} project={project} lift={lift} canManage={canManage} locked={locked} busy={busy} date={date} onReport={()=>startReport(lift)} onAction={kind=>liftAction(lift,kind)} onResolve={resolveNeed} onReportResolution={reportResolution} onDecision={decideExtra} onExpenses={()=>go(liftPath(lift.id)+'/tab/expenses')} onNameplates={()=>go(liftPath(lift.id)+'/tab/nameplates')}/>;
+ const reportView=lift=><CommissioningLiftDetail key={lift.id} user={user} project={project} lift={lift} actions={canManage&&!locked&&<Actions><button onClick={()=>liftAction(lift,'edit-lift')}>Редактировать лифт</button></Actions>} canManage={canManage} locked={locked} busy={busy} date={date} onReport={()=>startReport(lift)} onAction={kind=>liftAction(lift,kind)} onResolve={resolveNeed} onReportResolution={reportResolution} onDecision={decideExtra} onExpenses={()=>go(liftPath(lift.id)+'/tab/expenses')} onNameplates={()=>go(liftPath(lift.id)+'/tab/nameplates')}/>;
  const liftRow=({lift:l,local,blocked,label,hideAssignee},card=false)=>{
   const other=openNeeds.filter(n=>n.lift===l.id&&!n.blocking);
   const attention=local[0]?.description||(blocked?'Общее препятствие объекта':other[0]?.description);
@@ -186,10 +188,12 @@ export default function Commissioning({user,initialProject,onProjectOpened,onOpe
    {opening&&<p role="status">Загрузка объекта…</p>}{project&&<>
    {!route.lift&&<>
     <header className="comm-screen-heading"><div><h1>{project.name}</h1>{address(project.address)&&<p>{address(project.address)}</p>}</div><div className="actions">{chat}<Actions>
+     {canManage&&!locked&&<button onClick={()=>newAction('edit-project')}>Редактировать объект</button>}
      <button disabled={busy} onClick={()=>run('refresh',()=>refresh())}><RefreshCw size={16}/>Обновить объект</button>
      <button onClick={()=>setDeliveryProject(project.id)}><CheckCheck size={16}/>Доставка событий объекта</button>
      {canManage&&!locked&&<button className="comm-quiet-danger" onClick={()=>newAction('archive')}>Архивировать объект</button>}
     </Actions></div></header>
+    {project.notes&&<details className="comm-card-notes"><summary>Информация об объекте</summary><p>{project.notes}</p></details>}
     <div className="comm-overview">
      {projectBlockers>0&&<button onClick={setBlockedFilter}><span>Препятствия</span><strong>{projectBlockers}</strong></button>}
      {Number(project.pending_expense_amount)>0&&<button onClick={()=>changeTab('expenses')}><span>К согласованию</span><strong>{amount(project.pending_expense_amount)}</strong></button>}
@@ -240,7 +244,7 @@ export default function Commissioning({user,initialProject,onProjectOpened,onOpe
    {deliveryProject===project.id&&<DeliveryPanel key={project.id} target="commissioning" id={project.id} user={user} onClose={()=>setDeliveryProject(null)}/>}
   </>}</>}
   {route.action==='report'&&project&&(reportLift?.can_edit&&!locked?<CommissioningReport project={project} lift={reportLift} draft={draft} onDraft={updateDraft} onSave={saveReport} onClose={backFromAction} onReload={reloadReport} busy={busy} error={error}/>:<Dialog routeManaged={!!history.state?.commissioning} title="Отчёт недоступен" onClose={backFromAction}><p>Добавлять отчёт можно только по своему действующему назначению.</p></Dialog>)}
-  {activeForms&&writable&&<CommissioningForms key={route.action+':'+expenseKey} kind={route.action} project={project} user={user} initialLift={route.lift} authorization={authorization} busy={busy} error={error} pending={route.action==='expense'?expenses.current.get(expenseKey):undefined} onClose={backFromAction} onSubmit={action=>run(route.action,()=>action(post),result=>{if(route.action==='expense')expenses.current.delete(expenseKey);if(route.action==='project')go(base(result.id),true);else if(commissioningRoute().action===route.action)close(tabPath());setNotice('Изменения сохранены');})}/>}
+  {activeForms&&writable&&<CommissioningForms key={route.action+':'+expenseKey} kind={route.action} project={project} user={user} initialLift={route.lift} authorization={authorization} busy={busy} error={error} pending={route.action==='expense'?expenses.current.get(expenseKey):undefined} onClose={backFromAction} onSubmit={action=>run(route.action,()=>action(post,patch),result=>{if(route.action==='expense')expenses.current.delete(expenseKey);if(route.action==='project')go(base(result.id),true);else if(commissioningRoute().action===route.action)close(tabPath());setNotice('Изменения сохранены');})}/>}
   {activeForms&&!writable&&!opening&&<Dialog routeManaged={!!history.state?.commissioning} title="Изменения недоступны" onClose={backFromAction}><p>Проверьте права доступа и состояние объекта.</p></Dialog>}
   {route.action==='members'&&project&&canManage&&<Dialog routeManaged={!!history.state?.commissioning} title="Участники объекта" onClose={backFromAction} wide><div className="comm-members">{membersError&&<p className="error" role="alert">{membersError}<button onClick={loadMembers}>Повторить</button></p>}{error&&<p className="error" role="alert">{error}</p>}{lifts.map(l=>{const available=members.filter(m=>!m.can_commissioning||!l.assignees.some(a=>a.user===m.user)),member=available.find(m=>String(m.user)===assignment[l.id]);return <section key={l.id}><h3>{l.label}</h3>{l.assignees.map(a=><div className="comm-record" key={a.user}><span>{a.name}</span>{!locked&&<button disabled={busy} onClick={()=>run('unassign',()=>post(`commissioning/${project.id}/lifts/${l.id}/assign/`,{user:a.user,active:false}))}>Снять назначение</button>}</div>)}{!locked&&<div className="comm-assignment"><select aria-label={'Исполнитель · '+l.label} value={assignment[l.id]||''} disabled={busy} onChange={e=>setAssignment(prev=>({...prev,[l.id]:e.target.value}))}><option value="">Выберите исполнителя</option>{available.map(m=><option key={m.user} value={m.user}>{m.name}{!m.can_commissioning?' · без роли наладчика':''}</option>)}</select><button disabled={busy||!member} onClick={()=>run('assign',()=>post(`commissioning/${project.id}/lifts/${l.id}/assign/`,{user:member.user,grant_commissioning:!member.can_commissioning}),()=>{setAssignment(prev=>({...prev,[l.id]:''}));loadMembers();})}>{member&&!member.can_commissioning?'Выдать роль и назначить':'Назначить'}</button></div>}</section>;})}</div></Dialog>}
   {route.action==='requests'&&project&&<Dialog routeManaged={!!history.state?.commissioning} title="Запросы новых лифтов" onClose={backFromAction}><div className="comm-requests">{project.lift_requests.map(r=><MessageReceipt as="article" className="comm-record" key={r.id} user={user} target="commissioning_action" ids={r.receipt_events||[]}><div><b>{r.label}</b><small>{{PENDING:'Ожидает решения',APPROVED:'Одобрен',REJECTED:'Отклонён'}[r.status]||r.status}</small></div>{canManage&&r.status==='PENDING'&&!locked&&<div className="actions"><button disabled={busy} onClick={()=>run('lift-approve',()=>post(`commissioning/${project.id}/lift-requests/${r.id}/decision/`,{approve:true}))}>Одобрить</button><button disabled={busy} onClick={()=>run('lift-reject',()=>post(`commissioning/${project.id}/lift-requests/${r.id}/decision/`,{approve:false}))}>Отклонить</button></div>}</MessageReceipt>)}{error&&<p className="error" role="alert">{error}</p>}</div></Dialog>}

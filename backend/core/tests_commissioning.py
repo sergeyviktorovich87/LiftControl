@@ -49,7 +49,7 @@ class CommissioningTests(TestCase):
         endpoint = '/api/' + path
         if method == 'get':
             return self.client.get(endpoint, **headers)
-        return self.client.post(endpoint, body or {}, format=format, **headers)
+        return getattr(self.client, method)(endpoint, body or {}, format=format, **headers)
 
     def test_project_shared_overview_but_strict_progress_authority(self):
         self.assertEqual(self.request(self.a, 'get', 'commissioning/').status_code, 200)
@@ -444,3 +444,40 @@ class CommissioningTests(TestCase):
         self.assertEqual(after['pending_expense_amount'], '0')
         self.assertEqual([row['amount'] for row in after['expenses']], ['4500.00'])
         self.assertEqual(after['expense_requests'][0]['actual_expense'], paid.data['id'])
+
+    def test_manager_can_edit_existing_cards_without_replacing_work_records(self):
+        project_path = f'commissioning/{self.project.pk}/'
+        lift_path = project_path+f'lifts/{self.lift_a.pk}/'
+        report = self.request(self.a, 'post', lift_path+'progress/', {
+            'progress': 20, 'revision': 0, 'description': 'Проверили двери',
+        })
+        self.assertEqual(report.status_code, 200)
+        for endpoint in (project_path, lift_path):
+            self.assertEqual(self.request(self.a, 'patch', endpoint, {'notes': 'Запись'}).status_code, 403)
+            self.assertEqual(self.request(self.stranger, 'patch', endpoint, {'notes': 'Запись'},
+                                          tenant=self.foreign).status_code, 404)
+        self.assertEqual(self.request(self.admin, 'patch', lift_path, {'label': self.lift_b.label}).status_code, 400)
+        self.assertEqual(self.request(self.admin, 'patch', lift_path, {'progress': 100}).status_code, 400)
+
+        change = self.request(self.admin, 'patch', project_path, {
+            'name': 'Корпус 2', 'address': 'Чайковского, 10', 'notes': 'Вход со двора',
+        })
+        self.assertEqual(change.status_code, 200, change.data)
+        change = self.request(self.admin, 'patch', lift_path, {
+            'label': 'Лифт 5', 'factory_number': 'SN-45', 'notes': 'Машинное помещение на крыше',
+        })
+        self.assertEqual(change.status_code, 200, change.data)
+        updated = self.request(self.a, 'get', project_path).data
+        self.assertEqual(updated['notes'], 'Вход со двора')
+        lift = updated['lifts'][0]
+        self.assertEqual((lift['id'], lift['label'], lift['factory_number'], lift['notes']),
+                         (self.lift_a.pk, 'Лифт 5', 'SN-45', 'Машинное помещение на крыше'))
+        self.assertEqual((lift['progress'], lift['revision'], lift['history'][0]['description']),
+                         (20, 1, 'Проверили двери'))
+        self.assertTrue(lift['can_edit'])
+        self.assertEqual(self.request(self.admin, 'patch', lift_path, {'notes': ''}).data['notes'], '')
+        self.assertEqual(self.request(self.admin, 'post', project_path+'archive/', {
+            'reason': 'Работы окончены',
+        }).status_code, 200)
+        for endpoint in (project_path, lift_path):
+            self.assertEqual(self.request(self.admin, 'patch', endpoint, {'notes': 'Архив'}).status_code, 400)

@@ -22,6 +22,8 @@ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42
    else if(path==='notifications/counts/')value={unread:2,sections:{},commissioning_chat:2};
    else if(path==='commissioning/')value=[detail(1),detail(2)];
    else if(path==='commissioning/assignees/')value=members;
+   else if(path==='commissioning/1/'&&request.method()==='PATCH'){assert(admin);Object.assign(project,body);value={id:1,...body};}
+   else if(path==='commissioning/1/lifts/1/'&&request.method()==='PATCH'){assert(admin);Object.assign(lifts[0],body);value={id:1,...body};}
    else if(/^commissioning\/[123]\/$/.test(path)){const id=Number(path.split('/')[1]);value=id===3?{...detail(3),name:'Объект другого наладчика',can_write:admin,lifts:lifts.map(l=>({...l,can_edit:false,can_view_nameplates:admin})),expenses:[]}:detail(id);}
    else if(path==='commissioning/1/lifts/1/progress/'){
     const fields=json?body:Object.fromEntries(['progress','revision','description'].map(key=>[key,body.match(new RegExp('name="'+key+'"\\r\\n\\r\\n([^\\r]+)'))?.[1]]));
@@ -156,6 +158,29 @@ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42
    await page.goto(origin+'/#commissioning/project/3/action/expense');
    await page.getByRole('dialog',{name:'Изменения недоступны',exact:true}).waitFor();
    assert.equal(await page.getByLabel('Сумма, ₽',{exact:true}).count(),0);
+  }
+  if(admin){
+   await page.goto(origin+'/#commissioning/project/1');
+   await workspace.getByLabel('Ещё',{exact:true}).click();
+   await workspace.getByRole('button',{name:'Редактировать объект',exact:true}).click();
+   let edit=workspace.getByRole('dialog',{name:'Редактировать объект',exact:true});
+   assert.equal(await edit.getByLabel('Название',{exact:true}).inputValue(),'ЖК «Амурский»');
+   await edit.getByLabel('Дополнительная информация',{exact:true}).fill('Вход со двора');
+   await edit.getByRole('button',{name:'Сохранить',exact:true}).click();
+   await workspace.getByText('Информация об объекте',{exact:true}).click();
+   await workspace.getByText('Вход со двора',{exact:true}).waitFor();
+   await workspace.locator('.comm-lift-row').filter({hasText:'Лифт №1'}).click();
+   await workspace.getByLabel('Ещё',{exact:true}).click();
+   await workspace.getByRole('button',{name:'Редактировать лифт',exact:true}).click();
+   edit=workspace.getByRole('dialog',{name:'Редактировать лифт',exact:true});
+   await edit.getByLabel('Лифт / обозначение',{exact:true}).fill('Лифт №11');
+   await edit.getByLabel('Дополнительная информация',{exact:true}).fill('Машинное помещение');
+   await edit.getByRole('button',{name:'Сохранить',exact:true}).click();
+   await workspace.getByRole('heading',{name:'Лифт №11',exact:true}).waitFor();
+   await workspace.getByText('Информация о лифте',{exact:true}).click();
+   await workspace.getByText('Машинное помещение',{exact:true}).waitFor();
+   await workspace.locator('.comm-latest').getByText('Настроены двери кабины',{exact:true}).waitFor();
+   assert.deepEqual(writes.find(w=>w.path==='commissioning/1/'&&w.body.notes)?.body,{notes:'Вход со двора'});
   }
   assert.deepEqual(errors,[],role+' runtime errors');console.log('PASS commissioning '+role+': 320–2560, tabs, roles, archive, mobile navigation, report photos and expense replay');await context.close();
  }

@@ -110,3 +110,6 @@
 .comm-entrance>header h3{margin:0}
 .comm-entrance>header small{color:var(--muted);overflow-wrap:anywhere}
 .comm-right-lift{grid-column:2}
+.comm-card-notes{margin:0 0 14px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+.comm-card-notes summary{cursor:pointer;padding:5px 0;font-size:13px;font-weight:650}
+.comm-card-notes p{margin:8px 0 4px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
