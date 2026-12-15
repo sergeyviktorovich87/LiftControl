@@ -36,6 +36,8 @@
 .warehouse-thermal-preview img{object-fit:contain}
 .warehouse-printer-help summary{cursor:pointer;width:fit-content}
 .warehouse-printer-help p{margin:8px 0}
+.warehouse-direct-print{display:grid;gap:8px;padding:12px;border:1px solid var(--line);border-radius:12px}
+.warehouse-direct-print .error{margin:0}
 .warehouse-print-frame{position:fixed;left:-10000px;top:0;width:1px;height:1px;border:0;pointer-events:none}
 .warehouse-part-photo{width:min(100%,240px);max-height:180px;object-fit:contain;object-position:left;border-radius:8px}
 .warehouse-context h3{margin:0}
