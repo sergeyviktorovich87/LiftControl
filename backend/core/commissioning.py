@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 
 from django.contrib.auth import get_user_model
 from django.db import transaction, IntegrityError
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Exists, OuterRef, Q, Count, Sum
 from types import SimpleNamespace
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404
@@ -23,7 +23,7 @@ from PIL import Image, UnidentifiedImageError
 from rest_framework.decorators import api_view, permission_classes, throttle_classes
 from rest_framework.exceptions import APIException, NotFound, PermissionDenied, ValidationError
 from rest_framework.response import Response
-from rest_framework.serializers import IntegerField
+from rest_framework.serializers import BooleanField, IntegerField
 
 from .access import MemberAccess, audit, org, role, commissioning_access
 from .mobile_sync import SyncConflict
@@ -32,6 +32,7 @@ from .models import (Membership, Organization, Elevator, CommissioningProject as
     CommissioningLift as Lift, CommissioningAssignment as Assignment,
     CommissioningProgress as Progress, CommissioningExpense as Expense,
     CommissioningNeed as Need, CommissioningExtraWork as Extra,
+    CommissioningExpenseRequest as ExpenseRequest,
     CommissioningMessage as Message, CommissioningLiftRequest as LiftRequest,
     CommissioningSyncReceipt, CommissioningPhoto, CommissioningNameplate)
 
@@ -71,9 +72,12 @@ def _save_photos(user, organization, uploads, **parent):
 @permission_classes([MemberAccess])
 def photo(request, pk, photo_id, preview=False):
     project = _project(request, pk)
+    request_scope = Q(expense_request__project=project)
+    if not _manager(request.user):
+        request_scope &= Q(expense_request__author=request.user)
     row = get_object_or_404(
-        CommissioningPhoto.objects.select_related('asset', 'progress').filter(
-            progress__lift__project=project,
+        CommissioningPhoto.objects.select_related('asset').filter(
+            Q(progress__lift__project=project) | Q(need__project=project) | request_scope,
             asset__organization=project.organization, asset__state='READY',
         ), pk=photo_id,
     )
@@ -235,6 +239,11 @@ def _money(data, key):
     return value
 
 
+def _expense_requests(project, user):
+    requests = project.expense_requests.all()
+    return requests if _manager(user) else requests.filter(author=user)
+
+
 def _project_info(p, user):
     managing = _manager(user)
     lifts = p.lifts.order_by('id')
@@ -247,6 +256,12 @@ def _project_info(p, user):
         'lift_count': len(lifts),
         'progress': round(sum(l.progress for l in lifts) / len(lifts), 1) if lifts else 0,
     }
+    open_needs = p.needs.filter(resolved_at__isnull=True).aggregate(
+        blocking_count=Count('pk', filter=Q(blocking=True)),
+        remark_count=Count('pk', filter=Q(blocking=False)),
+    )
+    pending = _expense_requests(p, user).filter(status='PENDING').aggregate(count=Count('pk'), amount=Sum('amount'))
+    result.update(open_needs, pending_expense_count=pending['count'], pending_expense_amount=str(pending['amount'] or 0))
     if managing:
         result.update(
             contract_amount=str(p.contract_amount), adjuster_fee=str(p.adjuster_fee),
@@ -285,11 +300,21 @@ def _details(p, user):
         'amount': str(e.amount), 'description': e.description, 'created_at': e.created_at,
         'spent_on': e.spent_on,
         'has_receipt': bool(e.receipt), 'reimbursed_at': e.reimbursed_at,
+        'personal_funds': e.personal_funds, 'authorization': e.authorization_id,
     } for e in visible_expenses.select_related('author').order_by('-id')]
+    result['expense_requests'] = [{
+        'id': r.pk, 'lift': r.lift_id, 'amount': str(r.amount), 'description': r.description,
+        'author': r.author.get_full_name() or r.author.username, 'is_author': r.author_id == user.pk,
+        'status': r.status, 'created_at': r.created_at, 'reviewed_at': r.reviewed_at,
+        'actual_expense': r.actual_expense.pk if hasattr(r, 'actual_expense') else None,
+        'photos': [_photo_data(photo, p) for photo in r.photos.all()],
+    } for r in _expense_requests(p, user).select_related('author', 'actual_expense').prefetch_related('photos__asset')]
     result['needs'] = [{
         'id': n.pk, 'lift': n.lift_id, 'category': n.category, 'description': n.description,
         'blocking': n.blocking, 'resolved': bool(n.resolved_at), 'created_at': n.created_at,
-    } for n in p.needs.all().order_by('-id')]
+        'resolution_reported_at': n.resolution_reported_at,
+        'photos': [_photo_data(photo, p) for photo in n.photos.all()],
+    } for n in p.needs.prefetch_related('photos__asset').order_by('-id')]
     result['extras'] = [{
         'id': w.pk, 'lift': w.lift_id, 'description': w.description,
         'price': str(w.price), 'status': w.status, 'created_at': w.created_at,
@@ -306,7 +331,8 @@ def _details(p, user):
     visible = _visible_inbox(user, p.organization).filter(target_type='commissioning', target_id=p.pk, event_type='commissioning_action').values('event_id')
     actions = AuditEvent.objects.filter(organization=p.organization, pk__in=visible)
     families = {'expenses': ('commissioning.expense_created', 'commissioning.expense_reimbursed'),
-                'needs': ('commissioning.need_created', 'commissioning.need_resolved'),
+                'needs': ('commissioning.need_created', 'commissioning.need_resolution_reported', 'commissioning.need_resolved'),
+                'expense_requests': ('commissioning.expense_requested', 'commissioning.expense_request_decided'),
                 'extras': ('commissioning.extra_proposed', 'commissioning.extra_decided'),
                 'lift_requests': ('commissioning.lift_requested', 'commissioning.lift_request_decided')}
     action_rows = list(actions.values('pk', 'action', 'object_id'))
@@ -545,8 +571,21 @@ def _save_expense(request, project, lift, data):
             spent_on = date.fromisoformat(data['spent_on'])
         except (TypeError, ValueError):
             raise ValidationError({'spent_on': 'Укажите дату ГГГГ-ММ-ДД.'})
+    personal = data.get('personal_funds', True)
+    if type(personal) is not bool:
+        raise ValidationError({'personal_funds': 'Укажите, кто оплатил расход.'})
+    authorization = None
+    if data.get('authorization') is not None:
+        request_id = IntegerField(min_value=1).run_validation(data['authorization'])
+        authorization = get_object_or_404(ExpenseRequest.objects.select_for_update(), pk=request_id,
+                                         project=project, author=request.user, status='APPROVED')
+        if authorization.lift_id != (lift.pk if lift else None):
+            raise ValidationError('Выберите лифт согласованного запроса.')
+        if Expense.objects.filter(authorization=authorization).exists():
+            raise ValidationError('Фактический расход по этому запросу уже внесён.')
     item = Expense.objects.create(
         organization=project.organization, project=project, lift=lift,
+        personal_funds=personal, authorization=authorization,
         author=request.user, amount=amount, spent_on=spent_on,
         description=_string(data, 'description', 1000),
     )
@@ -628,6 +667,8 @@ def reimburse(request, pk, expense_id):
     p = _project(request, pk)
     _editable(p)
     item = get_object_or_404(Expense.objects.select_for_update(), pk=expense_id, project=p)
+    if not item.personal_funds:
+        raise ValidationError('Расход оплачен организацией.')
     if item.reimbursed_at:
         raise ValidationError('Расход уже возмещён.')
     item.reimbursed_at = timezone.now()
@@ -637,26 +678,88 @@ def reimburse(request, pk, expense_id):
     return Response({'id': item.pk, 'reimbursed_at': item.reimbursed_at})
 
 
+def _new_record_operation(request, project, kind, uploads):
+    """Deduplicate a retried form, including its uploaded bytes."""
+    operation = request.data.get('operation_id')
+    if not operation:
+        return None, None, None
+    try:
+        operation = UUID(operation)
+    except (ValueError, TypeError, AttributeError):
+        raise ValidationError({'operation_id': 'Некорректный номер операции.'})
+    fields = {key: request.data[key] for key in request.data if key not in request.FILES and key != 'operation_id'}
+    hashes = []
+    for uploaded in uploads:
+        hashes.append(hashlib.file_digest(uploaded, 'sha256').hexdigest())
+        uploaded.seek(0)
+    fingerprint = hashlib.sha256(json.dumps(
+        [project.pk, kind, fields, hashes], sort_keys=True, ensure_ascii=False,
+    ).encode()).hexdigest()
+    get_user_model().objects.select_for_update(no_key=True).get(pk=request.user.pk)
+    saved = CommissioningSyncReceipt.objects.filter(
+        organization=project.organization, user=request.user, operation_id=operation,
+    ).first()
+    if saved and saved.payload_hash != fingerprint:
+        raise SyncConflict()
+    return operation, fingerprint, saved
+
+
+def _remember_record(request, project, operation, fingerprint, item):
+    if operation:
+        CommissioningSyncReceipt.objects.create(
+            organization=project.organization, user=request.user, operation_id=operation,
+            payload_hash=fingerprint, result={'id': item.pk},
+        )
+
+
+@api_view(['POST'])
+@permission_classes([MemberAccess])
+def add_need(request, pk):
+    photos = _photo_uploads(request)
+    data = request.data
+    blocking = data.get('blocking', False)
+    if hasattr(data, 'getlist'):
+        blocking = BooleanField().run_validation(blocking)
+    if not isinstance(blocking, bool):
+        raise ValidationError('Неверный признак блокировки.')
+    category = _string(data, 'category', 30, required=False) or 'OTHER'
+    if category not in ('MATERIAL', 'TOOL', 'POWER', 'WATER', 'ACCESS', 'DOCUMENT', 'INSTALLATION', 'OTHER'):
+        raise ValidationError('Неизвестная категория потребности.')
+    with atomic_media():
+        p = _write_project(request, pk)
+        lift = _optional_lift(p, data)
+        if lift is not None and not _manager(request.user):
+            _assigned(request, lift)
+        operation, fingerprint, saved = _new_record_operation(request, p, 'need', photos)
+        if saved:
+            return Response(saved.result)
+        item = Need.objects.create(project=p, lift=lift, author=request.user, category=category,
+                                   blocking=blocking, description=_string(data, 'description', 2000))
+        _save_photos(request.user, p.organization, photos, need=item)
+        event = audit(request.user, 'commissioning.need_created', item.pk, {'project': p.pk})
+        enqueue_commissioning_action(p, event, 'need_created', 'Новое замечание по наладке')
+        _remember_record(request, p, operation, fingerprint, item)
+    return Response({'id': item.pk}, status=201)
+
+
 @api_view(['POST'])
 @permission_classes([MemberAccess])
 @transaction.atomic
-def add_need(request, pk):
+def report_need_resolution(request, pk, need_id):
     p = _write_project(request, pk)
-    lift = _optional_lift(p, request.data)
-    if lift is not None and not _manager(request.user):
-        _assigned(request, lift)
-    category = _string(request.data, 'category', 30, required=False) or 'OTHER'
-    if category not in ('MATERIAL', 'TOOL', 'POWER', 'WATER', 'ACCESS', 'DOCUMENT', 'INSTALLATION', 'OTHER'):
-        raise ValidationError('Неизвестная категория потребности.')
-    blocking = request.data.get('blocking', False)
-    if not isinstance(blocking, bool):
-        raise ValidationError('Неверный признак блокировки.')
-    item = Need.objects.create(project=p, lift=lift, author=request.user,
-                               category=category, blocking=blocking,
-                               description=_string(request.data, 'description', 2000))
-    event = audit(request.user, 'commissioning.need_created', item.pk, {'project': p.pk})
-    enqueue_commissioning_action(p, event, 'need_created', 'Новая потребность по наладке')
-    return Response({'id': item.pk}, status=201)
+    item = get_object_or_404(Need.objects.select_for_update(), pk=need_id, project=p)
+    if _manager(request.user):
+        raise PermissionDenied('Руководитель подтверждает устранение.')
+    if item.lift_id:
+        _assigned(request, item.lift)
+    if item.resolved_at or item.resolution_reported_at:
+        return Response({'id': item.pk, 'reported': True})
+    item.resolution_reported_at = timezone.now()
+    item.resolution_reported_by = request.user
+    item.save(update_fields=['resolution_reported_at', 'resolution_reported_by'])
+    event = audit(request.user, 'commissioning.need_resolution_reported', item.pk, {'project': p.pk})
+    enqueue_commissioning_action(p, event, 'need_resolution_reported', 'Проверьте устранение замечания')
+    return Response({'id': item.pk, 'reported': True})
 
 
 @api_view(['POST'])
@@ -671,8 +774,51 @@ def resolve_need(request, pk, need_id):
     item.resolved_at = timezone.now()
     item.save(update_fields=['resolved_at'])
     event = audit(request.user, 'commissioning.need_resolved', item.pk)
-    enqueue_commissioning_action(p, event, 'need_resolved', 'Потребность по наладке закрыта', recipient=item.author_id)
+    enqueue_commissioning_action(p, event, 'need_resolved', 'Замечание по наладке закрыто', recipient=item.author_id)
     return Response({'id': item.pk, 'resolved': True})
+
+
+@api_view(['POST'])
+@permission_classes([MemberAccess])
+def request_expense(request, pk):
+    photos = _photo_uploads(request)
+    with atomic_media():
+        p = _write_project(request, pk)
+        lift = _expense_access(request, p, request.data)
+        operation, fingerprint, saved = _new_record_operation(request, p, 'expense-request', photos)
+        if saved:
+            return Response(saved.result)
+        amount = _money(request.data, 'amount')
+        if amount <= 0:
+            raise ValidationError('Сумма должна быть положительной.')
+        item = ExpenseRequest.objects.create(project=p, lift=lift, author=request.user, amount=amount,
+                                             description=_string(request.data, 'description', 1000))
+        _save_photos(request.user, p.organization, photos, expense_request=item)
+        event = audit(request.user, 'commissioning.expense_requested', item.pk, {'project': p.pk})
+        enqueue_commissioning_action(p, event, 'expense_requested', 'Расход на наладку ждёт согласования')
+        _remember_record(request, p, operation, fingerprint, item)
+    return Response({'id': item.pk}, status=201)
+
+
+@api_view(['POST'])
+@permission_classes([MemberAccess])
+@transaction.atomic
+def decide_expense_request(request, pk, request_id):
+    _require_manager(request.user)
+    p = _write_project(request, pk)
+    item = get_object_or_404(ExpenseRequest.objects.select_for_update(), pk=request_id, project=p)
+    approve = request.data.get('approve')
+    if not isinstance(approve, bool):
+        raise ValidationError('Укажите approve: true или false.')
+    if item.status != 'PENDING':
+        raise ValidationError('Решение уже принято.')
+    item.status = 'APPROVED' if approve else 'REJECTED'
+    item.reviewed_at = timezone.now()
+    item.save(update_fields=['status', 'reviewed_at'])
+    event = audit(request.user, 'commissioning.expense_request_decided', item.pk, {'approved': approve, 'project': p.pk})
+    enqueue_commissioning_action(p, event, 'expense_request_decided',
+                                 'Расход согласован' if approve else 'Расход отклонён', recipient=item.author_id)
+    return Response({'id': item.pk, 'status': item.status})
 
 
 @api_view(['POST'])

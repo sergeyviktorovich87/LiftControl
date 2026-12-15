@@ -1,6 +1,7 @@
 """Commissioning security, tenant isolation, progress race and expense regressions."""
 import io
 import tempfile
+from decimal import Decimal
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
@@ -385,3 +386,61 @@ class CommissioningTests(TestCase):
         self.assertFalse(CommissioningMessage.objects.exists())
         self.assertFalse(CommissioningPhoto.objects.exists())
         self.assertFalse(NotificationInbox.objects.exists())
+
+    def test_issue_photos_and_resolution_require_correct_assignment_and_review(self):
+        path = f'commissioning/{self.project.pk}/'
+        operation_id = str(uuid4())
+        pixels = io.BytesIO()
+        Image.new('RGB', (12, 12), 'white').save(pixels, format='PNG')
+        for expected in [201, 200]:
+            photo = SimpleUploadedFile('pit.png', pixels.getvalue(), content_type='image/png')
+            creation = self.request(self.a, 'post', path+'needs/', {
+                'lift': self.lift_a.pk, 'description': 'Вода в приямке', 'blocking': 'true',
+                'operation_id': operation_id, 'photos': photo,
+            }, format='multipart')
+            self.assertEqual(creation.status_code, expected, creation.data)
+        need = self.request(self.a, 'get', path).data['needs'][0]
+        self.assertEqual(need['id'], creation.data['id'])
+        self.assertEqual(len(need['photos']), 1)
+        self.assertEqual(self.request(self.stranger, 'get', need['photos'][0]['url'][5:].split('?')[0], tenant=self.foreign).status_code, 404)
+        endpoint = path+f"needs/{need['id']}/"
+        self.assertEqual(self.request(self.b, 'post', endpoint+'report-resolution/').status_code, 403)
+        self.assertEqual(self.request(self.a, 'post', endpoint+'report-resolution/').status_code, 200)
+        after_report = self.request(self.admin, 'get', path).data
+        self.assertEqual(after_report['blocking_count'], 1)
+        self.assertTrue(after_report['needs'][0]['resolution_reported_at'])
+        self.assertEqual(self.request(self.a, 'post', endpoint+'resolve/').status_code, 403)
+        self.assertEqual(self.request(self.admin, 'post', endpoint+'resolve/').status_code, 200)
+        self.assertEqual(self.request(self.admin, 'get', path).data['blocking_count'], 0)
+
+    def test_requested_amount_is_private_and_never_counted_as_a_paid_expense(self):
+        path = f'commissioning/{self.project.pk}/'
+        pixels = io.BytesIO()
+        Image.new('RGB', (12, 12), 'white').save(pixels, format='PNG')
+        creation = self.request(self.a, 'post', path+'expense-requests/', {
+            'lift': self.lift_a.pk, 'amount': '4800', 'description': 'Аренда',
+            'photos': SimpleUploadedFile('quote.png', pixels.getvalue(), content_type='image/png'),
+        }, format='multipart')
+        self.assertEqual(creation.status_code, 201, creation.data)
+        request_id = creation.data['id']
+        before = self.request(self.admin, 'get', path).data
+        self.assertEqual(Decimal(before['pending_expense_amount']), Decimal('4800'))
+        self.assertFalse(before['expenses'])
+        self.assertFalse(self.request(self.b, 'get', path).data['expense_requests'])
+        url = before['expense_requests'][0]['photos'][0]['url'][5:].split('?')[0]
+        self.assertEqual(self.request(self.b, 'get', url).status_code, 404)
+        self.assertEqual(self.request(self.admin, 'get', url).status_code, 200)
+        actual = {'authorization': request_id, 'lift': self.lift_a.pk, 'amount': '4500',
+                  'description': 'Аренда', 'personal_funds': False}
+        self.assertEqual(self.request(self.a, 'post', path+'expenses/', actual).status_code, 404)
+        decision = path+f'expense-requests/{request_id}/decision/'
+        self.assertEqual(self.request(self.a, 'post', decision, {'approve': True}).status_code, 403)
+        self.assertEqual(self.request(self.admin, 'post', decision, {'approve': True}).status_code, 200)
+        paid = self.request(self.a, 'post', path+'expenses/', actual)
+        self.assertEqual(paid.status_code, 201, paid.data)
+        self.assertEqual(self.request(self.a, 'post', path+'expenses/', actual).status_code, 400)
+        self.assertEqual(self.request(self.admin, 'post', path+f"expenses/{paid.data['id']}/reimburse/").status_code, 400)
+        after = self.request(self.admin, 'get', path).data
+        self.assertEqual(after['pending_expense_amount'], '0')
+        self.assertEqual([row['amount'] for row in after['expenses']], ['4500.00'])
+        self.assertEqual(after['expense_requests'][0]['actual_expense'], paid.data['id'])

@@ -827,6 +827,20 @@ class CommissioningProgress(models.Model):
         ordering = ['id']
 
 
+class CommissioningExpenseRequest(models.Model):
+    project = models.ForeignKey(CommissioningProject, on_delete=models.PROTECT, related_name='expense_requests')
+    lift = models.ForeignKey(CommissioningLift, null=True, blank=True, on_delete=models.PROTECT)
+    author = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+')
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    description = models.CharField(max_length=1000)
+    status = models.CharField(max_length=16, default='PENDING')
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-id']
+
+
 class CommissioningExpense(models.Model):
     organization = models.ForeignKey(Organization, on_delete=models.PROTECT)
     project = models.ForeignKey(CommissioningProject, on_delete=models.PROTECT, related_name='expenses')
@@ -838,6 +852,9 @@ class CommissioningExpense(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     spent_on = models.DateField(null=True, blank=True)
     reimbursed_at = models.DateTimeField(null=True, blank=True)
+    personal_funds = models.BooleanField(default=True)
+    authorization = models.OneToOneField(CommissioningExpenseRequest, null=True, blank=True,
+                                         on_delete=models.PROTECT, related_name='actual_expense')
 
     class Meta:
         ordering = ['-created_at', '-id']
@@ -851,6 +868,9 @@ class CommissioningNeed(models.Model):
     description = models.CharField(max_length=2000)
     blocking = models.BooleanField(default=False)
     resolved_at = models.DateTimeField(null=True, blank=True)
+    resolution_reported_at = models.DateTimeField(null=True, blank=True)
+    resolution_reported_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
+                                               on_delete=models.SET_NULL, related_name='+')
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -908,12 +928,21 @@ class CommissioningPhoto(models.Model):
     progress = models.ForeignKey(CommissioningProgress, null=True, blank=True,
                                  on_delete=models.PROTECT, related_name='photos')
 
+    need = models.ForeignKey(CommissioningNeed, null=True, blank=True,
+                             on_delete=models.PROTECT, related_name='photos')
+    expense_request = models.ForeignKey(CommissioningExpenseRequest, null=True, blank=True,
+                                        on_delete=models.PROTECT, related_name='photos')
+
     class Meta:
         ordering = ['id']
         constraints = [
             models.CheckConstraint(
-                condition=models.Q(message__isnull=False, progress__isnull=True) |
-                          models.Q(message__isnull=True, progress__isnull=False),
+                condition=(
+                    models.Q(message__isnull=False, progress__isnull=True, need__isnull=True, expense_request__isnull=True) |
+                    models.Q(message__isnull=True, progress__isnull=False, need__isnull=True, expense_request__isnull=True) |
+                    models.Q(message__isnull=True, progress__isnull=True, need__isnull=False, expense_request__isnull=True) |
+                    models.Q(message__isnull=True, progress__isnull=True, need__isnull=True, expense_request__isnull=False)
+                ),
                 name='commissioning_photo_one_parent',
             ),
         ]

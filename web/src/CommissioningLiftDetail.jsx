@@ -1,6 +1,6 @@
 import MessageReceipt from './MessageReceipt';
 import React from 'react';
-import {Camera, ChevronRight, Clock3, TriangleAlert} from 'lucide-react';
+import {Camera, ChevronRight, Clock3, Receipt, TriangleAlert} from 'lucide-react';
 import CommissioningIssues from './CommissioningIssues';
 
 function Report({item,date,user}){
@@ -11,7 +11,7 @@ function Report({item,date,user}){
  </MessageReceipt>;
 }
 
-export default function CommissioningLiftDetail({user,project,lift,canManage,locked,busy,date,onReport,onAction,onResolve,onDecision,onNameplates}){
+export default function CommissioningLiftDetail({user,project,lift,canManage,locked,busy,date,onReport,onAction,onResolve,onReportResolution,onDecision,onNameplates,onExpenses}){
  const history=[...(lift.history||[])].sort((a,b)=>+new Date(b.created_at)-+new Date(a.created_at));
  const last=history[0];
  const needs=project.needs.filter(n=>n.lift===lift.id);
@@ -20,7 +20,7 @@ export default function CommissioningLiftDetail({user,project,lift,canManage,loc
  const generalExtras=project.extras.filter(w=>!w.lift);
  const generalBlocked=general.some(n=>n.blocking&&!n.resolved);
  const progress=Math.max(0,Math.min(100,Number(lift.progress)||0));
- const shared={user,canManage,locked,busy,onResolve,onDecision};
+ const shared={user,canManage,locked,busy,onResolve,onReportResolution,onDecision};
  return <div className="comm-lift-card">
   <header className="comm-screen-heading"><div><h1>{lift.label}</h1><p>{[lift.factory_number?'Зав. № '+lift.factory_number:'',lift.assignees.map(a=>a.name).join(', ')||'Наладчик не назначен'].filter(Boolean).join(' · ')}</p></div></header>
   {!canManage&&!lift.can_edit&&<p className="comm-access-note">Только просмотр. Изменения вносит назначенный наладчик.</p>}
@@ -38,6 +38,7 @@ export default function CommissioningLiftDetail({user,project,lift,canManage,loc
    </details>}
   </section>
   <div className="comm-projects comm-links">
+   <button onClick={onExpenses}><Receipt size={18}/>Расходы по лифту<ChevronRight size={17}/></button>
    {lift.can_view_nameplates&&<button onClick={onNameplates}><Camera size={18}/>Шильдики<ChevronRight size={17}/></button>}
    <details className="comm-history-fold"><summary><Clock3 size={18}/>История лифта<ChevronRight size={17}/></summary>{history.length?history.map(item=><article className="comm-history-row" key={item.id}><b className="comm-change">{item.before}% → {item.after}%</b><Report item={item} date={date} user={user}/></article>):<p className="comm-inline-empty">Отчётов пока нет.</p>}</details>
   </div>

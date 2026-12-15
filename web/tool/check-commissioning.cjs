@@ -69,7 +69,10 @@ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42
   assert.equal(await workspace.locator('.comm-lift-row').count(),4);
   const completedLift=workspace.locator('.comm-lift-row').filter({hasText:'Лифт №2'});
   await completedLift.getByText('100%',{exact:true}).waitFor();
-  await completedLift.getByText('1 препятствие · 1 замечание',{exact:true}).waitFor();
+  await completedLift.getByText('Нет ключей от второго лифта · ещё 1').waitFor();
+  await workspace.getByLabel('Фильтр готовности лифтов').selectOption('blocked');
+  await completedLift.getByText('Мешает: Нет ключей от второго лифта · ещё 1').waitFor();
+  await workspace.getByLabel('Фильтр готовности лифтов').selectOption('all');
   for(const width of [2560,1440,1024,768,540,412,360,320]){
    await page.setViewportSize({width,height:915});
    for(const tab of ['Лифты','По объекту','Расходы','История объекта']){await selectTab(tab);await layout(role+' '+width+' '+tab);}

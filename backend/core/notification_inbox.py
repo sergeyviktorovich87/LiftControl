@@ -111,8 +111,10 @@ def enqueue_commissioning_progress(event):
 
 
 def enqueue_commissioning_action(project, event, kind, title, *, recipient=None):
-    from .models import CommissioningExpense, CommissioningNeed, CommissioningExtraWork, CommissioningLiftRequest
-    model = (CommissioningExpense if kind.startswith('expense_') else
+    from .models import (CommissioningExpense, CommissioningExpenseRequest, CommissioningNeed,
+                         CommissioningExtraWork, CommissioningLiftRequest)
+    model = (CommissioningExpenseRequest if kind in ('expense_requested', 'expense_request_decided') else
+             CommissioningExpense if kind.startswith('expense_') else
              CommissioningNeed if kind.startswith('need_') else
              CommissioningExtraWork if kind.startswith('extra_') else
              CommissioningLiftRequest if kind in ('lift_requested', 'lift_decided') else None)
@@ -120,6 +122,8 @@ def enqueue_commissioning_action(project, event, kind, title, *, recipient=None)
     body = getattr(item, 'description', '') or getattr(item, 'label', '')
     if isinstance(item, CommissioningExpense):
         body = f'{item.amount} ₽ · {item.spent_on}\n{body}'
+    elif isinstance(item, CommissioningExpenseRequest):
+        body = f'{item.amount} ₽\n{body}'
 
     if recipient is None:
         users = Membership.objects.filter(

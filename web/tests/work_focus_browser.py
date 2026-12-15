@@ -74,8 +74,8 @@ async def scenarios(company, sessions, project, other_project):
                 assert await rows.filter(has_text='Лифт №2').get_by_text('Не готово питание').count()==0
                 print('Исходная пусконаладка: на строке только значок, причина видна после входа в карточку.')
             else:
-                tabs = page.get_by_role('group',name='Фильтры готовности лифтов')
-                await tabs.get_by_role('button',name='Препятствия 1').click()
+                tabs = page.get_by_role('combobox',name='Фильтр готовности лифтов')
+                await tabs.select_option('blocked')
                 await expect(rows).to_have_count(1)
                 await expect(rows.first.get_by_text('Мешает: Не готово питание')).to_be_visible()
                 if captures and width==390:
@@ -87,12 +87,12 @@ async def scenarios(company, sessions, project, other_project):
                     await page.get_by_role('button',name='К списку лифтов').click()
                 else:
                     await page.go_back()
-                await expect(tabs.get_by_role('button',name='Препятствия 1')).to_have_attribute('aria-pressed','true')
-                await tabs.get_by_role('button',name='100% без препятствий 1',exact=True).click()
+                await expect(tabs).to_have_value('blocked')
+                await tabs.select_option('ready')
                 await expect(rows).to_have_count(1)
                 await expect(rows.first.get_by_text('Лифт №1',exact=True)).to_be_visible()
                 await expect(page.get_by_text('100% по отчётам не означает, что лифт сдан.')).to_be_visible()
-                await tabs.get_by_role('button',name='Мои 2',exact=True).click()
+                await tabs.select_option('mine')
                 await expect(rows).to_have_count(2)
                 assert await page.locator('.comm-mobile-action').count()==0
                 await rows.filter(has_text='Лифт №2').click()
