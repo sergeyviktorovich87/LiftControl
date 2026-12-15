@@ -111,6 +111,10 @@ function savedLabelSize(){
   return null;
 }
 
+function rememberLabelSize(width,height){
+  try{localStorage.setItem(labelSizeKey,JSON.stringify({width,height}));}catch{}
+}
+
 const labelPrintDocument=`<!doctype html>
 <html lang="ru">
 <head>
@@ -189,17 +193,79 @@ function ThermalLabelActions({file,width,height,copies}){
   },[file,width,height,copies]);
   const remember=action=>{
     record('warehouse_label','thermal_pdf',action);
-    try{localStorage.setItem(labelSizeKey,JSON.stringify({width,height}));}catch{}
+    rememberLabelSize(width,height);
   };
   if(failed)return <p className="error" role="alert">Не удалось создать PDF. Откройте QR-наклейку заново или скачайте PNG.</p>;
   if(!url)return <button type="button" className="primary" disabled>Готовим PDF…</button>;
   const filename=`${file.name.slice(0,-4)}-${width}x${height}.pdf`;
   return <>
-    <a className="button primary" href={url} target="_blank" rel="noopener" onClick={()=>remember('open')}>
-      <Printer size={17}/>Открыть макет для печати
-    </a>
+    <a className="button" href={url} target="_blank" rel="noopener" onClick={()=>remember('open')}>Открыть макет для печати</a>
     <a className="button" href={url} download={filename} onClick={()=>remember('download')}>Скачать PDF</a>
   </>;
+}
+
+function XprinterPrint({file,thermal}){
+  const [queues,setQueues]=useState([]), [printer,setPrinter]=useState('');
+  const [gap,setGap]=useState('2'), [busy,setBusy]=useState(false);
+  const [status,setStatus]=useState(''), [error,setError]=useState('');
+  const pending=useRef(false);
+  const validGap=gap!==''&&validMillimetres(gap,0,10);
+  const run=async action=>{
+    if(pending.current)return;
+    pending.current=true;
+    setBusy(true);
+    setStatus('');
+    setError('');
+    try{
+      const {findXprinters,printOnXprinter}=await import('./warehouseXprinter');
+      if(action==='find'){
+        const found=await findXprinters();
+        setQueues(found);
+        setPrinter(found.includes(printer)?printer:found[0]??'');
+        if(!found.length)setError('QZ Tray подключён, но очередь Xprinter не найдена. Проверьте название принтера в Windows.');
+        record('warehouse_label','xprinter',found.length?'found':'missing');
+      }else{
+        await printOnXprinter(printer,file,{...thermal,gap:Number(gap)});
+        rememberLabelSize(thermal.width,thermal.height);
+        setStatus('Задание отправлено в очередь Xprinter.');
+        record('warehouse_label','xprinter','queued');
+      }
+    }catch{
+      if(action==='find'){
+        setQueues([]);
+        setPrinter('');
+        setError('Не удалось получить список принтеров. Запустите QZ Tray и разрешите подключение LiftControl.');
+      }else{
+        setError('QZ Tray не подтвердил отправку. Проверьте очередь Xprinter в Windows перед повтором.');
+      }
+      record('warehouse_label','xprinter',action==='find'?'connection_failed':'print_unconfirmed');
+    }finally{
+      pending.current=false;
+      setBusy(false);
+    }
+  };
+  return <section className="warehouse-direct-print" aria-label="Прямая печать на Xprinter">
+    {queues.length>0&&<div className="warehouse-inline">
+      <Field label="Принтер"><select value={printer} disabled={busy} onChange={event=>setPrinter(event.target.value)}>
+        {queues.map(name=><option key={name}>{name}</option>)}
+      </select></Field>
+      <Field label="Зазор между наклейками, мм"><input type="number" min="0" max="10" step="0.1" value={gap}
+        disabled={busy} onChange={event=>setGap(event.target.value)}/></Field>
+    </div>}
+    <div className="warehouse-actions">
+      {printer&&<button type="button" className="primary" disabled={busy||!thermal||!validGap} onClick={()=>run('print')}>
+        <Printer size={17}/>Печать на Xprinter
+      </button>}
+      <button type="button" className={printer?'':'primary'} disabled={busy} onClick={()=>run('find')}>
+        {printer?'Обновить список':'Найти Xprinter'}
+      </button>
+    </div>
+    {!printer&&<small>Для прямой печати установите и запустите <a href="https://qz.io/download/?os=windows"
+      target="_blank" rel="noopener noreferrer">QZ Tray для Windows</a>.</small>}
+    {busy&&<small role="status">Ожидаем QZ Tray…</small>}
+    {status&&<small role="status">{status}</small>}
+    {error&&<p className="error" role="alert">{error}</p>}
+  </section>;
 }
 
 function LabelDialog({item,organization,onClose}) {
@@ -252,11 +318,12 @@ function LabelDialog({item,organization,onClose}) {
             <img src={label.url} alt={alt} style={{width:`${Math.min(Number(width)-3,76)/Number(width)*100}%`,height:`${(Number(height)-3)/Number(height)*100}%`}}/>
           </div>
           :<img className="warehouse-label" src={label.url} alt={alt}/>}
+        {format==='thermal'&&/Windows/i.test(navigator.userAgent)&&<XprinterPrint file={label.file} thermal={thermal}/>}
         <div className="warehouse-actions">
           {format==='a4'?<LabelPrint key={label.url} url={label.url} onError={setError}/>
             :thermal?<ThermalLabelActions key={`${label.url}:${thermal.width}:${thermal.height}:${thermal.copies}`}
               file={label.file} {...thermal}/>
-            :<button type="button" className="primary" disabled><Printer size={17}/>Открыть макет для печати</button>}
+            :<button type="button" disabled>Открыть макет для печати</button>}
           {canShare&&<button type="button" onClick={share}><Share2 size={17}/>Поделиться PNG</button>}
           <a className="button" href={label.url} download={label.file.name}>Скачать PNG</a>
         </div>
