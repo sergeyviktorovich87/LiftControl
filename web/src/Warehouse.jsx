@@ -111,55 +111,32 @@ function savedLabelSize(){
   return null;
 }
 
-function labelPrintDocument(thermal){
-  const pageSize=thermal?`${thermal.width}mm ${thermal.height}mm`:'A4 portrait';
-  const paper=thermal?`
-    .label-page {
-      box-sizing: border-box;
-      width: 100%;
-      height: calc(${thermal.height}mm - 1px);
-      padding: 1.5mm;
-      display: grid;
-      grid-template: minmax(0,1fr) / minmax(0,1fr);
-      place-items: center;
-      break-inside: avoid;
-    }
-    .label-page + .label-page { break-before: page }
-    img { display: block; width: 100%; max-width: 76mm; height: 100%; object-fit: contain; min-height: 0 }
-  `:`
-    body { padding: 8mm }
-    img { display: block; width: 60mm; height: auto; break-inside: avoid }
-  `;
-  const pages=Array.from({length:thermal?.copies??1},
-    ()=>'<div class="label-page"><img alt="QR-наклейка"></div>').join('');
-  return `<!doctype html>
+const labelPrintDocument=`<!doctype html>
 <html lang="ru">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>QR-наклейка</title>
   <style>
-    @page { size: ${pageSize}; margin: 0 }
+    @page { size: A4 portrait; margin: 0 }
     html, body { margin: 0; min-height: 0; background: white }
-    ${paper}
+    body { padding: 8mm }
+    img { display: block; width: 60mm; height: auto; break-inside: avoid }
   </style>
 </head>
-<body>${pages}</body>
+<body><img alt="QR-наклейка"></body>
 </html>`;
-}
 
-function LabelPrint({url,thermal,onError}) {
+function LabelPrint({url,onError}) {
   const frame=useRef(null);
   const [ready,setReady]=useState(false);
   const prepare=async()=>{
     const paper=frame.current?.contentDocument;
-    const images=Array.from(paper?.images??[]);
-    if(!images.length)return;
+    const image=paper?.images[0];
+    if(!image)return;
     try{
-      await Promise.all(images.map(image=>{
-        image.src=url;
-        return image.decode();
-      }));
+      image.src=url;
+      await image.decode();
       if(frame.current?.contentDocument===paper)setReady(true);
     }catch{
       if(frame.current?.contentDocument!==paper)return;
@@ -169,16 +146,10 @@ function LabelPrint({url,thermal,onError}) {
   };
   const print=()=>{
     onError('');
-    if(thermal){
-      try{
-        const {width,height}=thermal;
-        localStorage.setItem(labelSizeKey,JSON.stringify({width,height}));
-      }catch{}
-    }
     try{
       const paper=frame.current.contentWindow;
       paper.focus();
-      record('warehouse_label','print',thermal?'thermal_requested':'requested');
+      record('warehouse_label','print','requested');
       paper.print();
     }catch{
       record('warehouse_label','print','unavailable');
@@ -187,8 +158,47 @@ function LabelPrint({url,thermal,onError}) {
   };
   return <>
     <iframe ref={frame} className="warehouse-print-frame" title="Этикетка для печати"
-      tabIndex={-1} aria-hidden="true" srcDoc={labelPrintDocument(thermal)} onLoad={prepare}/>
+      tabIndex={-1} aria-hidden="true" srcDoc={labelPrintDocument} onLoad={prepare}/>
     <button type="button" className="primary" disabled={!ready} onClick={print}><Printer size={17}/>Печать</button>
+  </>;
+}
+
+function ThermalLabelActions({file,width,height,copies}){
+  const [url,setUrl]=useState(''), [failed,setFailed]=useState(false);
+  useEffect(()=>{
+    let active=true, objectUrl;
+    async function prepare(){
+      try{
+        const {makeThermalPdf}=await import('./warehouseThermalPdf');
+        if(!active)return;
+        const pdf=await makeThermalPdf(file,{width,height,copies});
+        if(!active)return;
+        objectUrl=URL.createObjectURL(pdf);
+        setUrl(objectUrl);
+      }catch{
+        if(!active)return;
+        record('warehouse_label','thermal_pdf','prepare_failed');
+        setFailed(true);
+      }
+    }
+    prepare();
+    return ()=>{
+      active=false;
+      if(objectUrl)URL.revokeObjectURL(objectUrl);
+    };
+  },[file,width,height,copies]);
+  const remember=action=>{
+    record('warehouse_label','thermal_pdf',action);
+    try{localStorage.setItem(labelSizeKey,JSON.stringify({width,height}));}catch{}
+  };
+  if(failed)return <p className="error" role="alert">Не удалось создать PDF. Откройте QR-наклейку заново или скачайте PNG.</p>;
+  if(!url)return <button type="button" className="primary" disabled>Готовим PDF…</button>;
+  const filename=`${file.name.slice(0,-4)}-${width}x${height}.pdf`;
+  return <>
+    <a className="button primary" href={url} target="_blank" rel="noopener" onClick={()=>remember('open')}>
+      <Printer size={17}/>Открыть макет для печати
+    </a>
+    <a className="button" href={url} download={filename} onClick={()=>remember('download')}>Скачать PDF</a>
   </>;
 }
 
@@ -233,21 +243,31 @@ function LabelDialog({item,organization,onClose}) {
             <Field label="Высота, мм"><input type="number" min="20" max="300" step="0.1" value={height} onChange={event=>setHeight(event.target.value)}/></Field>
             <Field label="Копий"><input type="number" min="1" max="100" step="1" value={copies} onChange={event=>setCopies(event.target.value)}/></Field>
           </div>
-          <small>В окне печати выберите принтер и тот же размер бумаги. Масштаб 100%, колонтитулы выключены, копий 1.</small>
         </>}
         {format==='thermal'&&thermalSize
-          ?<div className="warehouse-thermal-preview" style={{aspectRatio:`${Number(width)} / ${Number(height)}`}}>
-            <img src={label.url} alt={alt}/>
+          ?<div className="warehouse-thermal-preview" style={{
+            aspectRatio:`${Number(width)} / ${Number(height)}`,
+            width:`min(100%, 300px, ${240*Number(width)/Number(height)}px)`,
+          }}>
+            <img src={label.url} alt={alt} style={{width:`${Math.min(Number(width)-3,76)/Number(width)*100}%`,height:`${(Number(height)-3)/Number(height)*100}%`}}/>
           </div>
           :<img className="warehouse-label" src={label.url} alt={alt}/>}
         <div className="warehouse-actions">
-          {format==='a4'||thermal
-            ?<LabelPrint key={thermal?`${label.url}:${thermal.width}:${thermal.height}:${thermal.copies}`:label.url}
-              url={label.url} thermal={thermal} onError={setError}/>
-            :<button type="button" className="primary" disabled><Printer size={17}/>Печать</button>}
+          {format==='a4'?<LabelPrint key={label.url} url={label.url} onError={setError}/>
+            :thermal?<ThermalLabelActions key={`${label.url}:${thermal.width}:${thermal.height}:${thermal.copies}`}
+              file={label.file} {...thermal}/>
+            :<button type="button" className="primary" disabled><Printer size={17}/>Открыть макет для печати</button>}
           {canShare&&<button type="button" onClick={share}><Share2 size={17}/>Поделиться PNG</button>}
           <a className="button" href={label.url} download={label.file.name}>Скачать PNG</a>
         </div>
+        {format==='thermal'&&<>
+          <small>В PDF каждая страница соответствует одной наклейке. При печати выберите тот же размер бумаги, масштаб 100% и одну копию.</small>
+          <details className="warehouse-printer-help">
+            <summary>Принтера нет в списке</summary>
+            <p>Проверьте, есть ли Xprinter в разделе «Принтеры и сканеры» Windows. Если есть, скачайте PDF, откройте его на компьютере и выберите Xprinter в окне печати. Если принтера нет и там, добавьте его в Windows.</p>
+            <a className="button" href="ms-settings:printers">Открыть параметры принтеров Windows</a>
+          </details>
+        </>}
       </div>:!error&&<p role="status">Готовим наклейку…</p>}
       {error&&<p className="error" role="alert">{error}</p>}
     </Dialog>;
