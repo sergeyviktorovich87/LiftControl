@@ -96,7 +96,7 @@ async def scenarios(company, sessions, project, other_project):
                 await expect(rows).to_have_count(2)
                 assert await page.locator('.comm-mobile-action').count()==0
                 await rows.filter(has_text='Лифт №2').click()
-                await page.get_by_role('button',name='Добавить отчёт').click()
+                await page.get_by_role('button',name='Обновить прогресс').click()
                 await expect(page.get_by_role('dialog')).to_contain_text('Лифт №2')
                 await page.goto(f'{ORIGIN}/?organization={company}#commissioning/project/{other_project}')
                 await expect(page.get_by_role('heading',name='Объект «Юг»',exact=True)).to_be_visible()

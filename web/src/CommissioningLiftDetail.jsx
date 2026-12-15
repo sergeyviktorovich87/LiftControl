@@ -1,27 +1,45 @@
 import MessageReceipt from './MessageReceipt';
 import React from 'react';
-import {Plus,TriangleAlert,CheckCircle2} from 'lucide-react';
+import {Camera, ChevronRight, Clock3, TriangleAlert} from 'lucide-react';
 import CommissioningIssues from './CommissioningIssues';
-function Photos({photos=[]}){return photos.length>0&&<div className="comm-photos">{photos.map((photo,i)=><a key={photo.id||i} href={photo.url} target="_blank" rel="noreferrer"><img src={photo.preview_url||photo.url} alt={'Фото работы '+(i+1)} loading="lazy"/></a>)}</div>;}
-function Report({item,date,user}){return <MessageReceipt user={user} target="commissioning_progress" id={item.id} own={false}><small>{date(item.created_at)} · {item.author}</small><p>{item.description}</p><b className="comm-change">{item.before}% → {item.after}%</b><Photos photos={item.photos}/></MessageReceipt>;}
-export default function CommissioningLiftDetail({user,project,lift,canManage,locked,busy,date,onReport,onAction,onResolve,onDecision}){
- const history=[...(lift.history||[])].sort((a,b)=>+new Date(b.created_at)-+new Date(a.created_at)),last=history[0];
- const needs=project.needs.filter(n=>n.lift===lift.id),extras=project.extras.filter(w=>w.lift===lift.id),general=project.needs.filter(n=>!n.lift),generalExtras=project.extras.filter(w=>!w.lift);
- const blocked=[...needs,...general].some(n=>n.blocking&&!n.resolved);
+
+function Report({item,date,user}){
+ return <MessageReceipt user={user} target="commissioning_progress" id={item.id} own={false}>
+  <small>{date(item.created_at)} · {item.author}</small>
+  <p>{item.description}</p>
+  {item.photos?.length>0&&<div className="comm-photos">{item.photos.map((photo,i)=><a key={photo.id||i} href={photo.url} target="_blank" rel="noreferrer"><img src={photo.preview_url||photo.url} alt={'Фото работы '+(i+1)} loading="lazy"/></a>)}</div>}
+ </MessageReceipt>;
+}
+
+export default function CommissioningLiftDetail({user,project,lift,canManage,locked,busy,date,onReport,onAction,onResolve,onDecision,onNameplates}){
+ const history=[...(lift.history||[])].sort((a,b)=>+new Date(b.created_at)-+new Date(a.created_at));
+ const last=history[0];
+ const needs=project.needs.filter(n=>n.lift===lift.id);
+ const extras=project.extras.filter(w=>w.lift===lift.id);
+ const general=project.needs.filter(n=>!n.lift);
+ const generalExtras=project.extras.filter(w=>!w.lift);
+ const generalBlocked=general.some(n=>n.blocking&&!n.resolved);
  const progress=Math.max(0,Math.min(100,Number(lift.progress)||0));
  const shared={user,canManage,locked,busy,onResolve,onDecision};
  return <div className="comm-lift-card">
-  <header className="comm-lift-heading"><div><span className="eyebrow">КАРТОЧКА ЛИФТА</span><h2>{lift.label}</h2><p>Зав. № {lift.factory_number||'не указан'}</p><p>Наладчик · {lift.assignees.map(a=>a.name).join(', ')||'Не назначен'}</p></div><span className={'comm-lift-state '+(blocked?'is-blocked':'')}>{blocked?<TriangleAlert size={16}/>:<CheckCircle2 size={16}/ >}{blocked?'Есть препятствия':progress===100?'100% по отчётам':'В работе'}</span></header>
-  {!canManage&&!lift.can_edit&&<p className="notice">Только просмотр. Изменения вносит назначенный наладчик.</p>}
-  <div className="comm-readiness"><div><span>Готовность лифта</span><b>{progress}<small>%</small></b></div><div className="comm-meter" role="progressbar" aria-label={'Готовность '+lift.label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress}><span style={{width:progress+'%'}}/></div><small>{blocked?'Прогресс сохранён. Для продолжения нужно устранить препятствия.':last?'Обновлено '+date(last.created_at):'Первый отчёт появится после начала работ.'}</small></div>
-  <div className="comm-lift-panels">
-   <section className="comm-execution" aria-label="Выполнение работ"><header className="comm-section-heading"><div><h3>Выполнение</h3><p>Что сделано и как менялась готовность.</p></div>{lift.can_edit&&!locked&&<button className="primary" onClick={onReport}><Plus size={16}/>Добавить отчёт</button>}</header>
-    {last?<article className="comm-latest"><h4>Последний отчёт</h4><Report item={last} date={date} user={user}/></article>:<p className="comm-inline-empty">Отчётов пока нет. Добавьте результат работы и новый процент готовности.</p>}
-    {history.length>1&&<details className="comm-fold comm-lift-history"><summary>Предыдущие отчёты · {history.length-1}</summary>{history.slice(1).map(item=><article key={item.id}><Report item={item} date={date} user={user}/></article>)}</details>}
-   </section>
-   <section className={'comm-lift-obstacles '+(blocked?'has-obstacles':'')} aria-label="Препятствия лифта"><CommissioningIssues {...shared} needs={needs} extras={extras} canAdd={!locked&&(canManage||lift.can_edit)} onAction={onAction}/>
-    {(general.length>0||generalExtras.length>0)&&<details className="comm-fold comm-general-issues" open={general.some(n=>n.blocking&&!n.resolved)}><summary>Общие вопросы объекта{general.some(n=>n.blocking&&!n.resolved)&&<TriangleAlert size={15}/>}</summary><p className="muted">Относятся ко всему объекту. Старые записи без выбранного лифта сохранены здесь.</p><CommissioningIssues {...shared} needs={general} extras={generalExtras} canAdd={false} compact/></details>}
-   </section>
+  <header className="comm-screen-heading"><div><h1>{lift.label}</h1><p>{[lift.factory_number?'Зав. № '+lift.factory_number:'',lift.assignees.map(a=>a.name).join(', ')||'Наладчик не назначен'].filter(Boolean).join(' · ')}</p></div></header>
+  {!canManage&&!lift.can_edit&&<p className="comm-access-note">Только просмотр. Изменения вносит назначенный наладчик.</p>}
+  <section className="comm-readiness">
+   <div><h2>Пусконаладка</h2><b>{progress}<small>%</small></b></div>
+   <div className="comm-meter" role="progressbar" aria-label={'Пусконаладка '+lift.label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress}><span style={{width:progress+'%'}}/></div>
+   {last?<article className="comm-latest"><Report item={last} date={date} user={user}/></article>:<p className="comm-inline-empty">Отчётов пока нет.</p>}
+   {lift.can_edit&&!locked&&<button className="primary" onClick={onReport}>Обновить прогресс</button>}
+  </section>
+  <section className="comm-section comm-lift-obstacles" aria-label="Замечания и препятствия лифта">
+   <CommissioningIssues {...shared} needs={needs} extras={extras} canAdd={!locked&&(canManage||lift.can_edit)} onAction={onAction}/>
+   {(general.length>0||generalExtras.length>0)&&<details className="comm-fold comm-general-issues" open={generalBlocked||undefined}>
+    <summary>Общие вопросы объекта{generalBlocked&&<TriangleAlert size={15}/>}</summary>
+    <CommissioningIssues {...shared} needs={general} extras={generalExtras} canAdd={false} compact/>
+   </details>}
+  </section>
+  <div className="comm-projects comm-links">
+   {lift.can_view_nameplates&&<button onClick={onNameplates}><Camera size={18}/>Шильдики<ChevronRight size={17}/></button>}
+   <details className="comm-history-fold"><summary><Clock3 size={18}/>История лифта<ChevronRight size={17}/></summary>{history.length?history.map(item=><article className="comm-history-row" key={item.id}><b className="comm-change">{item.before}% → {item.after}%</b><Report item={item} date={date} user={user}/></article>):<p className="comm-inline-empty">Отчётов пока нет.</p>}</details>
   </div>
  </div>;
 }
