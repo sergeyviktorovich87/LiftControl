@@ -122,5 +122,16 @@ export async function makeThermalLabel(item,organization,widthMm,heightMm){
       i===limit-1&&lines.length>limit?line+'…':line,12,8+i*step,textWidth,
     ));
   }
+  // Use the same monochrome raster on screen, in PDF and on the thermal head.
+  const image=context.getImageData(0,0,label.width,label.height);
+  const pixels=image.data;
+  for(let offset=0;offset<pixels.length;offset+=4){
+    const luminance=299*pixels[offset]+587*pixels[offset+1]+114*pixels[offset+2];
+    const value=luminance>=128000?255:0;
+    pixels[offset]=value;
+    pixels[offset+1]=value;
+    pixels[offset+2]=value;
+  }
+  context.putImageData(image,0,0);
   return labelFile(label,item.article);
 }
