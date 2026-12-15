@@ -94,34 +94,32 @@ def print_thermal_labels(browser, base, cookie, org):
         page.get_by_role('button',name='Посмотреть QR',exact=True).click()
         label = page.get_by_role('dialog',name='QR-наклейка')
         label.get_by_label('Формат печати').select_option('thermal')
-        print_button = label.get_by_role('button',name='Печать',exact=True)
-        expect(print_button).to_be_disabled()
+        expect(label.get_by_role('button',name='Открыть макет для печати',exact=True)).to_be_disabled()
         label.get_by_label('Ширина, мм').fill('58')
         label.get_by_label('Высота, мм').fill('40')
         label.get_by_label('Копий').fill('101')
-        expect(print_button).to_be_disabled()
+        expect(label.get_by_role('button',name='Открыть макет для печати',exact=True)).to_be_disabled()
         label.get_by_label('Копий').fill('3')
-        expect(print_button).to_be_enabled()
-        frame = label.locator('iframe[title="Этикетка для печати"]')
-        frame.evaluate("frame => { frame.contentWindow.print = () => { frame.dataset.printed = 'yes'; }; }")
-        print_button.click()
-        expect(frame).to_have_attribute('data-printed','yes')
-        stock_label_url = label.get_by_role('link',name='Скачать PNG').get_attribute('href')
-        images = frame.evaluate("frame => Array.from(frame.contentDocument.images, image => image.src)")
-        assert images == [stock_label_url] * 3
-        document = frame.evaluate("frame => '<!doctype html>' + frame.contentDocument.documentElement.outerHTML")
-        paper = context.new_page()
-        paper.goto(base+'/api/health/')
-        paper.set_content(document)
-        paper.evaluate("() => Promise.all(Array.from(document.images, image => image.decode()))")
-        pdf = paper.pdf(prefer_css_page_size=True)
+        open_pdf = label.get_by_role('link',name='Открыть макет для печати',exact=True)
+        expect(open_pdf).to_have_attribute('target','_blank')
+        expect(label.locator('iframe')).to_have_count(0)
+        label.get_by_text('Принтера нет в списке',exact=True).click()
+        expect(label.get_by_role('link',name='Открыть параметры принтеров Windows')).to_have_attribute('href','ms-settings:printers')
+        download_pdf = label.get_by_role('link',name='Скачать PDF')
+        expect(download_pdf).to_have_attribute('href', open_pdf.get_attribute('href'))
+        with page.expect_download() as downloaded:
+            download_pdf.click()
+        assert downloaded.value.suggested_filename == 'QR-BLT-1-58x40.pdf'
+        pdf = downloaded.value.path().read_bytes()
+        assert pdf.startswith(b'%PDF-')
+        assert b'/PrintScaling /None' in pdf
         assert len(re.findall(rb'/Type\s*/Page\b',pdf)) == 3
-        sizes = re.findall(rb'/MediaBox\s*\[0 0 ([\d.]+) ([\d.]+)\]',pdf)
+        sizes = re.findall(rb'/MediaBox\s*\[\s*0 0 ([\d.]+) ([\d.]+)\s*\]',pdf)
         assert len(sizes) == 3
         for width, height in sizes:
-            assert abs(float(width)*25.4/72-58) < 0.6
-            assert abs(float(height)*25.4/72-40) < 0.6
-        paper.close()
+            assert abs(float(width)*25.4/72-58) < 0.01
+            assert abs(float(height)*25.4/72-40) < 0.01
+        assert len(re.findall(rb'/Subtype\s*/Image\b',pdf)) == 1
         page.reload()
         page.get_by_role('button',name=re.compile('Фотозавеса BLT')).click()
         page.get_by_role('button',name='Посмотреть QR',exact=True).click()
@@ -129,7 +127,7 @@ def print_thermal_labels(browser, base, cookie, org):
         expect(label.get_by_label('Ширина, мм')).to_have_value('58')
         expect(label.get_by_label('Высота, мм')).to_have_value('40')
         expect(label.get_by_label('Копий')).to_have_value('1')
-        print('Thermal printing: original QR, three 58 × 40 mm pages and saved size',flush=True)
+        print('Thermal PDF: three exact 58 × 40 mm pages, one shared label, Windows settings link and saved size',flush=True)
 
 
 def share_item(browser, base, cookie, org):
