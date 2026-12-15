@@ -85,6 +85,53 @@ def download_label(browser, base, cookie, org, destination):
         print('Admin: persisted QR, read-only print, archive confirmation and thumbnail passed',flush=True)
 
 
+def print_thermal_labels(browser, base, cookie, org):
+    with browser.new_context(viewport={'width':1366,'height':900}) as context:
+        context.add_cookies([{'name':'sessionid','value':cookie,'url':base}])
+        page = context.new_page()
+        page.goto(f'{base}/?organization={org}#parts')
+        page.get_by_role('button',name=re.compile('Фотозавеса BLT')).click()
+        page.get_by_role('button',name='Посмотреть QR',exact=True).click()
+        label = page.get_by_role('dialog',name='QR-наклейка')
+        label.get_by_label('Формат печати').select_option('thermal')
+        print_button = label.get_by_role('button',name='Печать',exact=True)
+        expect(print_button).to_be_disabled()
+        label.get_by_label('Ширина, мм').fill('58')
+        label.get_by_label('Высота, мм').fill('40')
+        label.get_by_label('Копий').fill('101')
+        expect(print_button).to_be_disabled()
+        label.get_by_label('Копий').fill('3')
+        expect(print_button).to_be_enabled()
+        frame = label.locator('iframe[title="Этикетка для печати"]')
+        frame.evaluate("frame => { frame.contentWindow.print = () => { frame.dataset.printed = 'yes'; }; }")
+        print_button.click()
+        expect(frame).to_have_attribute('data-printed','yes')
+        stock_label_url = label.get_by_role('link',name='Скачать PNG').get_attribute('href')
+        images = frame.evaluate("frame => Array.from(frame.contentDocument.images, image => image.src)")
+        assert images == [stock_label_url] * 3
+        document = frame.evaluate("frame => '<!doctype html>' + frame.contentDocument.documentElement.outerHTML")
+        paper = context.new_page()
+        paper.goto(base+'/api/health/')
+        paper.set_content(document)
+        paper.evaluate("() => Promise.all(Array.from(document.images, image => image.decode()))")
+        pdf = paper.pdf(prefer_css_page_size=True)
+        assert len(re.findall(rb'/Type\s*/Page\b',pdf)) == 3
+        sizes = re.findall(rb'/MediaBox\s*\[0 0 ([\d.]+) ([\d.]+)\]',pdf)
+        assert len(sizes) == 3
+        for width, height in sizes:
+            assert abs(float(width)*25.4/72-58) < 0.6
+            assert abs(float(height)*25.4/72-40) < 0.6
+        paper.close()
+        page.reload()
+        page.get_by_role('button',name=re.compile('Фотозавеса BLT')).click()
+        page.get_by_role('button',name='Посмотреть QR',exact=True).click()
+        expect(label.get_by_label('Формат печати')).to_have_value('thermal')
+        expect(label.get_by_label('Ширина, мм')).to_have_value('58')
+        expect(label.get_by_label('Высота, мм')).to_have_value('40')
+        expect(label.get_by_label('Копий')).to_have_value('1')
+        print('Thermal printing: original QR, three 58 × 40 mm pages and saved size',flush=True)
+
+
 def share_item(browser, base, cookie, org):
     with browser.new_context(viewport={'width':390,'height':844},is_mobile=True,has_touch=True) as context:
         context.add_cookies([{'name':'sessionid','value':cookie,'url':base}])
@@ -258,6 +305,7 @@ def main():
                     browser = playwright.chromium.launch(executable_path=os.getenv('LIFTCONTROL_CHROMIUM_PATH'))
                     try:
                         download_label(browser,f'http://{address}',admin.cookies['sessionid'].value,org.pk,qr)
+                        print_thermal_labels(browser,f'http://{address}',admin.cookies['sessionid'].value,org.pk)
                         share_item(browser,f'http://{address}',client.cookies['sessionid'].value,org.pk)
                         for width in (390,1366):
                             exercise(browser,f'http://{address}',client.cookies['sessionid'].value,
