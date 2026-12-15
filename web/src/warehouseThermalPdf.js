@@ -1,7 +1,6 @@
 import {PDFDocument, PrintScaling} from 'pdf-lib';
 
 const pointsPerMillimetre = 72 / 25.4;
-const insetMm = 1.5;
 
 export async function makeThermalPdf(file, {width, height, copies}) {
   const pdf = await PDFDocument.create();
@@ -11,15 +10,7 @@ export async function makeThermalPdf(file, {width, height, copies}) {
   const image = await pdf.embedPng(await file.arrayBuffer());
   const pageWidth = width * pointsPerMillimetre;
   const pageHeight = height * pointsPerMillimetre;
-  const picture = image.scaleToFit(
-    Math.min(width - 2 * insetMm, 76) * pointsPerMillimetre,
-    (height - 2 * insetMm) * pointsPerMillimetre,
-  );
-  const placement = {
-    ...picture,
-    x: (pageWidth - picture.width) / 2,
-    y: (pageHeight - picture.height) / 2,
-  };
+  const placement = {x:0,y:0,width:pageWidth,height:pageHeight};
   for (let copy = 0; copy < copies; copy++) {
     pdf.addPage([pageWidth, pageHeight]).drawImage(image, placement);
   }

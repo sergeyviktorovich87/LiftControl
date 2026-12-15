@@ -24,7 +24,9 @@ def download_label(browser, base, cookie, org, destination):
         page.goto(f'{base}/?organization={org}#parts')
         page.get_by_role('button',name=re.compile('Фотозавеса BLT')).click()
         page.get_by_role('button',name='Создать QR',exact=True).click()
-        label = page.get_by_role('dialog',name='QR-наклейка')
+        label = page.get_by_role('dialog',name='Печать этикетки')
+        label.get_by_role('button',name='Ещё',exact=True).click()
+        label.get_by_label('Формат печати').select_option('a4')
         print_button = label.get_by_role('button',name='Печать',exact=True)
         expect(print_button).to_be_enabled()
         frame = label.locator('iframe[title="Этикетка для печати"]')
@@ -60,6 +62,8 @@ def download_label(browser, base, cookie, org, destination):
         page.reload()
         page.get_by_role('button',name=re.compile('Фотозавеса BLT')).click()
         await_qr.click()
+        label.get_by_role('button',name='Ещё',exact=True).click()
+        label.get_by_label('Формат печати').select_option('a4')
         expect(label.get_by_role('button',name='Печать',exact=True)).to_be_enabled()
         with page.expect_download() as repeated:
             label.get_by_role('link',name='Скачать PNG').click()
@@ -92,6 +96,7 @@ def print_thermal_labels(browser, base, cookie, org):
         context.add_cookies([{'name':'sessionid','value':cookie,'url':base}])
         page = context.new_page()
         jobs = []
+        finder_calls = []
 
         def qz_connect(socket):
             def receive(message):
@@ -102,7 +107,8 @@ def print_thermal_labels(browser, base, cookie, org):
                 if request.get('call') == 'getVersion':
                     result = '2.3.0'
                 if request.get('call') == 'printers.find':
-                    result = ['Brother DCP', 'Xprinter XP-365B']
+                    finder_calls.append(request)
+                    result = ['Brother DCP'] if len(finder_calls)==1 else ['Brother DCP', 'Xprinter XP-365B']
                 if request.get('call') == 'print':
                     jobs.append(request['params'])
                 socket.send(json.dumps({'uid':request['uid'], 'result':result}))
@@ -112,18 +118,23 @@ def print_thermal_labels(browser, base, cookie, org):
         page.goto(f'{base}/?organization={org}#parts')
         page.get_by_role('button',name=re.compile('Фотозавеса BLT')).click()
         page.get_by_role('button',name='Посмотреть QR',exact=True).click()
-        label = page.get_by_role('dialog',name='QR-наклейка')
-        label.get_by_label('Формат печати').select_option('thermal')
-        expect(label.get_by_role('button',name='Открыть макет для печати',exact=True)).to_be_disabled()
-        label.get_by_label('Ширина, мм').fill('58')
-        label.get_by_label('Высота, мм').fill('40')
-        label.get_by_label('Копий').fill('101')
-        expect(label.get_by_role('button',name='Открыть макет для печати',exact=True)).to_be_disabled()
-        label.get_by_label('Копий').fill('3')
-        label.get_by_role('button',name='Найти Xprinter').click()
+        label = page.get_by_role('dialog',name='Печать этикетки')
+        expect(label.get_by_text('58 × 40 мм',exact=True)).to_be_visible()
+        expect(label.get_by_label('Формат печати')).to_have_count(0)
+        expect(label.get_by_role('link',name='Скачать PDF')).to_have_count(0)
+        label.get_by_role('button',name='Найти принтер',exact=True).click()
+        expect(label.get_by_role('link',name='Параметры принтеров Windows')).to_have_attribute('href','ms-settings:printers')
+        label.get_by_role('button',name='Найти заново').click()
         expect(label.get_by_label('Принтер',exact=True)).to_have_value('Xprinter XP-365B')
         expect(label.get_by_role('option',name='Brother DCP')).to_have_count(0)
-        label.get_by_role('button',name='Печать на Xprinter').click()
+        expect(label.get_by_role('link',name='Параметры принтеров Windows')).to_have_count(0)
+        print_button = label.get_by_role('button',name='Печать этикетки',exact=True)
+        label.get_by_label('Копий',exact=True).fill('101')
+        expect(print_button).to_be_disabled()
+        label.get_by_label('Копий',exact=True).fill('2')
+        label.get_by_role('button',name='Увеличить количество копий',exact=True).click()
+        expect(label.get_by_label('Копий',exact=True)).to_have_value('3')
+        print_button.click()
         expect(label.get_by_text('Задание отправлено в очередь Xprinter.')).to_be_visible()
         assert len(context.pages) == 1
         assert len(jobs) == 1 and jobs[0]['printer']['name'] == 'Xprinter XP-365B'
@@ -134,17 +145,24 @@ def print_thermal_labels(browser, base, cookie, org):
         assert job.endswith(b'\r\nPRINT 1,3\r\n')
         header = re.search(rb'BITMAP (\d+),(\d+),(\d+),(\d+),0,',job)
         x,y,stride,rows = map(int,header.groups())
-        assert x > 0 and y > 0 and x+stride*8 <= 58*8 and y+rows <= 40*8
+        assert (x,y,stride*8,rows) == (0,0,58*8,40*8)
         bitmap = job[header.end():-len(b'\r\nPRINT 1,3\r\n')]
         assert len(bitmap) == stride*rows
         pixels = Image.frombytes('1',(stride*8,rows),bitmap)
         histogram = pixels.histogram()
         assert 0 < histogram[0] < histogram[255]
-        open_pdf = label.get_by_role('link',name='Открыть макет для печати',exact=True)
+        label.get_by_role('button',name='Ещё',exact=True).click()
+        open_pdf = label.get_by_role('link',name='Открыть PDF',exact=True)
         expect(open_pdf).to_have_attribute('target','_blank')
         expect(label.locator('iframe')).to_have_count(0)
-        label.get_by_text('Принтера нет в списке',exact=True).click()
-        expect(label.get_by_role('link',name='Открыть параметры принтеров Windows')).to_have_attribute('href','ms-settings:printers')
+        with page.expect_download() as image:
+            label.get_by_role('link',name='Скачать PNG').click()
+        with Image.open(image.value.path()) as png:
+            assert png.size == (58*8,40*8)
+            assert png.convert('RGB').getpixel((0,0)) == (255,255,255)
+            assert png.convert('RGB').getpixel((463,319)) == (255,255,255)
+            thresholded = png.convert('L').point(lambda value:255 if value>=128 else 0,'1')
+            assert thresholded.tobytes() == bitmap
         download_pdf = label.get_by_role('link',name='Скачать PDF')
         expect(download_pdf).to_have_attribute('href', open_pdf.get_attribute('href'))
         with page.expect_download() as downloaded:
@@ -163,11 +181,13 @@ def print_thermal_labels(browser, base, cookie, org):
         page.reload()
         page.get_by_role('button',name=re.compile('Фотозавеса BLT')).click()
         page.get_by_role('button',name='Посмотреть QR',exact=True).click()
+        expect(label.get_by_label('Принтер',exact=True)).to_have_value('Xprinter XP-365B')
+        expect(label.get_by_label('Копий',exact=True)).to_have_value('1')
+        label.get_by_role('button',name='Ещё',exact=True).click()
         expect(label.get_by_label('Формат печати')).to_have_value('thermal')
         expect(label.get_by_label('Ширина, мм')).to_have_value('58')
         expect(label.get_by_label('Высота, мм')).to_have_value('40')
-        expect(label.get_by_label('Копий')).to_have_value('1')
-        print('Xprinter: direct TSPL and three copies through QZ, Brother filtered, PDF fallback and saved size',flush=True)
+        print('Xprinter: compact dialog, retained printer, identical PNG and printer pixels, three exact PDF pages',flush=True)
 
 
 def share_item(browser, base, cookie, org):
