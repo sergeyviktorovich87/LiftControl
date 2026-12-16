@@ -119,3 +119,32 @@ class TicketNotificationRulesTests(TestCase):
         ticket=Ticket.objects.get(pk=result.data['id'])
         self.assertTrue(NotificationInbox.objects.filter(user=peer,target_id=ticket.pk,target_type='ticket').exists())
         self.assertIsNone(TicketDeliveryReceipt.objects.get(ticket=ticket).recipient_id)
+
+
+    def test_comment_inbox_shows_address_and_lifts_for_existing_notifications(self):
+        from .models import Elevator
+        self.lift.entrance = '2'
+        self.lift.save(update_fields=['entrance'])
+        ticket = self.ticket()
+        ticket.second_elevator = Elevator.objects.create(
+            organization=self.company, building=self.lift.building,
+            entrance_kind='LIFT', entrance='правый', inventory_number='right-lift',
+        )
+        ticket.save(update_fields=['second_elevator'])
+        self.client.force_authenticate(self.admin)
+        response = self.client.post(f'/api/tickets/{ticket.pk}/comment/', {'body': 'Проверили привод'}, format='json')
+        self.assertLess(response.status_code, 300, response.data)
+        inbox = NotificationInbox.objects.get(user=self.worker, event_type='ticket_comment', target_id=ticket.pk)
+        self.assertIn(ticket.location_address, inbox.title)
+        self.assertIn('Правый лифт', inbox.title)
+        inbox.title = f'Комментарий к заявке №{ticket.pk}'
+        inbox.save(update_fields=['title'])
+
+        self.client.force_authenticate(self.worker)
+        result = self.client.get('/api/notifications/?category=ordinary')
+        item = next(row for row in result.data['results'] if row['id'] == inbox.pk)
+        self.assertEqual(item['comment_location']['address'], ticket.location_address)
+        self.assertIn('Подъезд 2', item['comment_location']['lifts'])
+        self.assertIn('Правый лифт', item['comment_location']['lifts'])
+        self.assertNotEqual(item['title'], inbox.title)
+        self.assertEqual((item['target_id'], item['body']), (ticket.pk, 'Проверили привод'))

@@ -81,3 +81,39 @@ class DutyCompletionTests(fixture.TestCase):
         self.assertIn(body['description'],ticket.events.get(action='type_changed').reason)
         Ticket.objects.filter(pk=ticket.pk).update(status='CANCELED',priority='ENTRAPMENT')
         self.assertEqual(self.post(ticket,'transfer-to-repair',body).status_code,403)
+
+
+    def test_repair_assignment_is_atomic_and_retry_safe_for_both_actions(self):
+        self.duty()
+        cases = [
+            ('mark-repair', 'NORMAL', {'reason': 'Требуется ремонт дверей'}),
+            ('transfer-to-repair', 'ENTRAPMENT', {'people_released': True, 'description': 'Ремонт дверей'}),
+        ]
+        for action, priority, body in cases:
+            with self.subTest(action=action):
+                ticket = self.ticket(priority=priority)
+                body = {**body, 'assigned_to': self.second.pk}
+                invalid = self.post(ticket, action, {**body, 'assigned_to': 999999})
+                self.assertEqual(invalid.status_code, 400, invalid.data)
+                ticket.refresh_from_db()
+                self.assertEqual((ticket.priority, ticket.assigned_to_id), (priority, self.tech.pk))
+                self.assertFalse(ticket.events.exists())
+                saved = self.post(ticket, action, body)
+                self.assertEqual(saved.status_code, 200, saved.data)
+                self.assertTrue(saved.data['in_repair'])
+                self.assertEqual((saved.data['assigned_to'], saved.data['status']), (self.second.pk, 'NEW'))
+                self.assertEqual(self.post(ticket, action, body).status_code, 200)
+                self.assertEqual(self.post(ticket, action, {**body, 'assigned_to': self.tech.pk}).status_code, 400)
+                self.assertEqual(ticket.events.filter(action='reassigned').count(), 1)
+                self.assertEqual(ticket.events.filter(action='repair_requested').count(), 1)
+
+    def test_repair_does_not_grant_the_assignee_reassignment_rights(self):
+        self.login(self.worker)
+        ticket = self.ticket(priority='ENTRAPMENT', status='IN_PROGRESS')
+        response = self.post(ticket, 'transfer-to-repair', {
+            'people_released': True, 'assigned_to': self.second.pk,
+        })
+        self.assertEqual(response.status_code, 403)
+        ticket.refresh_from_db()
+        self.assertEqual((ticket.priority, ticket.assigned_to_id), ('ENTRAPMENT', self.tech.pk))
+        self.assertFalse(ticket.events.exists())

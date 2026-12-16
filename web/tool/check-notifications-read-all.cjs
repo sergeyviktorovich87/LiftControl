@@ -3,9 +3,10 @@ const assert=require('node:assert/strict');
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.PUSH_CHROME||'/usr/bin/chromium',args:['--no-sandbox']});let page;
  try{
- const context=await browser.newContext({viewport:{width:1440,height:1000}});page=await context.newPage();const errors=[],writes=[];page.on('pageerror',e=>errors.push(e.message));
+ const context=await browser.newContext({viewport:{width:390,height:844}});page=await context.newPage();const errors=[],writes=[];page.on('pageerror',e=>errors.push(e.message));
  let attempts=0,releasePost,arrived;const arrival=new Promise(r=>arrived=r);
  const rows=Array.from({length:34},(_,i)=>({id:i+1,kind:'created',title:'Входящее №'+(i+1),body:'Текст уведомления',target_type:'ticket',target_id:i+1,category:i<3?'entrapment':'ordinary',created_at:new Date().toISOString(),read_at:null}));
+ Object.assign(rows[33],{kind:'comment',title:'Комментарий к заявке №34',comment_location:{address:'Ленина, 24',lifts:'Подъезд 2 · Правый лифт'}});
  const counts=()=>({ordinary:rows.filter(r=>!r.read_at&&r.category==='ordinary').length,entrapment:rows.filter(r=>!r.read_at&&r.category==='entrapment').length});
  await page.route('**/api/**',async route=>{
   const req=route.request(),url=new URL(req.url()),path=url.pathname.replace('/api/','');let value=[];
@@ -24,9 +25,17 @@ const assert=require('node:assert/strict');
   }
   await route.fulfill({contentType:'application/json',body:JSON.stringify(value)});
  });
- await page.goto((process.env.PUSH_ORIGIN||'http://127.0.0.1:5173')+'/#notifications');await page.getByRole('heading',{name:'Уведомления',exact:true}).waitFor();
+ await page.goto((process.env.PUSH_ORIGIN||'http://127.0.0.1:5173')+'/#home');
+ await page.getByRole('button',{name:'Открыть боковое меню',exact:true}).click();
+ const drawer=page.getByRole('complementary',{name:'Боковое меню',exact:true});
+ await drawer.getByRole('button',{name:'Главная',exact:true}).waitFor();
+ assert.equal(await drawer.getByRole('button',{name:/^Уведомления/}).count(),0);
+ await drawer.getByRole('button',{name:'Закрыть боковое меню',exact:true}).click();
+ await page.getByRole('button',{name:'Центр уведомлений',exact:true}).click();
+ await page.getByRole('heading',{name:'Уведомления',exact:true}).waitFor();
  const action=page.getByRole('button',{name:'Отметить всё как прочитанное',exact:true});await action.waitFor();
  await page.getByRole('button',{name:/^Обычные/}).click();await page.getByRole('button',{name:'Загрузить ещё',exact:true}).waitFor();assert.equal(await page.getByLabel('Непрочитанное',{exact:true}).count(),30);
+ const comment=page.getByRole('button',{name:/Комментарий Ленина, 24 Подъезд 2 · Правый лифт/});await comment.waitFor();assert.equal(await page.getByText('Комментарий к заявке №34',{exact:true}).count(),0);
  for(const [width,height] of [[2560,1440],[1440,1000],[1024,768],[900,900],[768,1024],[412,915],[360,780],[320,640]]){
   await page.setViewportSize({width,height});assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Notification header overflow '+width);
   for(const label of ['Отметить всё как прочитанное','Настройки уведомлений','Обновить']){const box=await page.getByRole('button',{name:label,exact:true}).boundingBox();assert(box&&box.x>=0&&box.x+box.width<=width+1,'Action out of bounds '+label+' '+width);}

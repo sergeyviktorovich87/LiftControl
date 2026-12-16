@@ -25,6 +25,38 @@ def ticket_text(event):
         t.location_label if t.building_id or t.elevator_id else '', t.second_elevator.display_number if t.second_elevator_id else '', *(lift.display_number for lift in t.extra_elevators.all()), t.title, t.description, event.reason]))
 
 
+def comment_location(ticket):
+    labels = []
+    if ticket.elevator_id:
+        lifts = [ticket.elevator, ticket.second_elevator, *ticket.extra_elevators.all()]
+        for lift in filter(None, lifts):
+            designation = lift.entrance.strip()
+            folded = designation.casefold()
+            if folded in ('правый', 'левый'):
+                label = f'{designation.capitalize()} лифт'
+            elif lift.entrance_kind == 'LIFT' and designation:
+                label = designation if folded.startswith('лифт') else f'Лифт №{designation}'
+            else:
+                number = f'Зав. №{lift.factory_number}' if lift.factory_number else lift.display_number
+                entrance = (designation if designation.casefold().startswith('подъезд')
+                            else f'Подъезд {designation}') if designation else ''
+                label = ' · '.join(filter(None, (entrance, f'Лифт · {number}')))
+            labels.append(label)
+    elif ticket.building_id:
+        hint = ticket.entrance_hint.strip()
+        if hint:
+            labels.append(hint if hint.casefold().startswith('подъезд') else f'Подъезд {hint}')
+        labels.append('Лифт не уточнён')
+    return {
+        'address': ticket.location_address or 'Без адреса',
+        'lifts': (' / ' if ticket.elevator_id else ' · ').join(labels),
+    }
+
+
+def comment_title(location):
+    return ' · '.join(filter(None, ('Комментарий', location['address'], location['lifts'])))
+
+
 def task_text(event):
     t = event.task
     return '\n'.join(filter(None, [t.title, t.description, event.reason]))

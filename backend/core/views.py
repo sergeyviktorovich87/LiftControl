@@ -330,28 +330,36 @@ class TicketViewSet(TenantViewSet):
     @transaction.atomic
     def mark_repair(self,request,pk=None):
         from .repair_state import can_mark_repair, in_repair
-        from .ticket_flow import add_event, PRIVILEGED, is_on_duty, can_finish_ticket
+        from .ticket_flow import add_event, PRIVILEGED, is_on_duty, can_finish_ticket, repair_assignee, change_assignee
         ticket=get_object_or_404(Ticket.objects.select_for_update(),pk=pk,organization=org(request.user))
         if ticket.priority == Ticket.Priority.ENTRAPMENT:
             raise ValidationError('Сначала освободите людей и подтвердите это в действии для застревания.')
         if not (can_finish_ticket(request.user,ticket) or role(request.user) in PRIVILEGED or is_on_duty(request.user)):
             raise PermissionDenied('Передать заявку в ремонт может исполнитель, дежурный или диспетчер.')
+        assigned_to = request.data.get('assigned_to')
         if in_repair(ticket):
+            if repair_assignee(request.user, ticket, assigned_to):
+                raise ValidationError({'assigned_to': 'Заявка уже передана в ремонт. Обновите карточку.'})
             return Response(self.get_serializer(ticket).data)
         if not can_mark_repair(request.user,ticket):
             raise ValidationError('Выберите лифт в открытой заявке перед передачей в ремонт.')
         reason=request.data.get('reason','')
         if not isinstance(reason,str) or not 5 <= len(reason.strip()) <= 1000:
             raise ValidationError('Опишите требуемый ремонт: от 5 до 1000 символов.')
+        assignee = repair_assignee(request.user, ticket, assigned_to)
         ticket.save(update_fields=['updated_at'])
         add_event(ticket,request.user,'repair_requested',before=ticket.status,after=ticket.status,reason=reason.strip())
+        if assignee:
+            change_assignee(ticket, assignee, request.user, reason.strip())
         return Response(self.get_serializer(ticket).data)
 
     @action(detail=True, methods=['post'], url_path='transfer-to-repair')
     def transfer_to_repair(self, request, pk=None):
         from .ticket_flow import transfer_to_repair
         self.get_object()
-        return Response(self.get_serializer(transfer_to_repair(request.user, pk, request.data.get('description', ''), request.data.get('people_released'))).data)
+        ticket = transfer_to_repair(request.user, pk, request.data.get('description', ''),
+                                    request.data.get('people_released'), request.data.get('assigned_to'))
+        return Response(self.get_serializer(ticket).data)
 
     @action(detail=True, methods=['post'])
     def accept(self, request, pk=None):
