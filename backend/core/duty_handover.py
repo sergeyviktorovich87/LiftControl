@@ -58,9 +58,10 @@ def handover(ticket_id, now):
         managers = Membership.objects.filter(
             organization_id=ticket.organization_id, role__in=PRIVILEGED, active=True, user__is_active=True,
         ).values_list('user_id', flat=True)
+        urgent = ticket.priority == Ticket.Priority.ENTRAPMENT
+        title = f'Застревание №{ticket.pk}: требуется исполнитель' if urgent else f'Заявка №{ticket.pk}: требуется исполнитель'
         _enqueue(ticket.organization, managers, 'ticket', event.pk, event.action,
-                 f'Заявка №{ticket.pk}: требуется исполнитель', 'ticket', ticket.pk,
-                 is_entrapment=ticket.priority == Ticket.Priority.ENTRAPMENT, body=reason)
+                 title, 'ticket', ticket.pk, push=urgent, is_entrapment=urgent, body=reason)
     return True
 
 

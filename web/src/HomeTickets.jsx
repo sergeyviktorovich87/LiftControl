@@ -18,7 +18,7 @@ function FeedBackLayer({onBack}){useBackLayer(onBack);return null;}
 function DailyHome({user,data,onOpen,onCreate,onRefresh,onAll,onLift}){
  const [feed,setFeed]=useState(null),[condition,setCondition]=useState(null),[error,setError]=useState(''),[conditionError,setConditionError]=useState(''),[busy,setBusy]=useState(false);
  const [view,setView]=useState('today'),[filter,setFilter]=useState('all'),[mine,setMine]=useState(false),[page,setPage]=useState(1);
- const serial=useRef(0),mounted=useRef(true);
+ const serial=useRef(0),conditionSerial=useRef(0),mounted=useRef(true);
  const scope=user.id+':'+user.organization_id;
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;serial.current++;};},[]);
  const requestKey=[scope,view,filter,mine,page].join(':');
@@ -26,18 +26,28 @@ function DailyHome({user,data,onOpen,onCreate,onRefresh,onAll,onLift}){
   const id=++serial.current;
   setBusy(true);
   const params=new URLSearchParams({view,state:filter,page:String(page),mine:mine?'1':'0'});
-  const results=await Promise.allSettled([api('home/feed/?'+params,{signal}),api('home/condition/',{signal})]);
-  if(!mounted.current||signal?.aborted||id!==serial.current)return;
-  if(results[0].status==='fulfilled'){setFeed({...results[0].value,requestKey});setError('');}
-  else{setError(results[0].reason.message);record('error','home/feed',results[0].reason.status||'network');}
-  if(results[1].status==='fulfilled'){setCondition(results[1].value);setConditionError('');}
-  else setConditionError('Не удалось обновить состояние лифтов.');
-  setBusy(false);
+  const current=()=>mounted.current&&!signal?.aborted&&id===serial.current;
+  try{
+   const value=await api('home/feed/?'+params,{signal});
+   if(current()){setFeed({...value,requestKey});setError('');}
+  }catch(e){
+   if(current()){setError(e.message);record('error','home/feed',e.status||'network');}
+  }finally{if(current())setBusy(false);}
  };
+ const loadCondition=async signal=>{
+  const id=++conditionSerial.current;
+  const current=()=>mounted.current&&!signal?.aborted&&id===conditionSerial.current;
+  try{
+   const value=await api('home/condition/',{signal});
+   if(current()){setCondition(value);setConditionError('');}
+  }catch{if(current())setConditionError('Не удалось обновить состояние лифтов.');}
+ };
+ useEffect(()=>{const abort=new AbortController();loadCondition(abort.signal);return()=>abort.abort();},[scope]);
  useEffect(()=>{const abort=new AbortController();load(abort.signal);return()=>abort.abort();},[requestKey]);
  const delay=(feed?.preferences?.refresh_seconds||30)*1000;
  useLiveRefresh(load,scope,true,delay);
- useEffect(()=>{const handler=()=>load();const events=['liftcontrol-home-settings-changed','liftcontrol-data-refreshed'];events.forEach(event=>window.addEventListener(event,handler));return()=>events.forEach(event=>window.removeEventListener(event,handler));},[requestKey]);
+ useLiveRefresh(loadCondition,scope,true,delay);
+ useEffect(()=>{const handler=()=>{load();loadCondition();};const events=['liftcontrol-home-settings-changed','liftcontrol-data-refreshed'];events.forEach(event=>window.addEventListener(event,handler));return()=>events.forEach(event=>window.removeEventListener(event,handler));},[requestKey]);
  useEffect(()=>{if(!feed?.until)return;const remaining=Date.parse(feed.until)-Date.parse(feed.through);if(remaining<=0)return;const timer=setTimeout(()=>load(),Math.min(remaining+100,2147483647));return()=>clearTimeout(timer);},[feed?.until,feed?.through,requestKey]);
  const counts=feed?.counts||{},rows=feed?.requestKey===requestKey?feed.results:[];
  const zone=feed?.timezone||user.timezone||'Asia/Chita';
@@ -46,7 +56,7 @@ function DailyHome({user,data,onOpen,onCreate,onRefresh,onAll,onLift}){
  const resetView=next=>{setView(next);setFilter('all');setMine(false);setPage(1);};
  const switchView=next=>{if(next==='today'&&view!=='today'&&backNavigation.back())return;resetView(next);};
  useEffect(()=>{const home=()=>resetView('today');window.addEventListener('liftcontrol-home-requested',home);return()=>window.removeEventListener('liftcontrol-home-requested',home);},[]);
- const refresh=()=>{load();onRefresh?.();};
+ const refresh=()=>{load();loadCondition();onRefresh?.();};
  const title=view==='older'?'Ранее незакрытые заявки':view==='alarms'?'Открытые застревания':'Заявки за сегодня';
  return <section className="home-workspace home-daily">{view!=='today'&&<FeedBackLayer onBack={()=>resetView('today')}/>}<DutyAssignmentBanner user={user}/>
   <div className="page-heading home-heading"><div><h1>Главная</h1><p>Сегодня, {date.toLocaleDateString('ru-RU',{timeZone:zone,day:'numeric',month:'long'})}</p></div><div className="actions">{feed?.through&&<small className="daily-updated">Обновлено в {date.toLocaleTimeString('ru-RU',{timeZone:zone,hour:'2-digit',minute:'2-digit'})}</small>}{user.can_create_ticket&&<button type="button" className="primary daily-create" onClick={onCreate}><Plus size={18}/>Новая заявка</button>}</div></div>
@@ -65,7 +75,7 @@ function DailyHome({user,data,onOpen,onCreate,onRefresh,onAll,onLift}){
     </div>
     <footer className="home-list-footer"><span role="status">Найдено: {feed?.count||0}</span>{feed?.count>10&&<nav className="home-pagination" aria-label="Страницы заявок"><button disabled={feed.page===1||busy} onClick={()=>setPage(feed.page-1)}>Назад</button><span>{feed.page} / {Math.ceil(feed.count/10)}</span><button disabled={feed.page*10>=feed.count||busy} onClick={()=>setPage(feed.page+1)}>Далее</button></nav>}<button type="button" className="home-history" onClick={onAll}>Все заявки и история<ChevronRight size={16}/></button></footer>
    </section>
-   <HomeSidebar user={user} state={condition} error={conditionError} onRetry={refresh} onOpen={onOpen} onLift={onLift} data={data}/>
+   <HomeSidebar user={user} state={condition} error={conditionError} onRetry={()=>loadCondition()} onOpen={onOpen} onLift={onLift} data={data}/>
   </div>
  </section>;
 }

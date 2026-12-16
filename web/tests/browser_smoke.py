@@ -108,7 +108,7 @@ async def field_check(page,name,company,output):
     await page.get_by_role('textbox',name='Сообщение',exact=True).fill('Фото и видео '+name)
     attachments=[str(output/'fixture.png')]
     if (output/'fixture.mp4').exists():attachments.append(str(output/'fixture.mp4'))
-    await page.get_by_label('Прикрепить фото или видео',exact=True).set_input_files(attachments)
+    await page.get_by_label('Прикрепить файлы',exact=True).set_input_files(attachments)
     await page.get_by_role('button',name='Отправить',exact=True).click()
     message=page.locator('article.messenger-bubble').filter(has_text='Фото и видео '+name)
     # The outbox retries transient failures after 8 seconds; allow a bounded retry.

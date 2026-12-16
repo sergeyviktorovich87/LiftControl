@@ -73,6 +73,8 @@ fun displayPushEvent(context: Context, data: Map<String, String>, source: String
     if (organization <= 0 || objectId <= 0 || eventId <= 0) return false
 
     val kind = data["kind"] ?: return false
+    val handoverAlarm = kind == "duty_handover_blocked"
+    if (handoverAlarm && data["body"].isNullOrBlank()) return false
     val title = if (inspection) {
         if (kind != "reminder") return false
         "Предстоит освидетельствование лифта"
@@ -109,6 +111,7 @@ fun displayPushEvent(context: Context, data: Map<String, String>, source: String
         "resumed" -> "Ремонт продолжен"
         "long_repair" -> "Длительный ремонт"
         "reassigned" -> "Изменён исполнитель"
+        "duty_handover_blocked" -> "Застревание: требуется исполнитель"
         "comment" -> "Комментарий к заявке"
         else -> return false
     }
@@ -119,13 +122,15 @@ fun displayPushEvent(context: Context, data: Map<String, String>, source: String
         teamChat -> if (target == "chat") "updates" else "commissioning_chat"
         commissioning -> "commissioning"
         personal -> "tasks"
+        handoverAlarm && data["priority"] == "ENTRAPMENT" -> "entrapment"
         !initial -> "updates"
         data["priority"] == "ENTRAPMENT" -> "entrapment"
         data["priority"] in listOf("HIGH", "EMERGENCY") -> "urgent"
         else -> "ordinary"
     }
     val prefs = PushState.prefs(context)
-    val key = "cursor-o$organization-$target-$objectId"
+    val cursorTarget = if (handoverAlarm) "ticket_handover" else target
+    val key = "cursor-o$organization-$cursorTarget-$objectId"
     synchronized(PushState) {
         if (eventId <= prefs.getLong(key, 0)) {
             PushState.record(context, "${source}_duplicate_suppressed")
@@ -134,7 +139,7 @@ fun displayPushEvent(context: Context, data: Map<String, String>, source: String
         prefs.edit().putLong(key, eventId).apply()
     }
 
-    val headline = if (group == "entrapment") "Застревание: люди в кабине" else title
+    val headline = if (group == "entrapment" && !handoverAlarm) "Застревание: люди в кабине" else title
     val shown = PushState.show(context, organization, objectId, if (commissioning || teamChat || inspection) headline else "$headline #$objectId",
         data["body"]?.takeIf { it.isNotBlank() } ?: "Откройте для просмотра подробностей", group, target, eventId)
     if (shown) PushState.record(context, "${source}_event_displayed")

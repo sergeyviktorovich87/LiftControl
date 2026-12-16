@@ -481,3 +481,63 @@ class CommissioningTests(TestCase):
         }).status_code, 200)
         for endpoint in (project_path, lift_path):
             self.assertEqual(self.request(self.admin, 'patch', endpoint, {'notes': 'Архив'}).status_code, 400)
+
+    def test_chat_files_and_incremental_sync_in_both_rooms(self):
+        from .models import ChatMessage
+        for route, model, text in [('chat/', ChatMessage, 'body'),
+                                   ('commissioning/chat/', CommissioningMessage, 'text')]:
+            with self.subTest(chat=route):
+                upload = SimpleUploadedFile('схема.pdf', b'%PDF-1.4 example', content_type='text/html')
+                first = self.request(self.admin, 'post', route, {'body': 'Схема', 'files': upload}, format='multipart')
+                self.assertEqual(first.status_code, 201, first.data)
+                first_id = first.data['id']
+                response = self.request(self.admin, 'post', route+'sync/', {'head': True})
+                self.assertEqual(response.status_code, 200, response.data)
+                row = response.data['messages'][0]
+                self.assertEqual(row['attachments'][0]['name'], 'схема.pdf')
+                url = row['attachments'][0]['url'][5:].split('?')[0]
+                download = self.request(self.admin, 'get', url)
+                self.assertEqual(download.status_code, 200)
+                self.assertTrue(download.headers['Content-Disposition'].startswith('attachment;'))
+                self.assertEqual(download.headers['Content-Type'], 'application/octet-stream')
+                self.assertEqual(self.request(self.stranger, 'get', url, tenant=self.foreign).status_code, 404)
+                cursor = {'after': first_id, 'known': {str(first_id): row['sync_version']}}
+                self.assertEqual(self.request(self.admin, 'post', route+'sync/', cursor).data['messages'], [])
+                command = {'body': 'Ответ', 'reply_to': first_id}
+                posted = self.request(self.admin, 'post', route, command)
+                self.assertEqual(posted.status_code, 201, posted.data)
+                reply_id = posted.data['id']
+                self.assertEqual(self.request(self.admin, 'post', route+f'{reply_id}/pin/', {'pinned': True}).status_code, 200)
+                model.objects.filter(pk=first_id).update(**{text: 'Схема исправлена'})
+                update = self.request(self.admin, 'post', route+'sync/', cursor).data
+                self.assertEqual([msg['id'] for msg in update['messages']], [first_id, reply_id])
+                self.assertEqual(update['messages'][1]['reply']['body'], 'Схема исправлена')
+                self.assertEqual(update['pinned']['id'], reply_id)
+                self.assertEqual(self.request(self.stranger, 'post', route, command, tenant=self.foreign).status_code, 400)
+                model.objects.filter(pk=reply_id).delete()
+                sync = self.request(self.admin, 'post', route+'sync/', {
+                    'after': reply_id, 'known': {str(reply_id): update['messages'][1]['sync_version']},
+                }).data
+                self.assertEqual(sync['deleted'], [reply_id])
+                self.assertIsNone(sync['pinned'])
+
+    def test_chat_sync_pages_history_and_catches_up_after_disconnect(self):
+        from .models import ChatMessage
+        company = self.org
+        ChatMessage.objects.bulk_create([ChatMessage(
+            organization=company, author=self.admin, body=f'Сообщение {i}',
+        ) for i in range(203)])
+        head = self.request(self.admin, 'post', 'chat/sync/', {'head': True}).data
+        self.assertEqual(len(head['messages']), 200)
+        self.assertTrue(head['more'])
+        old = self.request(self.admin, 'post', 'chat/sync/', {'before': head['oldest']}).data
+        self.assertEqual(len(old['messages']), 3)
+        self.assertFalse(old['more'])
+        ChatMessage.objects.bulk_create([ChatMessage(
+            organization=company, author=self.admin, body='Во время обрыва',
+        ) for i in range(201)])
+        first = self.request(self.admin, 'post', 'chat/sync/', {'after': head['cursor']}).data
+        self.assertTrue(first['more'])
+        last = self.request(self.admin, 'post', 'chat/sync/', {'after': first['cursor']}).data
+        self.assertEqual(len(last['messages']), 1)
+        self.assertGreater(last['cursor'], first['cursor'])

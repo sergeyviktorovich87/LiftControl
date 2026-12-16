@@ -119,7 +119,7 @@ def inbox_text(row):
         obj = ChatMessage.objects.filter(pk=row.event_id, organization_id=company).first()
         return (obj.text_summary or 'Вложения / карточка') if obj else ''
     if row.event_type == 'commissioning_team_chat':
-        return CommissioningMessage.objects.filter(pk=row.event_id, organization_id=company).values_list('text', flat=True).first() or 'Фотографии'
+        return CommissioningMessage.objects.filter(pk=row.event_id, organization_id=company).values_list('text', flat=True).first() or 'Вложения'
     if row.event_type == 'commissioning_progress':
         return CommissioningProgress.objects.filter(pk=row.event_id, lift__project__organization_id=company).values_list('description', flat=True).first() or ''
     if row.event_type in ('ticket', 'ticket_delivery'):
@@ -176,6 +176,10 @@ def fetch_content(request):
         from .notification_inbox import _visible_inbox
         from .models import Organization
         row = get_object_or_404(_visible_inbox(user, Organization.objects.get(pk=company)), pk=event_id)
+        if row.event_type == 'ticket' and row.kind == 'duty_handover_blocked' and row.is_entrapment:
+            from .commissioning_push import inbox_push_allowed
+            if not inbox_push_allowed(row, timezone.now()):
+                raise PermissionDenied('Оповещение устарело.')
         body = inbox_text(row)
         row.__class__.objects.filter(pk=row.pk, delivered_at__isnull=True).update(delivered_at=timezone.now())
     return Response({'body': body}, headers={'Cache-Control': 'private, no-store'})

@@ -26,7 +26,7 @@ from rest_framework.exceptions import APIException, NotFound, PermissionDenied, 
 from rest_framework.response import Response
 from rest_framework.serializers import BooleanField, IntegerField
 
-from .access import MemberAccess, audit, org, role, commissioning_access
+from .access import MemberAccess, admin_user, audit, org, role, commissioning_access
 from .mobile_sync import SyncConflict
 from .notification_inbox import enqueue_commissioning_action
 from .models import (Membership, Organization, Elevator, CommissioningProject as Project,
@@ -39,7 +39,7 @@ from .models import (Membership, Organization, Elevator, CommissioningProject as
 
 from .media import serve
 from .uploads import MAX_FILE_BYTES, MAX_FILE_MB, MAX_MULTIPART_FILES
-from .media_vault import atomic_media, ingest
+from .media_vault import atomic_media, ingest, upload_name
 from .views import ChatThrottle
 
 log = logging.getLogger(__name__)
@@ -159,13 +159,13 @@ def nameplate_photo(request, pk, lift_id, nameplate_id, preview=False):
     return _serve_photo(request, row.asset, preview)
 
 
-def _serve_photo(request, asset, preview):
+def _serve_photo(request, asset, preview, *, download_name=None):
     if preview:
         if not asset.preview:
             raise NotFound('Миниатюра недоступна.')
         asset = SimpleNamespace(file=asset.preview, size=asset.preview_size, content_type='image/webp')
     try:
-        return serve(asset, request)
+        return serve(asset, request, download_name=download_name)
     except FileNotFoundError:
         raise NotFound('Фотография недоступна.')
 
@@ -939,9 +939,15 @@ def _team_message_data(message, receipts, avatars):
         base = f'/api/commissioning/chat/{message.pk}/photos/{row.pk}/'
         scope = f'?organization={message.organization_id}'
         return {'id': row.pk, 'url': base + scope, 'content_type': row.asset.content_type,
+                'name': row.original_name or row.asset.original_name,
                 'preview_url': base + 'preview/' + scope if row.asset.preview else None}
 
-    return {'id': message.pk, 'receipt': (receipts or {}).get(message.pk), 'body': message.text, 'author': message.author_id,
+    source = message.reply_to
+    reply = None
+    if source and source.organization_id == message.organization_id:
+        reply = {'id': source.pk, 'author_name': source.author.get_full_name() or source.author.username,
+                 'body': source.text[:500] or 'Вложение'}
+    return {'id': message.pk, 'reply': reply, 'pinned': message.pinned, 'receipt': (receipts or {}).get(message.pk), 'body': message.text, 'author': message.author_id,
             'author_name': message.author.get_full_name() or message.author.username,
             'author_avatar_url': avatars.get(message.author_id),
             'created_at': message.created_at,
@@ -954,7 +960,7 @@ def _team_message_data(message, receipts, avatars):
 def team_chat(request):
     rows = _team_messages(request)
     if request.method == 'GET':
-        newest = list(rows.select_related('author').prefetch_related('photos__asset').order_by('-pk')[:200])
+        newest = list(rows.select_related('author', 'reply_to__author').prefetch_related('photos__asset').order_by('-pk')[:200])
         from .avatars import member_avatar_urls
         from .message_receipts import summaries
         company = org(request.user)
@@ -966,9 +972,23 @@ def team_chat(request):
     expected = request.data.get('expected_sender')
     if expected is not None and str(expected) != str(request.user.pk):
         raise PermissionDenied('Учётная запись изменилась. Войдите заново перед отправкой сообщения.')
-    photos = _photo_uploads(request)
+    if set(request.FILES) - {'photos', 'files'}:
+        raise ValidationError('Для вложений используйте поле files.')
+    photos = _photo_uploads(request) if 'files' not in request.FILES else []
+    files = request.FILES.getlist('files')
+    if 'photos' in request.FILES and files:
+        raise ValidationError('Используйте одно поле для вложений.')
+    if len(files) > MAX_MULTIPART_FILES or any(not 0 < f.size <= MAX_FILE_BYTES for f in files):
+        raise ValidationError(f'До 5 вложений размером до {MAX_FILE_MB} МБ каждое.')
     company = org(request.user)
-    body = _string(request.data, 'body', 4000, required=not photos)
+    body = _string(request.data, 'body', 4000, required=not (photos or files))
+    reply_id = request.data.get('reply_to')
+    reply = None
+    if reply_id is not None:
+        reply_id = IntegerField(min_value=1).run_validation(reply_id)
+        reply = rows.filter(pk=reply_id).first()
+        if reply is None:
+            raise ValidationError({'reply_to': 'Сообщение недоступно в выбранном чате.'})
     operation = request.data.get('operation_id')
     if operation is not None:
         try:
@@ -976,10 +996,13 @@ def team_chat(request):
         except (AttributeError, TypeError, ValueError):
             raise ValidationError({'operation_id': 'Некорректный идентификатор сообщения.'})
         hashes = []
-        for photo in photos:
-            hashes.append(hashlib.file_digest(photo, 'sha256').hexdigest())
-            photo.seek(0)
-        fingerprint = hashlib.sha256(json.dumps(['team_chat', body, hashes]).encode()).hexdigest()
+        for upload in photos + files:
+            hashes.append(hashlib.file_digest(upload, 'sha256').hexdigest())
+            upload.seek(0)
+        payload = ['team_chat', body, hashes]
+        if reply_id is not None or files:
+            payload.extend([reply_id, [upload.name for upload in files]])
+        fingerprint = hashlib.sha256(json.dumps(payload).encode()).hexdigest()
     with atomic_media():
         if operation is not None:
             # Use the same lock order as offline commissioning writes.
@@ -991,8 +1014,12 @@ def team_chat(request):
                 if receipt.payload_hash != fingerprint:
                     raise SyncConflict()
                 return Response(receipt.result)
-        message = rows.create(organization=company, author=request.user, text=body)
+        Organization.objects.select_for_update(no_key=True).get(pk=company.pk)
+        message = rows.create(organization=company, author=request.user, text=body, reply_to=reply)
         _save_photos(request.user, company, photos, message=message)
+        for upload in files:
+            asset = ingest(request.user, upload, organization=company, chat_files=True)
+            CommissioningPhoto.objects.create(message=message, asset=asset, original_name=upload_name(upload))
         from .notification_inbox import enqueue_commissioning_chat
         enqueue_commissioning_chat(message)
         audit(request.user, 'commissioning.chat.send', message.pk)
@@ -1010,7 +1037,7 @@ def team_chat(request):
 @permission_classes([MemberAccess])
 def team_message(request, message_id):
     message = get_object_or_404(
-        _team_messages(request).select_related('author').prefetch_related('photos__asset'),
+        _team_messages(request).select_related('author', 'reply_to__author').prefetch_related('photos__asset'),
         pk=message_id,
     )
     from .message_receipts import summaries
@@ -1018,6 +1045,56 @@ def team_message(request, message_id):
     receipts = summaries(message.organization_id, 'commissioning_team_chat', [message.pk]) if message.author_id == request.user.pk else {}
     avatars = member_avatar_urls(message.organization_id, [message.author_id], commissioning=True)
     return Response(_team_message_data(message, receipts, avatars), headers={'Cache-Control': 'private, no-store'})
+
+
+@api_view(['POST'])
+@permission_classes([MemberAccess])
+def team_chat_sync(request):
+    from .avatars import member_avatar_urls
+    from .chat_sync import sync_messages
+    from .message_receipts import summaries
+
+    rows = _team_messages(request)
+    company = org(request.user)
+
+    def render(page):
+        messages = list(page.select_related('author', 'reply_to__author').prefetch_related('photos__asset'))
+        receipts = summaries(company.pk, 'commissioning_team_chat', [m.pk for m in messages if m.author_id == request.user.pk])
+        avatars = member_avatar_urls(company.pk, {m.author_id for m in messages}, commissioning=True)
+        return [_team_message_data(message, receipts, avatars) for message in messages]
+
+    return sync_messages(rows, request.data, render, company_id=company.pk, user_id=request.user.pk, commissioning=True)
+
+
+@api_view(['GET'])
+@permission_classes([MemberAccess])
+def team_pinned(request):
+    message = _team_messages(request).filter(pinned=True).select_related(
+        'author', 'reply_to__author',
+    ).prefetch_related('photos__asset').first()
+    return Response({'message': _team_message_data(message, {}, {}) if message else None},
+                    headers={'Cache-Control': 'private, no-store'})
+
+
+@api_view(['POST'])
+@permission_classes([MemberAccess])
+@throttle_classes([ChatThrottle])
+@transaction.atomic
+def pin_team_message(request, message_id):
+    rows = _team_messages(request)
+    if not admin_user(request.user):
+        raise PermissionDenied('Закреплять сообщения может только администратор.')
+    enabled = request.data.get('pinned')
+    if type(enabled) is not bool:
+        raise ValidationError({'pinned': 'Укажите true или false.'})
+    Organization.objects.select_for_update().get(pk=org(request.user).pk)
+    message = get_object_or_404(rows, pk=message_id)
+    if enabled:
+        rows.filter(pinned=True).exclude(pk=message.pk).update(pinned=False)
+    message.pinned = enabled
+    message.save(update_fields=['pinned'])
+    audit(request.user, 'commissioning.chat.pin' if enabled else 'commissioning.chat.unpin', message.pk)
+    return Response({'id': message.pk, 'pinned': enabled})
 
 
 @api_view(['GET'])
@@ -1029,7 +1106,7 @@ def team_photo(request, message_id, photo_id, preview=False):
             asset__organization=org(request.user), asset__state='READY',
         ), pk=photo_id,
     )
-    return _serve_photo(request, photo.asset, preview)
+    return _serve_photo(request, photo.asset, preview, download_name=photo.original_name)
 
 
 @api_view(['POST'])

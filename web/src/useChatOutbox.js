@@ -34,7 +34,7 @@ export default function useChatOutbox(user,commissioning=false) {
         if(first.files.length){
           const form=new FormData();
           for(const [name,value] of Object.entries(body))form.append(name,value);
-          for(const file of first.files)form.append(commissioning?'photos':'files',file);
+          for(const file of first.files)form.append('files',file);
           body=form;
         }
         await api(commissioning?'commissioning/chat/':'chat/',{method:'POST',body,organization:user.organization_id,signal:controller.signal});

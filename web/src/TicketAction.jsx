@@ -20,7 +20,7 @@ export default function TicketAction({action,onClose,busy,error,values,set,files
    {isRepair&&(
     canSelectRepairAssignee
       ? <Field label="Исполнитель"><select value={values.repairAssignee} onChange={e=>set('repairAssignee',e.target.value)}>
-          <option value="">{ticket.assigned_to?'Оставить текущего исполнителя':'Без назначения'}</option>
+          <option value="">{ticket.assigned_to?(ticket.technician_name?'Оставить: '+ticket.technician_name:'Оставить текущего исполнителя'):'Без назначения'}</option>
           {eligible.map(person=><option key={person.id} value={person.id}>{person.full_name}{person.id===pinned?.id?' · закреплённый механик':''}</option>)}
         </select></Field>
       : <p className="ticket-action-assignee">Исполнитель <b>{ticket.technician_name||'не назначен'}</b></p>

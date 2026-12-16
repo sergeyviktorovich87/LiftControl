@@ -63,17 +63,17 @@ async function handlePush(data){
  if(!Number.isSafeInteger(company)||company<1||!Number.isSafeInteger(id)||id<1)return;
  if(data.target==='planning'||data.target==='inbox'){
   const inbox=Number(data.inbox_id);if(!Number.isSafeInteger(inbox)||inbox<1)return;
-  let title='Рабочая панель',body='Новое уведомление. Откройте приложение для просмотра.',url=`/?organization=${company}#notifications`;
+  let title='Рабочая панель',body='Новое уведомление. Откройте приложение для просмотра.',url=`/?organization=${company}#notifications`,urgent=false;
   try{const response=await privateFetch(`/api/${data.target==='planning'?'planning/notifications':'push/inbox'}/${inbox}/?organization=${company}`);
    if(response.status===404)return;
    // Expired browser sessions can also return 403. Keep the notification
    // generic on 401/403: never disclose the encrypted business body here.
-   if(response.ok){const item=await response.json();if(item.read||item.id!==inbox||!safeURL(item.url)||Number(new URL(item.url,self.location.origin).searchParams.get('organization'))!==company)return;url=item.url;
+   if(response.ok){const item=await response.json();if(item.read||item.id!==inbox||!safeURL(item.url)||Number(new URL(item.url,self.location.origin).searchParams.get('organization'))!==company)return;url=item.url;urgent=item.urgent===true;
     const heading=compact(item.title)||title,preview=compact(item.body);
     title=preview?heading+' · '+preview:heading;
     body=[preview,compact(item.organization_name)].filter(Boolean).join(' · ')||body;}
   }catch{}
-  await display(`org-${company}-${data.target}-${inbox}`,id,data,title,body,url,false);return;
+  await display(`org-${company}-${data.target}-${inbox}`,id,data,title,body,url,urgent);return;
  }
  const url=ticketURL(data);if(!url)return;
  const personal=data.target==='task',objectId=Number(personal?data.task_id:data.ticket_id),tag=`org-${company}-${personal?'task':'ticket'}-${objectId}`;

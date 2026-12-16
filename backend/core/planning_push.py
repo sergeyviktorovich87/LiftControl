@@ -3,6 +3,7 @@ import os
 from datetime import timedelta
 from django.db import transaction
 from django.db.models import Q
+from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework.decorators import api_view,permission_classes
@@ -62,7 +63,10 @@ def content(request,pk):
 @permission_classes([MemberAccess])
 def inbox_content(request,pk):
     item=get_object_or_404(_visible_inbox(request.user,org(request.user)),pk=pk)
-    return Response({'id':item.pk,'title':item.title,'body':inbox_text(item),'organization_name':item.organization.name,'url':target(item),'read':bool(item.read_at)},headers={'Cache-Control':'private, no-store'})
+    handover_alarm = item.event_type == 'ticket' and item.kind == 'duty_handover_blocked' and item.is_entrapment
+    if handover_alarm and not allowed(item, timezone.now()):
+        raise Http404
+    return Response({'id':item.pk,'title':item.title,'body':inbox_text(item),'organization_name':item.organization.name,'url':target(item),'read':bool(item.read_at),'urgent':handover_alarm},headers={'Cache-Control':'private, no-store'})
 
 def deliver(row,config):
     item=row.notification;sub=row.subscription;user=sub.user;user._organization_id=item.organization_id;now=timezone.now()

@@ -54,12 +54,25 @@ def atomic_media():
         _written.reset(token)
 
 
-def ingest(user, upload, *, video=True, organization=None, created_at=None, validate=True):
+CHAT_FILE_EXTENSIONS = {
+    '.pdf', '.doc', '.docx', '.odt', '.rtf', '.xls', '.xlsx', '.ods', '.csv', '.txt',
+    '.ppt', '.pptx', '.odp', '.zip', '.rar', '.7z', '.gz', '.dwg', '.dxf',
+    '.mp3', '.m4a', '.ogg', '.wav', '.opus',
+}
+
+
+def upload_name(upload):
+    return re.sub(r'[\x00-\x1f\x7f]', '', PurePath(str(upload.name).replace('\\','/')).name)[:180] or 'media'
+
+
+def ingest(user, upload, *, video=True, organization=None, created_at=None, validate=True, chat_files=False):
     if _written.get() is None:
         raise RuntimeError('Use atomic_media for filesystem compensation')
     organization = organization or org(user)
-    name = re.sub(r'[\x00-\x1f\x7f]', '', PurePath(str(upload.name).replace('\\','/')).name)[:180] or 'media'
-    if validate:
+    name = upload_name(upload)
+    if chat_files and PurePath(name).suffix.lower() in CHAT_FILE_EXTENSIONS:
+        mime = 'application/octet-stream'
+    elif validate:
         _, mime = normalize(upload, video=video)
     else:
         mime = getattr(upload, 'content_type', 'image/jpeg')
@@ -67,7 +80,7 @@ def ingest(user, upload, *, video=True, organization=None, created_at=None, vali
     if not 0 < upload.size <= MAX_FILE_BYTES:
         raise ValidationError(f'Файл пуст или превышает {MAX_FILE_MB} МБ.')
     preview, captured = None, None
-    if not mime.startswith('video/'):
+    if mime.startswith('image/'):
         with Image.open(upload) as image:
             mime = {'JPEG':'image/jpeg','PNG':'image/png','WEBP':'image/webp'}[image.format]
             try:
@@ -80,7 +93,7 @@ def ingest(user, upload, *, video=True, organization=None, created_at=None, vali
             picture.thumbnail((480,480))
             buffer = io.BytesIO(); picture.save(buffer,format='WEBP',quality=75)
             preview = buffer.getvalue()
-    elif shutil.which('ffmpeg'):
+    elif mime.startswith('video/') and shutil.which('ffmpeg'):
         # One bounded frame; the original remains untouched and playable with
         # authenticated range requests. Failure does not discard the video.
         with video_path(upload, '.webm' if mime == 'video/webm' else '.mp4') as path:
@@ -103,7 +116,7 @@ def ingest(user, upload, *, video=True, organization=None, created_at=None, vali
         return asset
     asset = MediaAsset(organization=organization,uploaded_by=user,original_name=name,
         content_type=mime,size=upload.size,sha256=digest,captured_at=captured,created_at=created_at or timezone.now())
-    extension = {'image/jpeg':'jpg','image/png':'png','image/webp':'webp','video/mp4':'mp4','video/quicktime':'mov','video/webm':'webm'}[mime]
+    extension = {'image/jpeg':'jpg','image/png':'png','image/webp':'webp','video/mp4':'mp4','video/quicktime':'mov','video/webm':'webm','application/octet-stream':'bin'}[mime]
     asset.file.save('original.'+extension,upload,save=False)
     _written.get().append(asset.file.name)
     if preview:

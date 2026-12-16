@@ -20,14 +20,35 @@ const openStates=new Set(['NEW','IN_PROGRESS','STOPPED','LONG_REPAIR']);
 export default function TicketWorkflow(props){return props.item?.id?<TicketDetail {...props}/>:<TicketCreate {...props}/>;}
 function TicketDetail({item,data,user,onClose,onSaved,onOpenLift,onDiscuss}){
  const [ticket,setTicket]=useState(item),[history,setHistory]=useState({events:[],comments:[]}),[media,setMedia]=useState({results:[],count:0,next:null});
- const [busy,setBusy]=useState(false),[error,setError]=useState(''),[info,setInfo]=useState(''),[mediaError,setMediaError]=useState(''),[action,setAction]=useState(null),[menu,setMenu]=useState(false),[note,setNote]=useState(''),[files,setFiles]=useState([]);
+ const [busy,setBusy]=useState(false),[error,setError]=useState(''),[info,setInfo]=useState(''),[mediaError,setMediaError]=useState(''),[refreshError,setRefreshError]=useState(false),[mediaBusy,setMediaBusy]=useState(false),[action,setAction]=useState(null),[menu,setMenu]=useState(false),[note,setNote]=useState(''),[files,setFiles]=useState([]);
  const [values,setValues]=useState({repair:'',reason:'',stopReason:'',delayReason:'',expectedDate:'',assigned:item.assigned_to||'',assignReason:'',elevator:'',priority:item.priority||'NORMAL',typeReason:'',remaining:'',peopleReleased:false});
- const working=useRef(false),uploads=useRef(new Map()),sequence=useRef(0),mounted=useRef(true);
+ const working=useRef(false),uploads=useRef(new Map()),sequence=useRef(0),mounted=useRef(true),mediaPending=useRef(null),mediaPages=useRef(1);
  const request=useCallback((path,options={})=>api(path,{...options,organization:user.organization_id}),[user.organization_id]);
  const date=value=>value?new Date(value).toLocaleString('ru-RU',{timeZone:user.timezone,dateStyle:'short',timeStyle:'short'}):'—';
  const set=(key,value)=>setValues(old=>({...old,[key]:value}));
- const loadMedia=useCallback(async(signal,more=false,offset=null)=>{
-  try{const result=await request(`media/?ticket=${item.id}${more?'&offset='+offset:''}`,{signal});if(!mounted.current||signal?.aborted)return;setMedia(old=>({...result,results:more?[...new Map([...old.results,...(result.results||[])].map(row=>[String(row.id),row])).values()]:(result.results||[]),count:result.count||0,next:result.next??null}));setMediaError('');}catch(e){if(!signal?.aborted&&mounted.current)setMediaError('Не удалось загрузить медиатеку. '+e.message);}
+ const loadMedia=useCallback((signal,more=false)=>{
+  if(mediaPending.current)return mediaPending.current;
+  const pages=mediaPages.current+(more?1:0);
+  setMediaBusy(true);
+  const pending=(async()=>{
+   try{
+    let result,offset=null;
+    const rows=new Map();
+    for(let page=0;page<pages;page++){
+     result=await request(`media/?ticket=${item.id}${offset===null?'':'&offset='+offset}`,{signal});
+     for(const row of result.results||[])rows.set(String(row.id),row);
+     offset=result.next??null;
+     if(offset===null)break;
+    }
+    if(!mounted.current||signal?.aborted)return;
+    mediaPages.current=pages;
+    setMedia({results:[...rows.values()],count:result.count||0,next:offset,loaded:true});
+    setMediaError('');
+   }catch(e){if(!signal?.aborted&&mounted.current)setMediaError('Не удалось загрузить медиатеку. '+e.message);}
+  })();
+  mediaPending.current=pending;
+  pending.finally(()=>{mediaPending.current=null;if(mounted.current)setMediaBusy(false);});
+  return pending;
  },[request,item.id]);
  const refresh=useCallback(async signal=>{
   const id=++sequence.current;
@@ -48,13 +69,29 @@ function TicketDetail({item,data,user,onClose,onSaved,onOpenLift,onDiscuss}){
  const pinned=eligible.find(t=>t.id===firstAssignee&&liftAssignees.every(id=>id===firstAssignee));
  const close=()=>{if(!working.current)onClose();};
  const openAction=kind=>{if(working.current||!permissions[kind])return;setMenu(false);setError('');if(kind==='cancel')set('falseAlarm',false);if(kind==='markRepair'||kind==='repair'){
-  const current=eligible.find(t=>t.id===ticket.assigned_to);
-  setValues(old=>({...old,repairAssignee:pinned?.id||current?.id||'',markRepairReason:'',remaining:'',peopleReleased:false}));
+  setValues(old=>({...old,repairAssignee:ticket.assigned_to?'':pinned?.id||'',markRepairReason:'',remaining:'',peopleReleased:false}));
  }if(kind==='correct'){const correction=correctionForm(ticket,data);setValues(old=>({...old,correction,correctionInitial:correction,correctionReason:'',correctionStamp:ticket.updated_at,peopleReleased:false}));}if(kind==='result')setValues(old=>({...old,peopleReleased:false}));if(kind==='type')setValues(old=>({...old,priority:ticket.priority,typeReason:'',remaining:'',peopleReleased:false}));setAction(kind);};
+ const reloadCard=async()=>{
+  try{await refresh();if(mediaPending.current)await mediaPending.current;await loadMedia();await onSaved();setRefreshError(false);}
+  catch(e){record('ticket_refresh','detail',e.status||'error');if(mounted.current)setRefreshError(true);}
+ };
  const run=async(fn,{closeAction=false}={})=>{
-  if(working.current)return;working.current=true;setBusy(true);setError('');setInfo('');
-  try{const message=await fn();await refresh();await loadMedia();await onSaved();if(closeAction)setAction(null);if(message)setInfo(message);record('ticket_action',action||'transition','ok');}
-  catch(e){record('ticket_action',action||'transition',e.status||'error');setError(e.message||'Не удалось сохранить. Введённые данные остались в форме.');await refresh().catch(()=>{});await loadMedia();}
+  if(working.current)return;
+  working.current=true;setBusy(true);setError('');setInfo('');setRefreshError(false);
+  try{
+   let message;
+   try{message=await fn();}
+   catch(e){record('ticket_action',action||'transition',e.status||'error');setError(e.message||'Не удалось сохранить. Введённые данные остались в форме.');return;}
+   if(closeAction)setAction(null);
+   if(message)setInfo(message);
+   record('ticket_action',action||'transition','ok');
+   await reloadCard();
+  }finally{working.current=false;if(mounted.current)setBusy(false);}
+ };
+ const retryCard=async()=>{
+  if(working.current)return;
+  working.current=true;setBusy(true);
+  try{await reloadCard();}
   finally{working.current=false;if(mounted.current)setBusy(false);}
  };
  const addFiles=async selected=>{
@@ -78,7 +115,7 @@ function TicketDetail({item,data,user,onClose,onSaved,onOpenLift,onDiscuss}){
  const transition=async route=>run(async()=>{await request(`tickets/${ticket.id}/${route}/`,{method:'POST'});return route==='accept'?'Заявка принята вами в работу.':route==='resume'?'Ремонт продолжен.':'Застревание подтверждено.';});
  const primary=ticket.can_acknowledge_entrapment&&!ticket.entrapment_acknowledged?['Подтвердить застревание',()=>transition('acknowledge-entrapment')]:ticket.can_accept?['Принять заявку',()=>transition('accept')]:ticket.can_resume?['Продолжить ремонт',()=>transition('resume')]:ticket.can_complete?['Добавить результат',()=>openAction('result')]:null;
  const lift=data.elevators.find(l=>l.id===ticket.elevator),location=[lift?entranceLabel(lift):ticket.entrance_hint?'Подъезд '+ticket.entrance_hint:null,ticket.elevator?'Зав. № '+(ticket.elevator_factory_number||ticket.elevator_label||ticket.elevator):ticket.building||ticket.address?'Лифт не уточнён':null,ticket.second_elevator&&(ticket.second_elevator_label||'Лифт №'+ticket.second_elevator),...(ticket.extra_elevators||[]).map((id,i)=>ticket.extra_elevator_labels?.[i]||'Лифт №'+id),ticket.floor_hint?'Этаж '+ticket.floor_hint:null].filter(Boolean).join(' · ');
- const assets=new Set(media.results.map(m=>String(m.id))),legacy=(ticket.photos||[]).filter(p=>!p.asset_id||!assets.has(String(p.asset_id))),gallery=[...media.results,...legacy.map(p=>({id:'legacy-'+p.id,url:p.url,preview_url:p.url,content_type:'image/jpeg',name:'Фото заявки '+p.id}))];
+ const legacy=(ticket.photos||[]).filter(p=>!p.asset_id||!media.loaded),gallery=[...media.results,...legacy.map(p=>({id:'legacy-'+p.id,url:p.url,preview_url:p.url,content_type:'image/jpeg',name:'Фото заявки '+p.id}))];
  const timeline=[...history.events.filter(e=>!['commented','photo_added'].includes(e.action)).map(e=>({...e,key:'event-'+e.id,type:'event'})),...history.comments.map(c=>({...c,key:'comment-'+c.id,type:'comment'}))].sort((a,b)=>+new Date(b.created_at)-+new Date(a.created_at)||b.key.localeCompare(a.key));
  const assignee=ticket.technician_name||data.technicians.find(t=>t.id===ticket.assigned_to)?.full_name;
  const released=history.events.filter(e=>e.action==='type_changed'&&e.before==='ENTRAPMENT'&&e.after!=='ENTRAPMENT').sort((a,b)=>+new Date(b.created_at)-+new Date(a.created_at))[0];
@@ -91,7 +128,7 @@ function TicketDetail({item,data,user,onClose,onSaved,onOpenLift,onDiscuss}){
    {ticket.priority==='ENTRAPMENT'&&openStates.has(ticket.status)&&<p className="ticket-alert"><TriangleAlert size={18}/>{ticket.entrapment_acknowledged?'Застревание подтверждено дежурным.':'Застревание: люди в кабине.'}{!ticket.assigned_to&&' Исполнитель не назначен. Назначьте механика.'}</p>}
    {openStates.has(ticket.status)&&(permissions.repair||permissions.markRepair||ticket.can_complete&&user.on_duty)&&<section className="ticket-field-actions" aria-label="Действия на месте">{permissions.markRepair&&<button type="button" disabled={busy} onClick={()=>openAction('markRepair')}><Wrench size={19}/>Передать в ремонт</button>}{permissions.repair&&<button type="button" className="primary" disabled={busy} onClick={()=>openAction('repair')}><Wrench size={19}/>Перевести в ремонт</button>}{ticket.can_complete&&<button type="button" className={permissions.repair?'':'primary'} disabled={busy} onClick={()=>openAction('result')}><CheckCircle2 size={19}/>Завершить заявку</button>}{permissions.repair&&<p>После освобождения людей: продолжите ремонт или завершите выполненную работу.</p>}</section>}
    {ticket.priority!=='ENTRAPMENT'&&released&&<p className="ticket-release-note"><CheckCircle2 size={18}/><span><b>Люди освобождены</b><small>Тип изменён на «{priorityNames[ticket.priority]||ticket.priority}» · {date(released.created_at)}</small></span></p>}
-   {info&&<p className="ticket-detail-notice" role="status">{info}</p>}{error&&!action&&<p role="alert" className="error">{error}</p>}
+   {refreshError?<p className="ticket-detail-notice" role="status">Сохранено, не удалось обновить карточку <button onClick={retryCard} disabled={busy}>Повторить загрузку карточки</button></p>:info&&<p className="ticket-detail-notice" role="status">{info}</p>}{error&&!action&&<p role="alert" className="error">{error}</p>}
    <div className="ticket-detail-columns"><div className="ticket-detail-main">
     <section className="ticket-detail-section"><h2>{ticket.title}</h2><p className="ticket-description">{ticket.description||'Описание не указано.'}</p><small>Создана {date(ticket.created_at)} · {ticket.created_by_name||'Ранее созданная заявка'}</small>
      <MessageReceipt user={user} target="ticket" id={ticket.id} own={false}>{ticket.delivery&&<p className="ticket-delivery">{{pending:'Ожидает подтверждения доставки',no_recipient:'Исполнитель не назначен',received:'✓✓ Доставлено на устройство',read:'✓✓ Прочитано механиком',unconfirmed:'Нет подтверждения доставки'}[ticket.delivery.state]}{(ticket.delivery.read_at||ticket.delivery.received_at)&&' · '+date(ticket.delivery.read_at||ticket.delivery.received_at)}</p>}<DeliveryDetails target="ticket" id={ticket.id} user={user}/></MessageReceipt>
@@ -103,7 +140,7 @@ function TicketDetail({item,data,user,onClose,onSaved,onOpenLift,onDiscuss}){
     {ticket.status==='LONG_REPAIR'&&<section className="ticket-detail-section"><h2>Длительный ремонт</h2><p className="ticket-description">{ticket.long_repair_reason}</p>{ticket.expected_repair_date&&<small>Ожидаемая дата: {ticket.expected_repair_date.split('-').reverse().join('.')}</small>}</section>}
     {ticket.cancellation_reason&&<section className="ticket-detail-section"><h2>Причина отмены</h2><p className="ticket-description">{ticket.cancellation_reason}</p></section>}
     <section className="ticket-detail-section"><header className="ticket-section-heading"><h2>Фото и видео · {Math.max(media.count,gallery.length)}</h2>{canUpload&&<button disabled={busy} onClick={()=>openAction('attachments')}><Camera size={16}/>Добавить фото</button>}</header>
-     <div className="ticket-gallery">{gallery.map(asset=><a key={asset.id} href={asset.url} target="_blank" rel="noreferrer" title={asset.name}>{asset.preview_url||asset.content_type?.startsWith('image/')?<img src={asset.preview_url||asset.url} alt={asset.name||'Фото заявки'} loading="lazy"/>:<Play size={30}/ >}{asset.content_type?.startsWith('video/')&&<span className="ticket-play"><Play size={18}/></span>}</a>)}</div>{!gallery.length&&!mediaError&&<p className="ticket-empty">Вложений пока нет.</p>}{mediaError&&<p className="ticket-empty">{mediaError}<button onClick={()=>loadMedia()}>Повторить загрузку</button></p>}{media.next!==null&&<button onClick={()=>loadMedia(undefined,true,media.next)}>Показать ещё</button>}
+     <div className="ticket-gallery">{gallery.map(asset=><a key={asset.id} href={asset.url} target="_blank" rel="noreferrer" title={asset.name}>{asset.preview_url||asset.content_type?.startsWith('image/')?<img src={asset.preview_url||asset.url} alt={asset.name||'Фото заявки'} loading="lazy"/>:<Play size={30}/ >}{asset.content_type?.startsWith('video/')&&<span className="ticket-play"><Play size={18}/></span>}</a>)}</div>{!gallery.length&&!mediaError&&<p className="ticket-empty">Вложений пока нет.</p>}{mediaError&&<p className="ticket-empty">{mediaError}<button onClick={()=>loadMedia()}>Повторить загрузку</button></p>}{media.next!==null&&<button disabled={mediaBusy} onClick={()=>loadMedia(undefined,true)}>Показать ещё</button>}
     </section>
     <section className="ticket-detail-section"><h2>История заявки</h2><div className="ticket-timeline">{timeline.map(row=><article className={'ticket-timeline-row '+(row.type==='comment'?'is-comment':'')} key={row.key}><time dateTime={row.created_at}>{date(row.created_at)}</time><span className="ticket-timeline-dot"/><div>{row.type==='comment'?<MessageReceipt user={user} target="ticket_comment" id={row.id} own={row.author_id===user.id} receipt={row.receipt}><b>{row.kind==='RESULT'?'Результат ремонта · ':''}{row.author}</b><p>{row.body}</p></MessageReceipt>:<MessageReceipt user={user} target="ticket_event" id={row.id} own={false}><b>{eventNames[row.action]||row.action}</b><small>{row.actor||'Система'}</small>{row.action==='type_changed'&&<p>{priorityNames[row.before]||row.before} → {priorityNames[row.after]||row.after}</p>}{row.reason&&<p>{row.reason}</p>}</MessageReceipt>}</div></article>)}</div>{!timeline.length&&<p className="ticket-empty">Записей пока нет.</p>}
      {canComment&&<form className="ticket-comment" onSubmit={e=>{e.preventDefault();sendComment();}}>{canUpload&&<button type="button" aria-label="Прикрепить к заявке" disabled={busy} onClick={()=>openAction('attachments')}><Paperclip size={18}/></button>}<textarea aria-label="Добавить комментарий" placeholder="Добавить комментарий…" maxLength={4000} rows={2} value={note} disabled={busy} onChange={e=>setNote(e.target.value)}/><button aria-label="Отправить комментарий" disabled={busy||!note.trim()}><Send size={18}/></button></form>}

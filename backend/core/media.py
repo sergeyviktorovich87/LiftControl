@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from django.conf import settings
 from django.core.files.base import ContentFile
 from django.http import FileResponse, HttpResponse, StreamingHttpResponse
+from django.utils.http import content_disposition_header
 from PIL import Image, ImageOps, UnidentifiedImageError
 from rest_framework.exceptions import ValidationError
 
@@ -82,13 +83,21 @@ def attachment_data(row, parent, target):
     return {'id':row.pk, 'content_type':row.content_type, 'size':row.size,
             'url':f'/api/{target}/{parent}/attachments/{row.pk}/?organization={row.organization_id}',
             'created_at':row.created_at,'asset_id':str(row.asset_id) if row.asset_id else None,
-            'name':row.asset.original_name if row.asset_id else '',
+            'name':getattr(row, 'original_name', '') or (row.asset.original_name if row.asset_id else ''),
             'preview_url':f'/api/media/{row.asset_id}/preview/?organization={row.organization_id}' if row.asset_id and row.asset.preview else None}
 
 
-def serve(row, request):
+def serve(row, request, *, download_name=None):
+    download_name = download_name or getattr(row, 'original_name', '')
     if getattr(row,'asset_id',None):
         row = row.asset
+    if row.content_type == 'application/octet-stream':
+        response = FileResponse(row.file.open('rb'), content_type='application/octet-stream')
+        response['Content-Disposition'] = content_disposition_header(True, download_name or getattr(row, 'original_name', 'Файл'))
+        response['X-Content-Type-Options'] = 'nosniff'
+        response['Content-Security-Policy'] = "default-src 'none'; sandbox"
+        response['Cache-Control'] = 'private, no-store'
+        return response
     size = row.size
     ranged = request.headers.get('Range')
     if ranged:

@@ -59,19 +59,102 @@ export default function ChatMedia({user,data,initialReference,onReferenceChange,
 
  const selectedMessage=()=>messageId.current;
  const changeReference=value=>{setReference(value);onReferenceChange?.(value);};
- const refresh=useCallback(async()=>{try{
-  let rows=await api(route);const selected=selectedMessage();
-  if(/^[1-9][0-9]*$/.test(selected||'')&&!rows.some(r=>r.id===Number(selected)))rows=[await api(route+selected+'/'),...rows];
-  const incoming=rows.filter(r=>r.id>previousMax.current&&r.author!==user.id).length;
-  if(loaded.current&&!atBottom.current&&incoming)setBelow(n=>n+incoming);
-  previousMax.current=Math.max(0,...rows.map(r=>r.id));setMessages(rows);setError('');
-  if(!commissioning&&!PREVIEW&&user.chat_design_api)setPinned((await api('chat/pinned/')).message);
-  if(!PREVIEW&&user.message_receipts_api&&rows.length)await api('notifications/receipts/',{method:'POST',body:{target:commissioning?'commissioning_chat':'chat',ids:rows.slice(-200).map(r=>r.id)}});
- }catch(e){if(e.status===403){setMessages([]);setPinned(null);}setError(e.message);}},[route,user.id,user.chat_design_api]);
+ const [hasOlder,setHasOlder]=useState(false),historyScroll=useRef(null);
+ useLayoutEffect(()=>{const pos=historyScroll.current,node=viewport.current;if(pos&&node){node.scrollTop=pos.top+node.scrollHeight-pos.height;historyScroll.current=null;}},[messages]);
+ const messagesRef=useRef(messages);messagesRef.current=messages;
+ const syncCursor=useRef(null),oldest=useRef(0),syncing=useRef(false);
+ const confirmed=useRef(new Set()),pendingReceipts=useRef(new Set()),confirming=useRef(false);
+ const syncEnabled=!PREVIEW&&user.chat_sync_api===1;
+ const acknowledge=async rows=>{
+  if(PREVIEW||!user.message_receipts_api)return;
+  for(const row of rows)if(!confirmed.current.has(row.id))pendingReceipts.current.add(row.id);
+  if(confirming.current)return;
+  confirming.current=true;
+  try{while(pendingReceipts.current.size){
+   const ids=[...pendingReceipts.current].slice(0,200);
+   await api('notifications/receipts/',{method:'POST',organization:user.organization_id,
+    body:{target:commissioning?'commissioning_chat':'chat',ids}});
+   for(const id of ids){confirmed.current.add(id);pendingReceipts.current.delete(id);}
+  }}finally{confirming.current=false;}
+ };
+ const refresh=useCallback(async({older=false}={})=>{
+  if(syncing.current)return;
+  syncing.current=true;
+  const options={organization:user.organization_id};
+  try{
+   const selected=selectedMessage();
+   let arrivals=[];
+   if(syncEnabled){
+    const changes=new Map(),deleted=new Set();
+    const sync=async body=>{
+     const result=await api(route+'sync/',{...options,method:'POST',body});
+     for(const id of result.deleted)deleted.add(id);
+     for(const row of result.messages)changes.set(row.id,row);
+     return result;
+    };
+    if(older){
+     if(!oldest.current)return;
+     const page=await sync({before:oldest.current});
+     if(page.oldest)oldest.current=page.oldest;
+     setHasOlder(page.more);
+     const node=viewport.current;
+     if(node){historyScroll.current={top:node.scrollTop,height:node.scrollHeight};atBottom.current=false;}
+    }else{
+     const loadedRows=messagesRef.current;
+     const known=Object.fromEntries(loadedRows.slice(0,200).map(row=>[row.id,row.sync_version||'']));
+     let page=await sync(syncCursor.current===null?{head:true,known}:{after:syncCursor.current,known});
+     setPinned(page.pinned);
+     if(syncCursor.current===null){
+      oldest.current=page.oldest;
+      setHasOlder(page.more);
+     }else{
+      while(page.more)page=await sync({after:page.cursor});
+      if(!oldest.current&&changes.size)oldest.current=Math.min(...changes.keys());
+     }
+     for(let i=200;i<loadedRows.length;i+=200){
+      await sync({known:Object.fromEntries(loadedRows.slice(i,i+200).map(row=>[row.id,row.sync_version||'']))});
+     }
+     syncCursor.current=page.cursor;
+    }
+    const selectedId=/^[1-9][0-9]*$/.test(selected||'')?Number(selected):null;
+    if(selectedId&&!deleted.has(selectedId)&&!changes.has(selectedId)&&!messagesRef.current.some(row=>row.id===selectedId)){
+     try{const row=await api(route+selectedId+'/',options);changes.set(row.id,row);}
+     catch(error){if(error.status!==404)throw error;messageId.current=null;}
+    }
+    setMessages(rows=>{
+     const next=new Map(rows.filter(row=>!deleted.has(row.id)).map(row=>[row.id,row]));
+     for(const row of changes.values())if(!deleted.has(row.id))next.set(row.id,row);
+     return [...next.values()].sort((a,b)=>a.id-b.id);
+    });
+    arrivals=[...changes.values()].filter(row=>!deleted.has(row.id));
+   }else{
+    let rows=await api(route,options);
+    if(/^[1-9][0-9]*$/.test(selected||'')&&!rows.some(row=>row.id===Number(selected)))rows=[await api(route+selected+'/',options),...rows];
+    setMessages(rows);arrivals=rows;
+    if(!PREVIEW&&user.chat_design_api)setPinned((await api(route+'pinned/',options)).message);
+   }
+   if(!older){
+    const incoming=arrivals.filter(row=>row.id>previousMax.current&&row.author!==user.id).length;
+    if(loaded.current&&!atBottom.current&&incoming)setBelow(n=>n+incoming);
+    previousMax.current=Math.max(previousMax.current,...arrivals.map(row=>row.id));
+   }
+   setError('');
+   try{await acknowledge(arrivals);}catch(e){record('chat_receipts',route,e.status||'network');}
+  }catch(e){if(e.status===403){setMessages([]);setPinned(null);syncCursor.current=null;}setError(e.message);}
+  finally{syncing.current=false;}
+ },[route,user.id,user.organization_id,user.chat_design_api,user.message_receipts_api,syncEnabled]);
  useEffect(()=>{if(initialMessage)onMessageOpened?.();},[]);
- useEffect(()=>{refresh();const timer=setInterval(()=>{if(!document.hidden)refresh();},5000);return()=>clearInterval(timer);},[refresh,outbox?.revision]);
+ useEffect(()=>{
+  refresh();
+  const timer=setInterval(()=>{if(!document.hidden)refresh();},5000);
+  const reconnect=()=>refresh();
+  const visible=()=>{if(!document.hidden)refresh();};
+  window.addEventListener('online',reconnect);
+  document.addEventListener('visibilitychange',visible);
+  return()=>{clearInterval(timer);window.removeEventListener('online',reconnect);document.removeEventListener('visibilitychange',visible);};
+ },[refresh,outbox?.revision]);
  const scrollBottom=()=>{messageId.current=null;atBottom.current=true;setBelow(0);end.current?.scrollIntoView({block:'nearest'});};
- const openMessage=async id=>{try{if(!messages.some(m=>m.id===id)){const row=await api(route+id+'/');setMessages(rows=>[row,...rows]);}messageId.current=id;focused.current=false;atBottom.current=false;requestAnimationFrame(()=>document.getElementById('chat-message-'+id)?.scrollIntoView({block:'center',behavior:'smooth'}));}catch(e){setError(e.message);}};
+ const openMessage=async id=>{try{if(!messages.some(m=>m.id===id)){const row=await api(route+id+'/',{organization:user.organization_id});setMessages(rows=>[row,...rows]);await acknowledge([row]).catch(()=>{});}messageId.current=id;focused.current=false;atBottom.current=false;requestAnimationFrame(()=>document.getElementById('chat-message-'+id)?.scrollIntoView({block:'center',behavior:'smooth'}));}catch(e){setError(e.message);}};
  useEffect(()=>{const selected=selectedMessage();if(!messages.length)return;if(selected&&!focused.current){document.getElementById('chat-message-'+selected)?.scrollIntoView({block:'center'});focused.current=true;atBottom.current=false;}else if(!loaded.current||atBottom.current)end.current?.scrollIntoView({block:'nearest'});loaded.current=true;},[messages.length]);
  useEffect(()=>{
   const through=messages.reduce((last,row)=>Math.max(last,row.id),0);
@@ -81,7 +164,7 @@ export default function ChatMedia({user,data,initialReference,onReferenceChange,
  const choose=async e=>{const selected=[...e.target.files];operationId.current=null;e.target.value='';if(selected.some(file=>file.size>MAX_FILE_BYTES)){setError('Размер файла должен быть до 100 МБ.');return;}if(selected.length+files.length>MAX_MULTIPART_FILES){setError('До 5 вложений на сообщение.');return;}setBusy(true);setError('');try{const prepared=await prepareImages(selected);setFiles(prev=>[...prev,...prepared]);}catch(e){setError(e.message);}finally{setBusy(false);}};
  const send=async e=>{e?.preventDefault();if(busy||!body.trim()&&!files.length&&!reference)return;setBusy(true);setError('');try{
   const operation=commissioning?(operationId.current??=globalThis.crypto?.randomUUID?.()):null;
-  let payload={body:body.trim()};if(operation)payload.operation_id=operation;if(reply&&!commissioning)payload.reply_to=reply.id;if(reference)payload[referenceField[reference.kind]]=reference.code??reference.id;
+  let payload={body:body.trim()};if(operation)payload.operation_id=operation;if(reply)payload.reply_to=reply.id;if(reference)payload[referenceField[reference.kind]]=reference.code??reference.id;
   if(outbox&&!PREVIEW){
     outbox.add(payload,files);
     drafts.delete(draftKey);
@@ -89,10 +172,10 @@ export default function ChatMedia({user,data,initialReference,onReferenceChange,
     requestAnimationFrame(scrollBottom);
     return;
   }
-  if(files.length){const form=new FormData();for(const [key,value] of Object.entries(payload))form.append(key,String(value));for(const f of files)form.append(commissioning?'photos':'files',f);payload=form;}
+  if(files.length){const form=new FormData();for(const [key,value] of Object.entries(payload))form.append(key,String(value));for(const f of files)form.append('files',f);payload=form;}
   await api(route,{method:'POST',body:payload});operationId.current=null;drafts?.delete(draftKey);applyBody('');setPasteMessage('');setFiles([]);setReply(null);changeReference(null);if(input.current)input.current.value='';atBottom.current=true;await refresh();requestAnimationFrame(scrollBottom);
  }catch(e){setError(e.message);}finally{setBusy(false);}};
- const pin=async message=>{try{await api('chat/'+message.id+'/pin/',{method:'POST',body:{pinned:!message.pinned}});await refresh();}catch(e){setError(e.message);}};
+ const pin=async message=>{try{await api(route+message.id+'/pin/',{method:'POST',body:{pinned:!message.pinned}});await refresh();}catch(e){setError(e.message);}};
  const copy=async message=>{try{await navigator.clipboard.writeText(message.body||'');}catch{setError('Не удалось скопировать текст.');}};
  const day=date=>new Date(date).toLocaleDateString('ru-RU',{timeZone:user.timezone,day:'numeric',month:'long',year:'numeric'});
  const visible=messages.filter(m=>!query||[m.body,m.author_name,m.reference?.title,m.reference?.article].some(v=>String(v||'').toLocaleLowerCase().includes(query.toLocaleLowerCase())));
@@ -100,8 +183,9 @@ export default function ChatMedia({user,data,initialReference,onReferenceChange,
   <header className="messenger-header">{onBack&&<button type="button" className="icon-button messenger-back" onClick={onBack} aria-label={commissioning?'К объектам наладки':'Назад к предыдущему разделу'}><ArrowLeft/></button>}{onOpenMenu?<button type="button" ref={menuButton} className="icon-button messenger-nav" aria-label="Открыть боковое меню" onClick={onOpenMenu}><Menu/></button>:<span className="messenger-avatar"><MessageSquare size={23}/></span>}<div className="messenger-title"><h1>{commissioning?'Чат наладчиков':'Чат'}</h1><small>{user.organization}</small></div><button type="button" className="icon-button" aria-label="Поиск в чате" aria-expanded={searching} onClick={()=>{setSearching(v=>!v);setQuery('');}}><Search/><span className="messenger-search-label">Поиск по чату</span></button><div className="messenger-menu"><button type="button" className="icon-button" aria-label="Меню чата" aria-expanded={menu} onClick={()=>setMenu(v=>!v)}><MoreVertical/></button>{menu&&<div className="messenger-dropdown">{<button onClick={()=>{setShowMedia(v=>!v);setMenu(false);}}><Paperclip size={17}/>Вложения чата</button>}{!commissioning&&user.can_export_chat&&<button onClick={()=>{setExporting(true);setMenu(false);}}><Download size={17}/>Выгрузить чат</button>}<button onClick={()=>{refresh();setMenu(false);}}>Обновить</button></div>}</div></header>
   {searching&&<div className="messenger-search"><Search size={18}/><input autoFocus value={query} onChange={e=>setQuery(e.target.value)} placeholder="Текст или автор сообщения" aria-label="Поиск по загруженным сообщениям"/><small>{visible.length}</small><button className="icon-button" aria-label="Закрыть поиск" onClick={()=>{setSearching(false);setQuery('');}}><X size={18}/></button></div>}
   {pinned&&<button type="button" className="messenger-pinned" onClick={()=>openMessage(pinned.id)}><Pin size={18}/><span><b>Закреплено</b> · {pinned.body||pinned.reference?.title||'Вложение'}</span></button>}
-  {showMedia&&<div className="messenger-library"><button onClick={()=>setShowMedia(false)}>Закрыть вложения</button>{commissioning?<><p className="muted">Фотографии из загруженных сообщений</p><div className="messenger-photo-library">{messages.flatMap(m=>(m.attachments||[]).map(a=><a key={m.id+':'+a.id} href={a.url} target="_blank" rel="noreferrer"><img src={a.preview_url||a.url} alt="Фото в чате наладчиков" loading="lazy"/></a>))}</div>{!messages.some(m=>m.attachments?.length)&&<p className="muted">Фотографий пока нет</p>}</>:<MediaLibrary user={user} source="chat"/>}</div>}
+  {showMedia&&<div className="messenger-library"><button onClick={()=>setShowMedia(false)}>Закрыть вложения</button>{commissioning?<><div className="messenger-photo-library">{messages.flatMap(m=>(m.attachments||[]).map(a=><a key={m.id+':'+a.id} href={a.url} target="_blank" rel="noreferrer">{!a.content_type||a.content_type.startsWith('image/')?<img src={a.preview_url||a.url} alt="Фото в чате наладчиков" loading="lazy"/>:<span className="messenger-file"><FileText size={17}/>{a.name||'Вложение'}</span>}</a>))}</div>{!messages.some(m=>m.attachments?.length)&&<p className="muted">Вложений пока нет</p>}</>:<MediaLibrary user={user} source="chat"/>}</div>}
   <div className="messenger-body"><div ref={viewport} className="messenger-scroll" onScroll={()=>{const node=viewport.current;atBottom.current=node.scrollHeight-node.clientHeight-node.scrollTop<80;if(atBottom.current)setBelow(0);}} onLoad={()=>{if(atBottom.current)end.current?.scrollIntoView({block:'nearest'});}}><div className="messenger-feed">
+   {hasOlder&&<button type="button" className="messenger-history" onClick={()=>refresh({older:true})}>Загрузить предыдущие сообщения</button>}
    {visible.map((m,index)=>{
     const own=m.author===user.id,previous=visible[index-1],messageDay=day(m.created_at);
     const newDay=!previous||day(previous.created_at)!==messageDay;
@@ -121,7 +205,7 @@ export default function ChatMedia({user,data,initialReference,onReferenceChange,
     </button>}
     <footer><time title={new Date(m.created_at).toLocaleString('ru-RU',{timeZone:user.timezone})}>{new Date(m.created_at).toLocaleTimeString('ru-RU',{timeZone:user.timezone,hour:'2-digit',minute:'2-digit'})}</time>{m.pinned&&<Pin size={12}/>}
     {<button className="messenger-message-menu" type="button" aria-label="Действия с сообщением" aria-expanded={actionMessage===m.id} onClick={()=>setActionMessage(actionMessage===m.id?null:m.id)}><MoreVertical size={16}/></button>}</footer>
-    <div className={'messenger-actions'+(actionMessage===m.id?' expanded':'')} onClick={()=>setActionMessage(null)}>{!commissioning&&user.chat_design_api&&<button type="button" aria-label="Ответить" title="Ответить" onClick={()=>{setReply(m);textInput.current?.focus();}}><Reply size={16}/></button>}{m.body&&<button type="button" aria-label="Копировать сообщение" title="Копировать" onClick={()=>copy(m)}><Copy size={16}/></button>}{!commissioning&&user.can_export_chat&&user.chat_design_api&&<button type="button" aria-label={m.pinned?'Открепить':'Закрепить'} title={m.pinned?'Открепить':'Закрепить'} onClick={()=>pin(m)}><Pin size={16}/></button>}</div>
+    <div className={'messenger-actions'+(actionMessage===m.id?' expanded':'')} onClick={()=>setActionMessage(null)}>{user.chat_design_api&&<button type="button" aria-label="Ответить" title="Ответить" onClick={()=>{operationId.current=null;setReply(m);textInput.current?.focus();}}><Reply size={16}/></button>}{m.body&&<button type="button" aria-label="Копировать сообщение" title="Копировать" onClick={()=>copy(m)}><Copy size={16}/></button>}{user.can_export_chat&&user.chat_design_api&&<button type="button" aria-label={m.pinned?'Открепить':'Закрепить'} title={m.pinned?'Открепить':'Закрепить'} onClick={()=>pin(m)}><Pin size={16}/></button>}</div>
    </article></MessageReceipt></div></React.Fragment>;})}
    {outbox?.entries.map(entry=><div key={entry.key} className="messenger-row own"><article className="messenger-bubble pending" role="status">
     <p>{entry.payload.body||(entry.payload.warehouse_item?'Позиция склада':'')}</p>{entry.files.map((file,i)=><small key={i}>{file.name} </small>)}
@@ -133,13 +217,13 @@ export default function ChatMedia({user,data,initialReference,onReferenceChange,
   {error&&<p className="error" role="alert">{error}</p>}
   <form className="messenger-compose" onSubmit={send}>
    {!commissioning&&shared&&<div className="messenger-share-choice"><div><b>Текст из другого приложения</b><small>Добавить к текущему черновику в чате «{user.organization}»?</small></div><button type="button" onClick={()=>{if(insertText(shared))setShared(null);}}>Добавить</button><button type="button" aria-label="Не добавлять текст" onClick={()=>setShared(null)}><X size={16}/></button></div>}
-   {!commissioning&&pasteMessage&&<p className="messenger-paste-status" role="status">{pasteMessage}</p>}
-   {reply&&<div className="messenger-compose-context"><Reply size={18}/><span><b>{reply.author_name}</b><small>{reply.body||'Вложение'}</small></span><button type="button" aria-label="Отменить ответ" onClick={()=>setReply(null)}><X size={17}/></button></div>}
+   {pasteMessage&&<p className="messenger-paste-status" role="status">{pasteMessage}</p>}
+   {reply&&<div className="messenger-compose-context"><Reply size={18}/><span><b>{reply.author_name}</b><small>{reply.body||'Вложение'}</small></span><button type="button" aria-label="Отменить ответ" onClick={()=>{operationId.current=null;setReply(null);}}><X size={17}/></button></div>}
    {reference&&<div className="messenger-compose-context"><FileText size={18}/><span>{reference.title}</span><button type="button" aria-label="Убрать карточку" onClick={()=>changeReference(null)}><X size={17}/></button></div>}
    {files.length>0&&<div className="pending-attachments">{files.map((f,i)=><span key={i}>{f.name}<button type="button" aria-label={'Убрать '+f.name} disabled={busy} onClick={()=>{operationId.current=null;setFiles(prev=>prev.filter((_,index)=>index!==i));}}><X size={14}/></button></span>)}</div>}
    {linkPicker&&!commissioning&&<label className="messenger-link-picker">Прикрепить карточку<select aria-label="Прикрепить заявку или запчасть" value="" disabled={busy} onChange={e=>{const [kind,id]=e.target.value.split(':');const selected=(kind==='ticket'?data?.tickets:data?.parts)?.find(x=>x.id===Number(id));changeReference(selected?{kind,id:selected.id,title:kind==='ticket'?selected.title:selected.part}:null);setLinkPicker(false);}}><option value="">Выберите…</option><optgroup label="Заявки">{(data?.tickets||[]).map(t=><option key={t.id} value={'ticket:'+t.id}>#{t.id} · {t.title}</option>)}</optgroup><optgroup label="Запчасти">{(data?.parts||[]).map(p=><option key={p.id} value={'part:'+p.id}>#{p.id} · {p.part}</option>)}</optgroup></select></label>}
-   <div className="messenger-input-row"><label className={'icon-button messenger-attach '+(busy?'disabled':'')} title={commissioning?'Прикрепить фото':'Фото и видео'}><Paperclip size={22}/><input ref={input} type="file" accept={commissioning?'image/jpeg,image/png,image/webp':'image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm'} multiple aria-label={commissioning?'Прикрепить фото':'Прикрепить фото или видео'} onChange={choose} disabled={busy||PREVIEW}/></label>
-   <textarea ref={textInput} rows={1} value={body} maxLength={CHAT_TEXT_MAX} onChange={e=>{applyBody(e.target.value);setPasteMessage('');}} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();send(e);}}} placeholder="Сообщение…" aria-label="Сообщение" disabled={busy}/>{!commissioning&&!PREVIEW&&<button type="button" className="icon-button messenger-clipboard" aria-label="Вставить текст" title="Вставить текст" disabled={busy} onClick={paste}><Clipboard size={19}/></button>}{!commissioning&&<button type="button" className="icon-button" aria-label="Прикрепить карточку" title="Прикрепить карточку" onClick={()=>setLinkPicker(v=>!v)}><FileText size={20}/></button>}{<label className="icon-button messenger-attach messenger-camera" title="Снять фото"><Camera size={22}/><input type="file" aria-label="Снять фото" accept="image/*" capture="environment" onChange={choose} disabled={busy||PREVIEW}/></label>}<button className="messenger-send" aria-label={busy?'Отправка…':'Отправить'} disabled={busy||!body.trim()&&!files.length&&!reference}><Send size={21}/></button></div>
+   <div className="messenger-input-row"><label className={'icon-button messenger-attach '+(busy?'disabled':'')} title="Прикрепить файлы"><Paperclip size={22}/><input ref={input} type="file" multiple aria-label="Прикрепить файлы" onChange={choose} disabled={busy||PREVIEW}/></label>
+   <textarea ref={textInput} rows={1} value={body} maxLength={CHAT_TEXT_MAX} onChange={e=>{applyBody(e.target.value);setPasteMessage('');}} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();send(e);}}} placeholder="Сообщение…" aria-label="Сообщение" disabled={busy}/>{!PREVIEW&&<button type="button" className="icon-button messenger-clipboard" aria-label="Вставить текст" title="Вставить текст" disabled={busy} onClick={paste}><Clipboard size={19}/></button>}{!commissioning&&<button type="button" className="icon-button" aria-label="Прикрепить карточку" title="Прикрепить карточку" onClick={()=>setLinkPicker(v=>!v)}><FileText size={20}/></button>}{<label className="icon-button messenger-attach messenger-camera" title="Снять фото"><Camera size={22}/><input type="file" aria-label="Снять фото" accept="image/*" capture="environment" onChange={choose} disabled={busy||PREVIEW}/></label>}<button className="messenger-send" aria-label={busy?'Отправка…':'Отправить'} disabled={busy||!body.trim()&&!files.length&&!reference}><Send size={21}/></button></div>
   </form>
   {exporting&&<Dialog title="Выгрузить чат" onClose={()=>setExporting(false)}><form onSubmit={async e=>{e.preventDefault();const fields=new FormData(e.currentTarget);setBusy(true);try{download('chat.csv',await api(`chat/export/?from=${fields.get('from')}&to=${fields.get('to')}`,{blob:true}));setExporting(false);}catch(e){setError(e.message);}finally{setBusy(false);}}}><div className="form-grid"><Field label="С"><input type="date" name="from" required/></Field><Field label="По"><input type="date" name="to" required defaultValue={new Date().toLocaleDateString('en-CA',{timeZone:user.timezone})}/></Field></div><footer className="form-actions"><button type="button" onClick={()=>setExporting(false)}>Отмена</button><button className="primary" disabled={busy}>Скачать CSV</button></footer></form></Dialog>}
  </section>;

@@ -20,7 +20,7 @@ from .models import Membership, NotificationInbox, CommissioningAssignment, Comm
 from .models import InspectionReminder, Ticket
 
 QUIET_TICKET_EVENTS = ('accepted', 'completed', 'resumed')
-IMPORTANT_TICKET_EVENTS = ('created', 'reassigned', 'escalated')
+IMPORTANT_TICKET_EVENTS = ('created', 'reassigned', 'escalated', 'duty_handover_blocked')
 TICKET_TITLES = {
     'created': 'Новая заявка',
     'reassigned': 'Назначен механик',
@@ -55,7 +55,7 @@ def _enqueue(organization, user_ids, event_type, event_id, kind, title,
                           commissioning_push_after=timezone.now() if push else None)
         for uid in unique
     ], ignore_conflicts=True)
-    if target_type in ('vacation','duty','chat','commissioning','commissioning_chat','inspection','ticket_delivery','part','push_test') or event_type=='ticket_comment':
+    if target_type in ('vacation','duty','chat','commissioning','commissioning_chat','inspection','ticket_delivery','part','push_test') or event_type=='ticket_comment' or (push and kind=='duty_handover_blocked'):
         from .planning_push import enqueue
         enqueue(organization, unique, event_type, event_id)
 

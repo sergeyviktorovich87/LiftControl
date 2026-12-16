@@ -258,3 +258,34 @@ class DutyRoutingTests(fixture.TestCase):
         self.assertFalse(self.client.get(url).data['enabled'])
         self.login(self.worker)
         self.assertEqual(self.client.put(url,{'previous':active,'policy':before},format='json').status_code,403)
+
+    def test_only_blocked_entrapment_enqueues_an_urgent_push_and_retries_once(self):
+        from .models import PlanningPushDelivery, PushSubscription
+        from .planning_push import allowed
+        PushSubscription.objects.create(organization=self.org, user=self.owner,
+            endpoint='https://fcm.googleapis.com/fcm/send/handover-test', p256dh='key', auth='secret')
+        shift = self.shift(assignment_mode='DUTY')
+        blocked_id = self.create(priority='ENTRAPMENT', elevator=None).data['id']
+        ordinary_id = self.create(elevator=None).data['id']
+        self.lift.assigned_technician = self.tech
+        self.lift.save(update_fields=['assigned_technician'])
+        normal_alarm = self.create(priority='ENTRAPMENT').data['id']
+        with patch('core.duty_handover.timezone.now', return_value=shift.end):
+            self.assertEqual(handover_due_tickets(), 3)
+            self.assertEqual(handover_due_tickets(), 0)
+        blocked = Ticket.objects.get(pk=blocked_id)
+        self.assertEqual((blocked.status, blocked.priority, blocked.assigned_to_id),
+                         ('NEW', 'ENTRAPMENT', self.second.id))
+        self.assertFalse(blocked.events.filter(action='entrapment_acknowledged').exists())
+        self.assertEqual(blocked.events.filter(action='duty_handover_blocked').count(), 1)
+        urgent = NotificationInbox.objects.get(kind='duty_handover_blocked', target_id=blocked_id, user=self.owner)
+        self.assertTrue(urgent.is_entrapment and urgent.commissioning_push_after)
+        self.assertTrue(allowed(urgent, shift.end))
+        self.assertEqual(PlanningPushDelivery.objects.filter(notification=urgent).count(), 1)
+        self.assertFalse(PlanningPushDelivery.objects.filter(notification__kind='duty_handover_blocked',
+                                                              notification__target_id=ordinary_id).exists())
+        self.assertTrue(NotificationInbox.objects.filter(kind='duty_handover_blocked', target_id=ordinary_id).exists())
+        self.assertFalse(NotificationInbox.objects.filter(kind='duty_handover_blocked', target_id=normal_alarm).exists())
+        self.assertEqual(Ticket.objects.get(pk=normal_alarm).assigned_to_id, self.tech.id)
+        Ticket.objects.filter(pk=blocked.pk).update(priority='NORMAL')
+        self.assertFalse(allowed(urgent, shift.end))

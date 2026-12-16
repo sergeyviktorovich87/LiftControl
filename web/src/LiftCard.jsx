@@ -1,3 +1,4 @@
+import {ticketInOrganization,ticketLiftIds} from './ticketLifts';
 import React,{useState} from 'react';
 import {BookOpen,CalendarDays,Camera,ChevronRight,ClipboardList,FileText,Folder,Package,Phone,Plus,Settings,Wrench} from 'lucide-react';
 import {api,PREVIEW} from './api';
@@ -21,7 +22,7 @@ export default function LiftCard({lift,data,user,onClose,onEdit,onInspectionDate
  const initial={ 'lift-files':'legal',documents:'technical'}[initialTab]||initialTab;
  const [screens,setScreens]=useState(['overview',...(initial&&initial!=='overview'?[initial]:[])]),[error,setError]=useState('');
  const open=screen=>setScreens(old=>[...old,screen]);
- const tickets=data.tickets.filter(row=>row.elevator===lift.id||row.second_elevator===lift.id),activeTickets=tickets.filter(row=>!['DONE','CANCELED'].includes(row.status));
+ const tickets=data.tickets.filter(row=>ticketInOrganization(row,user)&&ticketLiftIds(row).includes(lift.id)),activeTickets=tickets.filter(row=>!['DONE','CANCELED'].includes(row.status));
  const maintenance=data.maintenance.filter(row=>row.elevator===lift.id),person=data.technicians.find(row=>row.id===lift.assigned_technician);
  const urgent=activeTickets.some(row=>row.priority==='ENTRAPMENT');
  const state=lift.deleted_at?'Удалён':!lift.active?'Архив':urgent?'Застревание':lift.stopped_at?'Остановлен':'Работает';

@@ -391,6 +391,7 @@ class ChatMessage(models.Model):
 
 
 class ChatAttachment(models.Model):
+    original_name = models.CharField(max_length=180, blank=True, default='', db_default='')
     asset = models.ForeignKey('MediaAsset', null=True, blank=True, on_delete=models.PROTECT, related_name='legacy_chat')
     organization = models.ForeignKey(Organization, on_delete=models.PROTECT)
     message = models.ForeignKey(ChatMessage, on_delete=models.PROTECT, related_name='attachments')
@@ -901,6 +902,8 @@ class CommissioningMessage(models.Model):
                                      related_name='commissioning_team_messages')
     author = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+')
     text = models.CharField(max_length=4000)
+    reply_to = models.ForeignKey('self', null=True, blank=True, on_delete=models.SET_NULL, related_name='replies')
+    pinned = models.BooleanField(default=False, db_default=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -924,6 +927,7 @@ class CommissioningNameplate(models.Model):
 
 
 class CommissioningPhoto(models.Model):
+    original_name = models.CharField(max_length=180, blank=True, default='', db_default='')
     asset = models.ForeignKey(MediaAsset, on_delete=models.PROTECT, related_name='commissioning_photos')
     message = models.ForeignKey(CommissioningMessage, null=True, blank=True,
                                 on_delete=models.PROTECT, related_name='photos')

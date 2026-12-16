@@ -88,7 +88,7 @@ def me(request):
         'duty_shift':duty, 'ticket_routing':{'reason':route, 'available':route != 'lift' and available(organization,shift)}, 'duty_roster_api': 1, 'duty_roster_review_api': 1, 'duty_planner_api':1, 'vacation_api':1,
         'duty_assignment_api':1, 'next_duty_shift':shift_data(DutyShift.objects.filter(organization=organization,start__gt=timezone.now()).select_related('technician').order_by('start').first()), 'technician':technician_id(request.user),
         'can_manage_access':role(request.user) in ('ADMIN','DIRECTOR'),
-        'can_manage':manager(request.user),'can_export_chat':admin_user(request.user),'is_superuser':request.user.is_superuser,
+        'can_manage':manager(request.user),'can_export_chat':admin_user(request.user),'chat_sync_api':1,'is_superuser':request.user.is_superuser,
         'csrf':get_token(request)})
 
 
@@ -689,7 +689,7 @@ class PartViewSet(TenantViewSet):
 class ChatThrottle(UserRateThrottle):
     rate = '30/minute'
     def allow_request(self, request, view):
-        return request.method in ('GET','HEAD','OPTIONS') or super().allow_request(request,view)
+        return request.method in ('GET','HEAD','OPTIONS') or getattr(view, 'action', None) == 'sync' or super().allow_request(request,view)
 
 
 class ChatViewSet(mixins.ListModelMixin,mixins.RetrieveModelMixin,mixins.CreateModelMixin,GenericViewSet):
@@ -715,6 +715,14 @@ class ChatViewSet(mixins.ListModelMixin,mixins.RetrieveModelMixin,mixins.CreateM
         # Newest 200 messages returned oldest-first; bounded UI without leaking other tenants.
         ids = q.order_by('-id').values_list('id',flat=True)[:200]
         return q.filter(id__in=ids).order_by('id')
+    @action(detail=False, methods=['post'])
+    def sync(self, request):
+        from .chat_sync import sync_messages
+        company = org(request.user)
+        rows = super().get_queryset().filter(organization=company)
+        return sync_messages(rows, request.data, lambda page: list(self.get_serializer(page, many=True).data),
+                             company_id=company.pk, user_id=request.user.pk)
+
     @action(detail=False, methods=['get'])
     def pinned(self, request):
         row = self.get_queryset().filter(pinned=True).order_by('-id').first()
@@ -738,7 +746,7 @@ class ChatViewSet(mixins.ListModelMixin,mixins.RetrieveModelMixin,mixins.CreateM
             audit(request.user, 'chat.pin' if enabled else 'chat.unpin', row.pk)
         return Response(self.get_serializer(row).data)
     def perform_create(self,serializer):
-        from .media_vault import atomic_media, ingest, link_asset
+        from .media_vault import atomic_media, ingest, link_asset, upload_name
         files = self.request.FILES.getlist('files') or self.request.FILES.getlist('file')
         if len(files) > MAX_MULTIPART_FILES or any(f.size > MAX_FILE_BYTES for f in files):
             raise ValidationError(f'До 5 вложений размером до {MAX_FILE_MB} МБ каждое.')
@@ -747,10 +755,11 @@ class ChatViewSet(mixins.ListModelMixin,mixins.RetrieveModelMixin,mixins.CreateM
         if not files and not data.get('body', '').strip() and not (
             data.get('linked_ticket') or data.get('linked_part') or warehouse_code
         ):
-            raise ValidationError('Добавьте текст, карточку, фото или видео.')
+            raise ValidationError('Добавьте текст, карточку или файл.')
         with atomic_media():
             company = org(self.request.user)
             author = self.request.user
+            Organization.objects.select_for_update(no_key=True).get(pk=company.pk)
             expected = self.request.data.get('expected_sender')
             if expected is not None and str(expected) != str(author.pk):
                 raise PermissionDenied('Учётная запись изменилась. Откройте чат заново.')
@@ -773,9 +782,9 @@ class ChatViewSet(mixins.ListModelMixin,mixins.RetrieveModelMixin,mixins.CreateM
                 msg = ChatMessage.objects.create(organization=company, author=author, **data)
                 serializer.instance = msg
             for file in files:
-                asset = ingest(self.request.user,file)
+                asset = ingest(self.request.user,file,chat_files=True)
                 ChatAttachment.objects.create(organization=org(self.request.user),message=msg,asset=asset,
-                    file=asset.file.name,content_type=asset.content_type,size=asset.size)
+                    file=asset.file.name,content_type=asset.content_type,size=asset.size,original_name=upload_name(file))
                 link_asset(self.request.user,asset,'message',msg,check=False)
             audit(self.request.user,'chat.send',msg.pk)
             from .notification_inbox import enqueue_team_chat

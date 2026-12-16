@@ -85,6 +85,9 @@ urlpatterns += [
 urlpatterns += [
     path('commissioning/', commissioning.projects),
     path('commissioning/chat/', commissioning.team_chat),
+    path('commissioning/chat/pinned/', commissioning.team_pinned),
+    path('commissioning/chat/sync/', commissioning.team_chat_sync),
+    path('commissioning/chat/<int:message_id>/pin/', commissioning.pin_team_message),
     path('commissioning/avatars/<int:user_id>/', avatars.commissioning_avatar, name='commissioning-avatar'),
     path('commissioning/chat/<int:message_id>/', commissioning.team_message),
     path('commissioning/chat/<int:message_id>/photos/<int:photo_id>/', commissioning.team_photo),

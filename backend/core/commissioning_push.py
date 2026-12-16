@@ -19,6 +19,20 @@ INBOX_PUSH_TARGET_KEYS = {'vacation':'vacation_id', 'duty':'duty_id', 'commissio
 
 
 def inbox_push_allowed(item, now):
+    if item.kind == 'duty_handover_blocked' and item.event_type == 'ticket':
+        from .duty_handover import OPEN_STATES
+        from .models import Membership, Ticket, TicketEvent
+        from .ticket_flow import PRIVILEGED
+        return bool(item.is_entrapment and Membership.objects.filter(
+            organization_id=item.organization_id, user_id=item.user_id,
+            active=True, user__is_active=True, role__in=PRIVILEGED,
+        ).exists() and Ticket.objects.filter(
+            organization_id=item.organization_id, pk=item.target_id,
+            priority=Ticket.Priority.ENTRAPMENT, status__in=OPEN_STATES,
+        ).exists() and not TicketEvent.objects.filter(
+            ticket_id=item.target_id, action='reassigned', pk__gt=item.event_id,
+        ).exists()
+            and allows(item.user_id, item.organization_id, 'entrapment', now=now, duty_alarm=True))
     return allows(item.user_id, item.organization_id, 'updates', now=now,
                   personal=lambda: item.target_type in ('inspection', 'ticket_delivery', 'vacation', 'duty') or
                   item.event_type == 'commissioning_action' or personal_commissioning(item))
@@ -41,6 +55,8 @@ def _send(item):
             or not inbox_push_allowed(item, now)):
         return True
     data = inbox_push_payload(item)
+    if item.event_type == 'ticket' and item.kind == 'duty_handover_blocked' and item.is_entrapment:
+        data['priority'] = 'ENTRAPMENT'
     devices = NativePushDevice.objects.select_related('session').filter(
         active=True, session__user=user, session__revoked_at__isnull=True, session__expires_at__gt=now,
     )

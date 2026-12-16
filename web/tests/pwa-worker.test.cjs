@@ -204,3 +204,12 @@ test('visible app entry and resume clear all tray notifications, backgrounding p
  page.visibilityState='visible';page.dispatchEvent(new Event('visibilitychange'));await new Promise(setImmediate);
  assert.equal(closed[3],'task');assert.equal(log.length,2);
 });
+
+test('blocked duty handover is urgent without an acceptance action',async()=>{
+ const p=pushWorker(async()=>Response.json({id:28,read:false,urgent:true,
+  title:'Застревание: требуется исполнитель',body:'Дежурство окончено',url:'/?organization=1&ticket=4#tickets'}));
+ await p.push({target:'inbox',organization_id:1,inbox_id:28,event_id:28});
+ assert.equal(p.shown[0].requireInteraction,true);
+ assert.equal(p.shown[0].renotify,true);
+ assert.deepEqual(Array.from(p.shown[0].actions,item=>item.action),['open']);
+});
