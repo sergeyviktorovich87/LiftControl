@@ -412,6 +412,17 @@ def reassign_ticket(user, ticket_id, assigned_to, reason):
     return change_assignee(ticket, person, user, text)
 
 
+def repair_assignee(user, ticket, assigned_to):
+    if assigned_to is None:
+        return None
+    if not can_assign_ticket(user):
+        raise PermissionDenied('Назначение исполнителя доступно диспетчеру, дежурному или руководителю.')
+    if type(assigned_to) is not int or assigned_to <= 0:
+        raise ValidationError({'assigned_to': 'Выберите корректного механика.'})
+    person = eligible_assignee(user, assigned_to)
+    return person if person.pk != ticket.assigned_to_id else None
+
+
 def change_assignee(ticket, person, actor, reason, *, allow_acceptance=False):
     previous = ticket.assigned_to.full_name if ticket.assigned_to_id else 'Не назначен'
     before = ticket.status
@@ -430,11 +441,12 @@ def change_assignee(ticket, person, actor, reason, *, allow_acceptance=False):
 
 def enqueue_comment_receipts(comment, *, push=True):
     ticket, user = comment.ticket, comment.author
+    from .notification_content import comment_location, comment_title
     from .notification_inbox import _enqueue
     from .notification_preferences import ticket_recipients
     users = ticket_recipients(ticket, 'commented').exclude(user=user).values_list('user_id', flat=True)
     _enqueue(ticket.organization, users, 'ticket_comment', comment.pk, 'comment',
-             f'Комментарий к заявке №{ticket.pk}', 'ticket', ticket.pk, push=push, body=comment.body)
+             comment_title(comment_location(ticket)), 'ticket', ticket.pk, push=push, body=comment.body)
 
 
 def can_identify_lift(user, ticket):
@@ -506,7 +518,7 @@ def change_ticket_type(user, ticket_id, priority, reason, people_released=False)
 
 
 @transaction.atomic
-def transfer_to_repair(user, ticket_id, description='', people_released=False):
+def transfer_to_repair(user, ticket_id, description='', people_released=False, assigned_to=None):
     ticket = Ticket.objects.select_for_update().get(pk=ticket_id, organization=org(user))
     if not isinstance(description, str) or len(description.strip()) > 900:
         raise ValidationError({'description': 'Описание должно быть текстом до 900 символов.'})
@@ -517,12 +529,17 @@ def transfer_to_repair(user, ticket_id, description='', people_released=False):
         if (ticket.priority == Ticket.Priority.NORMAL and can_change_ticket_type(user, ticket)
                 and people_released is True and last and last.actor_id == user.pk
                 and last.before == Ticket.Priority.ENTRAPMENT and last.reason == reason):
+            if repair_assignee(user, ticket, assigned_to):
+                raise ValidationError({'assigned_to': 'Заявка уже передана в ремонт. Обновите карточку.'})
             return ticket
         raise ValidationError('В ремонт переводится открытая заявка на застревание.')
     # Keep the existing type-change guard, tenant lock and immutable event history.
     ticket = change_ticket_type(user, ticket_id, Ticket.Priority.NORMAL, reason, people_released)
+    assignee = repair_assignee(user, ticket, assigned_to)
     add_event(ticket,user,'repair_requested',before=ticket.status,after=ticket.status,reason=text or 'Требуется дальнейший ремонт после освобождения людей.')
     if text:
         ticket.title = text.splitlines()[0][:200]
         ticket.save(update_fields=['title','updated_at'])
+    if assignee:
+        change_assignee(ticket, assignee, user, reason)
     return ticket

@@ -44,8 +44,7 @@ const navGroups=[
   ['tickets','Заявки',ClipboardList],
   ['chat','Чат',MessageSquare],
   ['duty','Графики дежурств',CalendarDays],
-  ['tasks','Личные задания',ClipboardList],
-  ['notifications','Уведомления',Bell]
+  ['tasks','Личные задания',ClipboardList]
  ],
  [
   ['objects','Объекты',Building2],
@@ -59,7 +58,7 @@ const navGroups=[
   ['reports','Отчёты и аналитика',BarChart3]
  ]
 ];
-const nav=[...navGroups.flat(),['commissioning-chat','Чат наладчиков',MessageSquare],['settings','Настройки',Settings]];
+const nav=[...navGroups.flat(),['notifications','Уведомления',Bell],['commissioning-chat','Чат наладчиков',MessageSquare],['settings','Настройки',Settings]];
 const commissioningPages=['commissioning','commissioning-chat'];
 function UnreadBadge({count}){
  return count>0?<span className="unread-count" aria-label={count+' непрочитанных'}>{count>99?'99+':count}</span>:null;
@@ -100,7 +99,7 @@ export default function App(){
  useNotificationSounds(user);
  const countScope=user?.id+':'+user?.organization_id;
  const counts=countState?.scope===countScope?countState.value:{};
- const sectionCount=id=>id==='notifications'?counts.unread:counts.sections?.[id==='objects'?'elevators':id];
+ const sectionCount=id=>counts.sections?.[id==='objects'?'elevators':id];
  const inCommissioning=user?.commissioning_only||commissioningPages.includes(page);
  const fullPageChat=page==='chat'&&!user?.commissioning_only||page==='commissioning-chat'&&user?.can_commissioning;
  useEffect(()=>{
@@ -281,7 +280,7 @@ export default function App(){
    {group.filter(([id])=>(
      (id!=='lift-documents'||user.can_manage_lift_documents)&&
      (id!=='vacations'||user.vacation_api)&&
-     (id==='commissioning'?user.can_commissioning:(id==='notifications'||id==='vacations'||!user.commissioning_only))
+     (id==='commissioning'?user.can_commissioning:(id==='vacations'||!user.commissioning_only))
    )).map(([id,label,Icon])=>{
     const active=page===id||(id==='commissioning'&&page==='commissioning-chat');
     return <button type="button" className={active?'active':''} aria-current={active?'page':undefined}

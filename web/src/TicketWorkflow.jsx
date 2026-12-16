@@ -41,8 +41,16 @@ function TicketDetail({item,data,user,onClose,onSaved,onOpenLift,onDiscuss}){
  const canUpload=!!(user.can_manage||ticket.can_complete||(ticket.status==='NEW'&&ticket.created_by===user.id&&user.can_create_ticket));
  const permissions={markRepair:ticket.can_mark_repair,correct:ticket.can_correct,repair:ticket.priority==='ENTRAPMENT'&&openStates.has(ticket.status)&&ticket.can_change_type,type:ticket.can_change_type,result:ticket.can_complete,attachments:canUpload,stop:ticket.can_stop,delay:ticket.can_record_work??ticket.can_complete,assign:ticket.can_assign??(ticket.status==='NEW'&&(user.can_manage||user.on_duty)),cancel:ticket.can_cancel,identify:ticket.can_identify_lift};
  useEffect(()=>{if(action&&!permissions[action])setAction(null);},[ticket,action]);
+ const eligible=data.technicians.filter(t=>t.active&&t.can_receive_tasks!==false);
+ const liftIds=[ticket.elevator,ticket.second_elevator,...(ticket.extra_elevators||[])].filter(Boolean);
+ const liftAssignees=liftIds.map(id=>data.elevators.find(lift=>lift.id===id)?.assigned_technician);
+ const [firstAssignee]=liftAssignees;
+ const pinned=eligible.find(t=>t.id===firstAssignee&&liftAssignees.every(id=>id===firstAssignee));
  const close=()=>{if(!working.current)onClose();};
- const openAction=kind=>{if(working.current||!permissions[kind])return;setMenu(false);setError('');if(kind==='cancel')set('falseAlarm',false);if(kind==='markRepair')set('markRepairReason','');if(kind==='correct'){const correction=correctionForm(ticket,data);setValues(old=>({...old,correction,correctionInitial:correction,correctionReason:'',correctionStamp:ticket.updated_at,peopleReleased:false}));}if(kind==='repair'||kind==='result')setValues(old=>({...old,peopleReleased:false}));if(kind==='type')setValues(old=>({...old,priority:ticket.priority,typeReason:'',remaining:'',peopleReleased:false}));setAction(kind);};
+ const openAction=kind=>{if(working.current||!permissions[kind])return;setMenu(false);setError('');if(kind==='cancel')set('falseAlarm',false);if(kind==='markRepair'||kind==='repair'){
+  const current=eligible.find(t=>t.id===ticket.assigned_to);
+  setValues(old=>({...old,repairAssignee:pinned?.id||current?.id||'',markRepairReason:'',remaining:'',peopleReleased:false}));
+ }if(kind==='correct'){const correction=correctionForm(ticket,data);setValues(old=>({...old,correction,correctionInitial:correction,correctionReason:'',correctionStamp:ticket.updated_at,peopleReleased:false}));}if(kind==='result')setValues(old=>({...old,peopleReleased:false}));if(kind==='type')setValues(old=>({...old,priority:ticket.priority,typeReason:'',remaining:'',peopleReleased:false}));setAction(kind);};
  const run=async(fn,{closeAction=false}={})=>{
   if(working.current)return;working.current=true;setBusy(true);setError('');setInfo('');
   try{const message=await fn();await refresh();await loadMedia();await onSaved();if(closeAction)setAction(null);if(message)setInfo(message);record('ticket_action',action||'transition','ok');}
@@ -59,10 +67,11 @@ function TicketDetail({item,data,user,onClose,onSaved,onOpenLift,onDiscuss}){
  const saveAction=()=>run(async()=>{
   const path=`tickets/${ticket.id}/`;
   if(action==='result'){await uploadFiles('RESULT');await request(path+'complete/',{method:'POST',body:{work_description:values.repair.trim(),...(ticket.priority==='ENTRAPMENT'?{people_released:values.peopleReleased}:{})}});set('repair','');return 'Работы сохранены, заявка выполнена.';}
-  if(action==='markRepair'){await request(path+'mark-repair/',{method:'POST',body:{reason:values.markRepairReason.trim()}});return 'Заявка передана в ремонт. Исполнитель сохранён.';}
+  const repairAssignment=permissions.assign&&values.repairAssignee?{assigned_to:Number(values.repairAssignee)}:{};
+  if(action==='markRepair'){await request(path+'mark-repair/',{method:'POST',body:{reason:values.markRepairReason.trim(),...repairAssignment}});return 'Заявка передана в ремонт.';}
   if(action==='correct'){await request(path+'correct/',{method:'POST',body:{...correctionBody(values),reason:values.correctionReason.trim(),expected_updated_at:values.correctionStamp}});return 'Исправления сохранены в истории заявки.';}
   if(action==='attachments'){await uploadFiles('OTHER');return 'Вложения сохранены.';}
-  const operations={repair:['transfer-to-repair/',{description:values.remaining.trim(),people_released:values.peopleReleased},'Люди освобождены. Заявка переведена в ремонт.'],type:['change-type/',{priority:values.priority,reason:values.typeReason.trim(),people_released:values.peopleReleased},'Тип заявки изменён. История сохранена.'],stop:['stop/',{reason:values.stopReason.trim()},'Остановка сохранена. Заявка остаётся открытой.'],delay:['long-repair/',{reason:values.delayReason.trim(),expected_date:values.expectedDate||null},'Длительный ремонт сохранён.'],assign:['assign/',{assigned_to:Number(values.assigned),reason:values.assignReason.trim()},'Исполнитель изменён с записью причины.'],cancel:['cancel/',{reason:values.reason.trim(),...(values.falseAlarm?{outcome:'false_alarm'}:{})},'Заявка отменена. Причина сохранена.'],identify:['identify-lift/',{elevator:Number(values.elevator)},'Лифт уточнён. История заявки сохранена.']};
+  const operations={repair:['transfer-to-repair/',{description:values.remaining.trim(),people_released:values.peopleReleased,...repairAssignment},'Люди освобождены. Заявка переведена в ремонт.'],type:['change-type/',{priority:values.priority,reason:values.typeReason.trim(),people_released:values.peopleReleased},'Тип заявки изменён. История сохранена.'],stop:['stop/',{reason:values.stopReason.trim()},'Остановка сохранена. Заявка остаётся открытой.'],delay:['long-repair/',{reason:values.delayReason.trim(),expected_date:values.expectedDate||null},'Длительный ремонт сохранён.'],assign:['assign/',{assigned_to:Number(values.assigned),reason:values.assignReason.trim()},'Исполнитель изменён с записью причины.'],cancel:['cancel/',{reason:values.reason.trim(),...(values.falseAlarm?{outcome:'false_alarm'}:{})},'Заявка отменена. Причина сохранена.'],identify:['identify-lift/',{elevator:Number(values.elevator)},'Лифт уточнён. История заявки сохранена.']};
   const [route,body,message]=operations[action];await request(path+route,{method:'POST',body});return message;
  },{closeAction:true});
  const sendComment=()=>{if(!note.trim())return;run(async()=>{await request(`tickets/${ticket.id}/comment/`,{method:'POST',body:{body:note.trim()}});setNote('');return 'Комментарий сохранён.';});};
@@ -105,6 +114,6 @@ function TicketDetail({item,data,user,onClose,onSaved,onOpenLift,onDiscuss}){
    {menu&&<div className="ticket-more-menu"><div className="ticket-mobile-secondary">{secondary}</div>{permissions.assign&&<button onClick={()=>openAction('assign')}>Назначить исполнителя</button>}{permissions.cancel&&<button className="ticket-menu-danger" onClick={()=>openAction('cancel')}>Отменить заявку</button>}{onDiscuss&&<button onClick={()=>{setMenu(false);onDiscuss();}}>Обсудить в чате</button>}<button onClick={()=>setMenu(false)}>Скрыть меню</button></div>}
   </div>
  </Dialog></div>
- {action&&permissions[action]&&<TicketAction {...{action,busy,error,values,set,files,ticket,data}} eligible={data.technicians.filter(t=>t.active&&t.can_receive_tasks!==false)} onClose={()=>{if(!working.current)setAction(null);}} onFiles={addFiles} onRemove={file=>setFiles(old=>old.filter(f=>f!==file))} onSave={saveAction}/>}
+ {action&&permissions[action]&&<TicketAction {...{action,busy,error,values,set,files,ticket,data}} eligible={eligible} repairCanAssign={permissions.assign} pinned={pinned} location={location} onClose={()=>{if(!working.current)setAction(null);}} onFiles={addFiles} onRemove={file=>setFiles(old=>old.filter(f=>f!==file))} onSave={saveAction}/>}
  </>;
 }

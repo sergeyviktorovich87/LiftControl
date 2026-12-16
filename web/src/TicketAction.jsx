@@ -3,24 +3,34 @@ import {Camera,Paperclip,X} from 'lucide-react';
 import {Dialog,Field} from './components';
 import TicketCorrectionFields,{correctionBody,correctionLocationLocked} from './TicketCorrectionFields';
 const titles={markRepair:'Передать в ремонт',correct:'Исправить заявку',repair:'Перевести в ремонт',type:'Изменить тип заявки',result:'Результат ремонта',attachments:'Добавить фото и видео',stop:'Лифт остановлен',delay:'Длительный ремонт',assign:'Назначить исполнителя',cancel:'Отменить заявку',identify:'Уточнить лифт'};
-export default function TicketAction({action,onClose,busy,error,values,set,files,onFiles,onRemove,onSave,ticket,data,eligible}){
+export default function TicketAction({action,onClose,busy,error,values,set,files,onFiles,onRemove,onSave,ticket,data,eligible,repairCanAssign,pinned,location}){
  const form=values.correction;
  const locationValid=action!=='correct'||correctionLocationLocked(ticket)||form.noAddress||Boolean(form.building&&(form.unknown||form.elevator));
  const correctionValid=action==='correct'&&locationValid&&!!form.title.trim()&&values.correctionReason.trim().length>=5
   &&!(form.priority==='ENTRAPMENT'&&form.secondElevator)
   &&(values.correctionInitial.priority!=='ENTRAPMENT'||form.priority==='ENTRAPMENT'||values.peopleReleased)
   &&Object.keys(correctionBody(values)).some(key=>key!=='people_released');
+ const isRepair=['markRepair','repair'].includes(action);
+ const canSelectRepairAssignee=isRepair&&repairCanAssign&&eligible.length>0;
  const valid=action==='markRepair'?(values.markRepairReason||'').trim().length>=5:action==='correct'?correctionValid:action==='repair'?values.peopleReleased&&values.remaining.trim().length<=900:action==='type'?values.priority!==ticket.priority&&values.typeReason.trim().length>=5&&(ticket.priority!=='ENTRAPMENT'||values.peopleReleased):action==='result'?values.repair.trim().length>=3&&(ticket.priority!=='ENTRAPMENT'||values.peopleReleased):action==='attachments'?files.length>0:action==='stop'?values.stopReason.trim().length>=5:action==='delay'?values.delayReason.trim().length>=5:action==='assign'?!!values.assigned&&values.assignReason.trim().length>=5:action==='cancel'?values.reason.trim().length>=5&&(ticket.priority!=='ENTRAPMENT'||ticket.status==='DONE'||values.falseAlarm):!!values.elevator;
  const labels={markRepair:'Передать в ремонт',correct:'Сохранить исправления',repair:'Перевести в ремонт',type:'Сохранить тип заявки',result:'Сохранить результат и завершить',attachments:'Загрузить вложения',stop:'Сохранить остановку',delay:'Сохранить длительный ремонт',assign:'Назначить',cancel:'Отменить с причиной',identify:'Сохранить лифт'};
  return <div className="ticket-detail-action"><Dialog title={titles[action]} beforeClose={()=>!busy} onClose={onClose}><form className="ticket-action-form" onSubmit={e=>{e.preventDefault();if(valid&&!busy)onSave();}}>
-  <p className="muted">Заявка №{ticket.id} · {ticket.address}</p>
+  <p className="muted">{isRepair?<><strong>{ticket.address||'Без адреса'}</strong>{location&&<><br/>{location}</>}</>:<>Заявка №{ticket.id} · {ticket.address}</>}</p>
   <fieldset disabled={busy}>
-   {action==='markRepair'&&<><p>Заявка появится в блоке «В ремонте». Исполнитель и ход заявки сохранятся.</p><Field label="Что требует ремонта"><textarea required minLength={5} maxLength={1000} rows={4} value={values.markRepairReason||''} onChange={e=>set('markRepairReason',e.target.value)} placeholder="Например: требуется замена привода дверей"/></Field></>}
+   {isRepair&&(
+    canSelectRepairAssignee
+      ? <Field label="Исполнитель"><select value={values.repairAssignee} onChange={e=>set('repairAssignee',e.target.value)}>
+          <option value="">{ticket.assigned_to?'Оставить текущего исполнителя':'Без назначения'}</option>
+          {eligible.map(person=><option key={person.id} value={person.id}>{person.full_name}{person.id===pinned?.id?' · закреплённый механик':''}</option>)}
+        </select></Field>
+      : <p className="ticket-action-assignee">Исполнитель <b>{ticket.technician_name||'не назначен'}</b></p>
+   )}
+   {action==='markRepair'&&<Field label="Причина ремонта"><textarea required minLength={5} maxLength={1000} rows={3} value={values.markRepairReason||''} onChange={e=>set('markRepairReason',e.target.value)} placeholder="Например: требуется замена привода дверей"/></Field>}
 
    {action==='correct'&&<TicketCorrectionFields {...{values,set,ticket,data,eligible}}/>}
 
    {(action==='repair'||action==='result'&&ticket.priority==='ENTRAPMENT')&&<label className="ticket-release-check"><input type="checkbox" checked={values.peopleReleased} onChange={e=>set('peopleReleased',e.target.checked)}/>Люди освобождены из кабины</label>}
-   {action==='repair'&&<><Field label="Что осталось исправить · необязательно"><textarea rows={3} maxLength={900} value={values.remaining} onChange={e=>set('remaining',e.target.value)} placeholder="Можно уточнить позже"/></Field><p className="ticket-action-assignee">Исполнитель: <b>{ticket.technician_name||'Не назначен'}</b></p><p className="ticket-action-summary">{ticket.status==='NEW'?'Заявка будет ожидать принятия.':'Заявка останется открытой в текущем состоянии.'} Исполнитель и история сохранятся.</p></>}
+   {action==='repair'&&<Field label="Что осталось исправить · необязательно"><textarea rows={3} maxLength={900} value={values.remaining} onChange={e=>set('remaining',e.target.value)} placeholder="Можно уточнить позже"/></Field>}
    {action==='type'&&<><Field label="Тип заявки"><select value={values.priority} onChange={e=>set('priority',e.target.value)}><option value="NORMAL">Ремонт (обычная заявка)</option>{!ticket.second_elevator&&<option value="ENTRAPMENT">Застревание</option>}<option value="EMERGENCY">Аварийная</option><option value="HIGH">Высокий приоритет</option><option value="LOW">Низкий приоритет</option></select></Field>{ticket.priority==='ENTRAPMENT'&&values.priority!=='ENTRAPMENT'&&<label><input type="checkbox" checked={values.peopleReleased} onChange={e=>set('peopleReleased',e.target.checked)}/>Люди освобождены из кабины</label>}<Field label="Причина изменения типа"><textarea required minLength={5} maxLength={1000} rows={3} value={values.typeReason} onChange={e=>set('typeReason',e.target.value)} placeholder="Например: люди освобождены, требуется ремонт дверей"/></Field><p>Исполнитель и ход работ сохранятся. Изменение будет записано в историю.</p></>}
 
    {action==='result'&&<p className="ticket-action-summary">Укажите, что вы сделали. Заявка будет завершена, автор результата и время сохранятся в истории.</p>}

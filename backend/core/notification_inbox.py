@@ -4,7 +4,7 @@ Inbox records are not delivery acknowledgments, and marking as read must
 never accept a ticket or task. Push transports can fail independently of this
 history; privacy is enforced at creation and again at read time.
 """
-from .notification_content import inbox_text
+from .notification_content import comment_location, comment_title, inbox_text
 
 from django.db import transaction
 from django.db.models import Case, Count, F, Q, Value, When
@@ -17,7 +17,7 @@ from rest_framework.serializers import BooleanField, ChoiceField, IntegerField, 
 
 from .access import MemberAccess, org, role, technician_id, commissioning_access
 from .models import Membership, NotificationInbox, CommissioningAssignment, CommissioningMessage, CommissioningProgress, PersonalTask
-from .models import InspectionReminder
+from .models import InspectionReminder, Ticket
 
 QUIET_TICKET_EVENTS = ('accepted', 'completed', 'resumed')
 IMPORTANT_TICKET_EVENTS = ('created', 'reassigned', 'escalated')
@@ -361,6 +361,14 @@ def inbox(request):
     progress = dict(CommissioningProgress.objects.filter(
         pk__in=progress_ids, lift__project__organization=company,
     ).values_list('id', 'description'))
+    comment_tickets = {
+        ticket.pk: comment_location(ticket)
+        for ticket in Ticket.objects.filter(
+            organization=company,
+            pk__in={row.target_id for row in rows
+                    if row.event_type == 'ticket_comment' and row.target_type == 'ticket'},
+        ).select_related('building', 'elevator__building', 'second_elevator').prefetch_related('extra_elevators')
+    }
     result = []
     for row in rows:
         item = {
@@ -375,6 +383,11 @@ def inbox(request):
             item['title'] = f'Застревание · заявка №{row.target_id}'
         elif row.event_type == 'ticket':
             item['title'] = f'{TICKET_TITLES.get(row.kind, "Заявка")} №{row.target_id}'
+        elif row.event_type == 'ticket_comment' and row.target_type == 'ticket':
+            location = comment_tickets.get(row.target_id)
+            item['title'] = comment_title(location) if location else 'Комментарий к заявке'
+            if location:
+                item['comment_location'] = location
         elif row.event_type == 'task':
             item['title'] = f'{TASK_TITLES.get(row.kind, "Личное задание")} №{row.target_id}'
         if row.event_type == 'commissioning_team_chat':
