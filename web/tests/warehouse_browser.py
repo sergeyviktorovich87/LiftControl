@@ -364,6 +364,13 @@ def main():
                                        title='Обрыв фотозавесы',status='IN_PROGRESS')
         WarehouseItem.objects.create(organization=org,name='Фотозавеса BLT',article='BLT-1',on_hand=8)
         WarehouseItem.objects.create(organization=org,name='Пустая карточка',article='EMPTY-1')
+        from datetime import timedelta
+        from django.utils import timezone
+
+        now = timezone.now()
+        DutyShift.objects.create(
+            organization=org,technician=recipient,start=now-timedelta(hours=1),
+            end=now+timedelta(hours=1),acknowledged_at=now,acknowledged_by=other_user)
         client = Client()
         client.force_login(user)
         qr = temp/'label.png'
@@ -391,22 +398,12 @@ def main():
                 with sync_playwright() as playwright:
                     browser = playwright.chromium.launch(executable_path=os.getenv('LIFTCONTROL_CHROMIUM_PATH'))
                     try:
-                        from datetime import timedelta
-                        from django.utils import timezone
-
-                        now = timezone.now()
-                        shift = DutyShift.objects.create(
-                            organization=org,technician=recipient,start=now-timedelta(hours=1),
-                            end=now+timedelta(hours=1),acknowledged_at=now,acknowledged_by=other_user)
-                        try:
-                            verify_stock_summary(browser,f'http://{address}',client.cookies['sessionid'].value,
-                                                 org.pk,mechanic=True)
-                            verify_stock_summary(browser,f'http://{address}',duty.cookies['sessionid'].value,
-                                                 org.pk,mechanic=True,on_duty=True)
-                            verify_stock_summary(browser,f'http://{address}',admin.cookies['sessionid'].value,
-                                                 org.pk,mechanic=False)
-                        finally:
-                            shift.delete()
+                        verify_stock_summary(browser,f'http://{address}',client.cookies['sessionid'].value,
+                                             org.pk,mechanic=True)
+                        verify_stock_summary(browser,f'http://{address}',duty.cookies['sessionid'].value,
+                                             org.pk,mechanic=True,on_duty=True)
+                        verify_stock_summary(browser,f'http://{address}',admin.cookies['sessionid'].value,
+                                             org.pk,mechanic=False)
                         print('Stock summary: mechanic, on-duty mechanic and admin passed',flush=True)
                         download_label(browser,f'http://{address}',admin.cookies['sessionid'].value,org.pk,qr)
                         print_thermal_labels(browser,f'http://{address}',admin.cookies['sessionid'].value,org.pk)
