@@ -81,6 +81,30 @@
   .chat-shell .messenger-attach { width: 40px; }
 }
 .messenger .messenger-message-menu { display: none; }
+.messenger-title h1,.messenger-title small,.messenger-subtitle span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.messenger-title small{display:block}
+.messenger-subtitle{display:flex;align-items:center;gap:3px;max-width:100%;min-height:26px;padding:0;border:0;background:transparent;color:var(--muted);justify-content:flex-start;font-size:12px;font-weight:600;white-space:nowrap}
+.messenger-subtitle svg{flex-shrink:0}
+.messenger-private-launch{flex:none;display:inline-flex;align-items:center;gap:5px;min-height:36px;border-radius:12px;padding:4px 9px;background:var(--soft);border:1px solid var(--line);font-size:13px;font-weight:700;color:var(--text);white-space:nowrap}
+.messenger-private-launch b,.private-count{display:grid;place-items:center;min-width:18px;border-radius:10px;padding:2px 4px;background:var(--chat-accent,var(--green));color:var(--ui-surface-base,var(--surface));font-size:10px;line-height:1.15}
+.private-dialog-list,.private-people{display:grid;gap:6px;align-content:start}
+.private-people{max-height:min(480px,54dvh);overflow:auto}
+.private-person{display:flex;min-width:0;gap:10px;align-items:center;padding:9px;text-align:left;justify-content:flex-start;border-radius:12px}
+.private-person>span{display:grid;flex:1;min-width:0;gap:3px}
+.private-person b,.private-person small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.private-person small,.private-person time{font-size:12px;color:var(--muted)}
+.private-person .messenger-initial{display:grid;place-items:center;flex:none;margin:0}
+.private-dialog-row{width:100%;min-height:58px;background:var(--surface);border:1px solid var(--line)}
+.private-person-search{width:100%;margin-bottom:8px}
+.private-chat .messenger-input-row textarea{min-height:44px}
+@media(max-width:440px){
+ .chat-shell .messenger-header{gap:4px;padding-inline:6px}
+ .chat-shell .messenger-header>.icon-button,.chat-shell .messenger-menu>.icon-button{width:40px;min-width:40px;height:44px;padding:8px}
+ .chat-shell .messenger-header .messenger-avatar{width:34px;height:34px}
+ .chat-shell .messenger-title h1{font-size:17px}
+ .chat-shell .messenger-title small{margin-top:0;font-size:11px}
+ .chat-shell .messenger-subtitle{font-size:11px}
+}
 @media(max-width:700px) {
   .chat-shell .messenger-message-menu {
     display: grid;

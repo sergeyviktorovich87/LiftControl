@@ -112,6 +112,8 @@ def web_ticket(request, pk):
 
 
 def inbox_text(row):
+    if row.event_type == 'private_chat_message':
+        return ''
     if row.body:
         return row.body
     company = row.organization_id

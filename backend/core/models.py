@@ -401,6 +401,52 @@ class ChatAttachment(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
 
+class PrivateChatDialog(models.Model):
+    class Scope(models.TextChoices):
+        OPERATIONS = 'operations', 'Эксплуатация'
+        COMMISSIONING = 'commissioning', 'Пусконаладка'
+
+    organization = models.ForeignKey(Organization, on_delete=models.PROTECT)
+    scope = models.CharField(max_length=16, choices=Scope.choices)
+    person_low = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+')
+    person_high = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=('organization', 'scope', 'person_low', 'person_high'), name='private_chat_pair_per_scope'),
+            models.CheckConstraint(condition=models.Q(person_low__lt=models.F('person_high')), name='private_chat_canonical_pair'),
+            models.CheckConstraint(condition=models.Q(scope__in=('operations','commissioning')), name='private_chat_known_scope'),
+        ]
+        indexes = [models.Index(fields=('organization','scope','person_high'), name='private_chat_peer_high')]
+
+
+class PrivateChatMessage(models.Model):
+    dialog = models.ForeignKey(PrivateChatDialog, on_delete=models.PROTECT, related_name='messages')
+    author = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+')
+    client_id = models.UUIDField()
+    payload_hash = models.CharField(max_length=64)
+    body = models.TextField(max_length=4000, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    read_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=('dialog', 'author', 'client_id'), name='private_chat_repeat_protection')]
+        indexes = [models.Index(fields=('dialog','id'), name='private_chat_messages_page')]
+
+
+def private_chat_path(instance, filename):
+    return f'_private_chats/{instance.message.dialog.organization_id}/{uuid.uuid4().hex}'
+
+
+class PrivateChatAttachment(models.Model):
+    message = models.ForeignKey(PrivateChatMessage, on_delete=models.PROTECT, related_name='attachments')
+    file = models.FileField(upload_to=private_chat_path)
+    original_name = models.CharField(max_length=180)
+    content_type = models.CharField(max_length=40)
+    size = models.PositiveIntegerField()
+
+
 class DocumentFolder(models.Model):
     organization = models.ForeignKey(Organization, on_delete=models.PROTECT)
     name = models.CharField(max_length=200)
@@ -993,7 +1039,7 @@ class NotificationInbox(models.Model):
     body = models.TextField(blank=True, default='')
     delivered_at = models.DateTimeField(null=True, blank=True)
     message_read_at = models.DateTimeField(null=True, blank=True)
-    target_type = models.CharField(max_length=24)
+    target_type = models.CharField(max_length=32)
     target_id = models.BigIntegerField()
     created_at = models.DateTimeField(auto_now_add=True)
     read_at = models.DateTimeField(null=True, blank=True)
