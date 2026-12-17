@@ -226,9 +226,6 @@ def update(allow_migrations=False, retry=False, check_only=False, expected_targe
             if health() != target:
                 raise ValueError('POST_INSTALL_VERSION_MISMATCH')
         except subprocess.CalledProcessError as error:
-            if error.returncode == 75:
-                print('DEFERRED_ACTIVE_ENTRAPMENT', target, flush=True)
-                return ('deferred', target)
             failed.write_text(digest + '\n')
             raise
         except (OSError, ValueError):

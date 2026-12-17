@@ -64,9 +64,3 @@ class UpdatePreflightTests(unittest.TestCase):
         self.assertLess(check, backup)
         self.assertLess(backup, stop)
         self.assertLess(TEXT.index("PREBUILT_IMAGE_REQUIRED:"), TEXT.index("docker build --pull=false"))
-
-    def test_entrapment_check_precedes_downtime_and_cannot_be_bypassed(self):
-        stop = TEXT.index('"${base[@]}" stop api')
-        self.assertIn('require_no_open_entrapment\nstopped=1', TEXT[:stop])
-        self.assertIn("sys.exit(75 if open_alarm.exists() else 0)", TEXT[:stop])
-        self.assertIn("ENTRAPMENT_CHECK_FAILED", TEXT[:stop])

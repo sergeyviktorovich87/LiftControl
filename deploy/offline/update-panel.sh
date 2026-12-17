@@ -122,29 +122,6 @@ a=json.load(sys.stdin)["services"]["api"]
 assert a.get("environment",{}).get("LIFTCONTROL_UPDATES_DIR")=="/updates", "Неверный каталог обновлений"
 assert any(v.get("type")=="bind" and v.get("source")=="/opt/liftcontrol/updates" and v.get("target")=="/updates" and v.get("read_only") is True for v in a.get("volumes",[])), "Нужен каталог обновлений только для чтения"
 '
-# Fail closed on unavailable ticket state. Use the running API's own database
-# configuration, so legacy PostgreSQL schema/search-path settings are preserved.
-require_no_open_entrapment() {
-  local result
-  if "${base[@]}" exec -T api python manage.py shell -c "
-from core.models import Ticket
-import sys
-open_alarm = Ticket.objects.filter(priority='ENTRAPMENT').exclude(status__in=('DONE', 'CANCELED'))
-sys.exit(75 if open_alarm.exists() else 0)
-"; then
-    return 0
-  else
-    result=$?
-  fi
-  if [[ $result -eq 75 ]]; then
-    echo 'DEFERRED_ACTIVE_ENTRAPMENT: есть открытое застревание. API и воркеры не остановлены.' >&2
-    exit 75
-  fi
-  echo 'ENTRAPMENT_CHECK_FAILED: не удалось проверить застревания. API и воркеры не остановлены.' >&2
-  exit 1
-}
-require_no_open_entrapment
-
 # Automatic production updates must never fall back to building on the VPS.
 if [[ -n "${LIFTCONTROL_AUTO_EXPECTED_VERSION:-}" && ! -s "$release_dir/SERVER_IMAGE.json" ]]; then
   echo 'PREBUILT_IMAGE_REQUIRED: автообновление без готового серверного образа не запущено.' >&2
@@ -247,7 +224,8 @@ if command -v systemctl >/dev/null && [[ -d /run/systemd/system ]]; then
   systemctl daemon-reload
   systemctl enable --now liftcontrol-workers.timer
 fi
-require_no_open_entrapment
+# Open entrapment tickets do not block an authorized update. Keep their records
+# and status intact; only the normal brief API restart occurs.
 stopped=1
 "${base[@]}" stop api "${workers[@]}"
 "${base[@]}" exec -T db pg_dump -U postgres -d liftcontrol -Fc > "$backup/database.dump"
