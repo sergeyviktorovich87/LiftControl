@@ -676,7 +676,7 @@ export default function Warehouse({user,data,requests,onRequestsChanged,initialC
     {busy&&<p className="notice" role="status">Открываем карточку…</p>}
     {!catalog&&!error&&<p role="status">Загружаем склад…</p>}
     {catalog&&['stock','mine','count'].includes(tab)&&<>
-      {tab==='stock'&&<div className="warehouse-summary">
+      {tab==='stock'&&user.role!=='MECHANIC'&&<div className="warehouse-summary">
         <div><small>На складе</small><b>{format.format(stock.items.filter(row=>row.on_hand>0).length)} поз.</b></div>
         <div><small>У механиков</small><b>{pieces(stock.items.reduce((total,row)=>total+row.held,0))}</b></div>
         <div><small>Требуют пополнения</small><b>{format.format(stock.items.filter(row=>row.available<=row.minimum).length)} поз.</b></div>
