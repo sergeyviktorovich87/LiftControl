@@ -1,7 +1,7 @@
 name: Verify compact offline update
 on:
   push:
-    paths: ['deploy/offline/**', 'backend/**', 'web/**', 'docs/GITHUB_UPDATES.md', 'tests/test_github_updater.py', '.github/workflows/offline-patch.yml']
+    paths: ['deploy/offline/**', 'backend/**', 'web/**', 'docs/GITHUB_UPDATES.md', 'tests/test_github_updater.py', 'tests/test_update_preflight.py', '.github/workflows/offline-patch.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -50,6 +50,8 @@ jobs:
           python3 -m unittest discover -s tests -p test_rollback_image_retention.py -v
           python3 -m unittest discover -s tests -p test_backup_retention.py -v
           python3 -m unittest discover -s tests -p test_prebuilt_image.py -v
+          python3 -m unittest discover -s tests -p test_update_preflight.py -v
+          bash -n deploy/offline/update-panel.sh
           bash -n deploy/offline/install-auto-update.sh
           node --test web/tests/pwa-worker.test.cjs
       - name: Prepare exact source update and check its manifest
