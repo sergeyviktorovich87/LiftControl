@@ -28,15 +28,15 @@ class UpdatePreflightTests(unittest.TestCase):
         self.backup = self.root / "backup"
 
     def test_shared_filesystem_budgets_media_and_database_together(self):
-        with patch("shutil.disk_usage", return_value=SimpleNamespace(free=GIB + 79)):
+        with patch("shutil.disk_usage", return_value=SimpleNamespace(free=GIB + 99)):
             with self.assertRaisesRegex(SystemExit, "UPDATE_SPACE_BEFORE_STOP"):
                 check_space(self.media, self.media, self.backup, 20)
-        with patch("shutil.disk_usage", return_value=SimpleNamespace(free=GIB + 80)) as usage:
+        with patch("shutil.disk_usage", return_value=SimpleNamespace(free=GIB + 100)) as usage:
             check_space(self.media, self.media, self.backup, 20)
             usage.assert_called_once()
 
     def test_media_relocation_retains_larger_reserve(self):
-        with patch("shutil.disk_usage", return_value=SimpleNamespace(free=GIB + 109)):
+        with patch("shutil.disk_usage", return_value=SimpleNamespace(free=GIB + 129)):
             with self.assertRaisesRegex(SystemExit, "UPDATE_SPACE_BEFORE_STOP"):
                 check_space(self.media, self.root / "new-media", self.backup, 20)
 
@@ -50,7 +50,7 @@ class UpdatePreflightTests(unittest.TestCase):
 
         with patch.object(Path, "stat", stat), patch(
             "shutil.disk_usage",
-            side_effect=lambda path: SimpleNamespace(free=GIB + (20 if path == self.media else 60)),
+            side_effect=lambda path: SimpleNamespace(free=GIB + (20 if path == self.media else 80)),
         ) as usage:
             check_space(self.media, self.media, self.backup, 20)
             self.assertEqual(usage.call_count, 2)

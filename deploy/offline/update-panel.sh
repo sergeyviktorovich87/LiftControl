@@ -181,12 +181,13 @@ def check_space(source, destination, backup_dir, database_bytes):
     source = Path(source).resolve(strict=True)
     destination = Path(destination).resolve()
     media_bytes = directory_bytes(source)
-    # Preserve the existing reserve for verified copies and initial media migration.
+    # Reserve the first database dump plus the old post-dump reserve,
+    # and keep the existing reserve for media and initial migration.
     media_copies = 2 if source == destination else 5
     budgets = {}
     for location, extra in (
         (destination, media_bytes * media_copies),
-        (backup_dir, database_bytes * 3),
+        (backup_dir, database_bytes * 4),
     ):
         location = existing_parent(location)
         device = location.stat().st_dev
@@ -234,17 +235,6 @@ test -s "$backup/database.dump"
 # interrupted copy can be repeated and a conflicting destination stops migration.
 install -d -o root -g root -m 0711 /srv/liftcontrol-data
 install -d -o 10001 -g 10001 -m 0700 /srv/liftcontrol-data/media
-python3 - "$old_media" "$backup/database.dump" <<'PY'
-from pathlib import Path
-import shutil,sys
-source=Path(sys.argv[1])
-size=sum(p.stat().st_size for p in source.rglob('*') if p.is_file())
-destination=Path('/srv/liftcontrol-data/media')
-copies=2 if source==destination else 5
-required=size*copies+Path(sys.argv[2]).stat().st_size*3+1024**3
-if shutil.disk_usage(destination).free<required:
-    raise SystemExit('Недостаточно места для переноса и резервной копии. Нужно свободно примерно %.1f ГБ.' % (required/1024**3))
-PY
 if [[ "$old_media" != /srv/liftcontrol-data/media ]]; then
   docker run --rm --read-only --network none --cap-drop ALL --security-opt no-new-privileges --user 10001:10001 \
     --volumes-from "$container":ro -v /srv/liftcontrol-data/media:/new-media \
