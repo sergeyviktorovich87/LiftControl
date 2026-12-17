@@ -122,11 +122,12 @@ def can_assign_ticket(user):
 
 @transaction.atomic
 def create_ticket(user, validated, *, offline_at=None):
+    from .models import Building, Elevator
+    from .duty_flow import lock_duty_boundary
+    company = org(user)
+    lock_duty_boundary(company.pk)
     if not (can_create_ticket(user) or (offline_at is not None and is_on_duty(user, offline_at))):
         raise PermissionDenied('Создавать заявки может диспетчер или механик на действующем дежурстве.')
-    from .models import Building, Elevator, Organization
-    company = org(user)
-    Organization.objects.select_for_update().get(pk=company.pk)
     selected_lift = validated.get('elevator')
     selected_other = validated.get('second_elevator')
     validated = dict(validated)
@@ -496,7 +497,11 @@ def record_ticket_type_change(ticket, user, previous_priority, reason):
 
 @transaction.atomic
 def change_ticket_type(user, ticket_id, priority, reason, people_released=False):
-    ticket=Ticket.objects.select_for_update().get(pk=ticket_id,organization=org(user))
+    company = org(user)
+    if priority == Ticket.Priority.ENTRAPMENT:
+        from .duty_flow import lock_duty_boundary
+        lock_duty_boundary(company.pk)
+    ticket=Ticket.objects.select_for_update().get(pk=ticket_id,organization=company)
     if not can_change_ticket_type(user,ticket):
         raise PermissionDenied('Изменить тип открытой заявки может исполнитель, дежурный или диспетчер.')
     if priority not in Ticket.Priority.values:

@@ -1,4 +1,5 @@
 """Audited acknowledgment and consensual handover; no permanent duty role."""
+from datetime import timedelta
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -6,6 +7,14 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from .access import org, manager, role, technician_id, audit
 from .models import AuditEvent, DutyShift, DutySwap, Membership, Organization, Technician, Ticket
 from .roster import get_config, on_leave
+
+
+EARLY_ACCEPT_WINDOW = timedelta(hours=2)
+
+
+def lock_duty_boundary(organization_id):
+    """Serialize shift handover with new alarms and priority escalation."""
+    Organization.objects.select_for_update(no_key=True).get(pk=organization_id)
 
 
 def current_shift(user):
@@ -39,7 +48,7 @@ def early_shift(organization, now, current=None, *, lock=False):
     if previous.start >= now:
         return None, None
     incoming = shifts.filter(start__gt=now).order_by('start', 'pk').first()
-    if not incoming or incoming.start != previous.end:
+    if not incoming or incoming.start != previous.end or incoming.start - now > EARLY_ACCEPT_WINDOW:
         return None, None
     if shifts.filter(start__lt=incoming.end, end__gt=now).exclude(pk__in=[previous.pk, incoming.pk]).exists():
         return None, None
@@ -48,8 +57,9 @@ def early_shift(organization, now, current=None, *, lock=False):
 
 @transaction.atomic
 def acknowledge(user, shift_id, early=False):
-    Organization.objects.select_for_update().get(pk=org(user).pk)
-    shift = get_object_or_404(DutyShift.objects.select_for_update(), pk=shift_id, organization=org(user))
+    company = org(user)
+    lock_duty_boundary(company.pk)
+    shift = get_object_or_404(DutyShift.objects.select_for_update(), pk=shift_id, organization=company)
     now = timezone.now()
     if role(user) != 'MECHANIC' or technician_id(user) != shift.technician_id or shift.end <= now:
         raise PermissionDenied('Принять можно только своё незавершённое дежурство.')
@@ -59,7 +69,7 @@ def acknowledge(user, shift_id, early=False):
     if now < shift.start:
         previous, candidate = early_shift(shift.organization, now, lock=True)
         if not candidate or candidate.pk != shift.pk:
-            raise PermissionDenied('Досрочно можно принять только ближайшую смену без разрыва в графике.')
+            raise PermissionDenied('Досрочно можно принять ближайшую смену не раньше чем за два часа до её начала, без разрыва в графике.')
         if early is not True:
             raise ValidationError('Подтвердите досрочную передачу дежурства.')
         if on_leave(get_config(shift.organization), shift.technician_id, now, shift.end, shift.organization):

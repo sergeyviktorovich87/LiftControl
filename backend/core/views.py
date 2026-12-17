@@ -255,7 +255,11 @@ class TicketViewSet(TenantViewSet):
         if role(request.user) not in PRIVILEGED:
             raise PermissionDenied('Изменить исходные сведения может только диспетчер или руководитель.')
         from django.shortcuts import get_object_or_404
-        ticket = get_object_or_404(Ticket.objects.select_for_update(), pk=kwargs['pk'], organization=org(request.user))
+        company = org(request.user)
+        if getattr(request.data, 'get', lambda key: None)('priority') == Ticket.Priority.ENTRAPMENT:
+            from .duty_flow import lock_duty_boundary
+            lock_duty_boundary(company.pk)
+        ticket = get_object_or_404(Ticket.objects.select_for_update(), pk=kwargs['pk'], organization=company)
         if ticket.status != Ticket.Status.NEW:
             raise ValidationError('Исходные сведения меняются только до принятия заявки.')
         allowed = ('title', 'description', 'priority')
@@ -288,7 +292,11 @@ class TicketViewSet(TenantViewSet):
         from django.utils.dateparse import parse_datetime
         from .ticket_flow import can_correct_ticket
         from .ticket_corrections import LABELS, apply_correction
-        ticket = get_object_or_404(Ticket.objects.select_for_update(), pk=pk, organization=org(request.user))
+        company = org(request.user)
+        if getattr(request.data, 'get', lambda key: None)('priority') == Ticket.Priority.ENTRAPMENT:
+            from .duty_flow import lock_duty_boundary
+            lock_duty_boundary(company.pk)
+        ticket = get_object_or_404(Ticket.objects.select_for_update(), pk=pk, organization=company)
         if not can_correct_ticket(request.user, ticket):
             raise PermissionDenied('Нет права исправлять эту заявку.')
         allowed = LABELS.keys()
