@@ -146,7 +146,7 @@ def _message_data(row, actor, company_id, scope):
 
 
 def _files(request):
-    uploads = request.FILES.getlist('files') or request.FILES.getlist('files[]')
+    uploads = request.FILES.getlist('files') + request.FILES.getlist('files[]')
     if len(uploads) > MAX_MULTIPART_FILES or any(not 0 < f.size <= MAX_FILE_BYTES for f in uploads):
         raise ValidationError(f'До {MAX_MULTIPART_FILES} файлов размером до {MAX_FILE_MB} МБ каждый.')
     prepared = []

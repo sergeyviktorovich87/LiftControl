@@ -166,7 +166,9 @@ class _NotificationsPageState extends State<NotificationsPage> {
           final commissioning = target == 'commissioning_private_chat';
           if (c.me['private_chat_api'] != 1 ||
               (commissioning && c.me['can_commissioning'] != true) ||
-              (!commissioning && c.me['commissioning_only'] == true)) return;
+              (!commissioning && c.me['commissioning_only'] == true)) {
+            return;
+          }
           Navigator.push(
             context,
             MaterialPageRoute<void>(

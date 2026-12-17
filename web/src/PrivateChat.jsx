@@ -108,7 +108,7 @@ function PrivateDialog({request,id,user,section,onBack,onRead}){
  const [rows,setRows]=useState([]),[before,setBefore]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const [text,setText]=useState(''),[files,setFiles]=useState([]),[search,setSearch]=useState(false),[query,setQuery]=useState(''),[found,setFound]=useState([]),[searchMore,setSearchMore]=useState(null),[searchPending,setSearchPending]=useState(false);
  const operation=useRef(null),active=useRef(false),read=useRef(0),pending=useRef(false),bottom=useRef(true),first=useRef(true),cursor=useRef(0);
- const viewport=useRef(null),tail=useRef(null),history=useRef(null),upload=useRef(null);
+ const viewport=useRef(null),tail=useRef(null),history=useRef(null),upload=useRef(null),field=useRef(null);
  const queryRef=useRef(query);queryRef.current=query;
  const errorHandler=useCallback(e=>{
   if(active.current){setError(e.message);if(isDenied(e)){setDialog(null);setRows([]);setFound([]);setPeople([]);}}
@@ -153,6 +153,9 @@ function PrivateDialog({request,id,user,section,onBack,onRead}){
   if(history.current&&el){el.scrollTop=history.current.top+(el.scrollHeight-history.current.height);history.current=null;}
   else if(bottom.current&&!query)tail.current?.scrollIntoView({block:'end'});
  },[rows.length,query]);
+ useLayoutEffect(()=>{
+  if(field.current){field.current.style.height='auto';field.current.style.height=Math.min(field.current.scrollHeight,140)+'px';}
+ },[text,Boolean(dialog)]);
  const mark=useCallback(()=>{
   const latest=rows.findLast(m=>m.author!==user.id)?.id;
   if(!latest||latest<=read.current||document.hidden||!bottom.current||query||!dialog)return;
@@ -232,7 +235,7 @@ function PrivateDialog({request,id,user,section,onBack,onRead}){
   {dialog&&<form className="messenger-compose" onSubmit={send}>
    {files.length>0&&<div className="pending-attachments">{files.map((f,i)=><span key={i}>{f.name}<button type="button" aria-label={'Убрать '+f.name} disabled={busy} onClick={()=>{operation.current=null;setFiles(v=>v.filter((_,idx)=>idx!==i));}}><X size={14}/></button></span>)}</div>}
    <div className="messenger-input-row"><label className="icon-button messenger-attach" title="Прикрепить файлы"><Paperclip size={22}/><input ref={upload} type="file" multiple aria-label="Прикрепить файлы" onChange={choose} disabled={busy}/></label>
-    <textarea rows={1} value={text} disabled={busy} maxLength={4000} placeholder="Личное сообщение…" aria-label="Личное сообщение" onChange={e=>{operation.current=null;setText(e.target.value);}}/>
+    <textarea ref={field} rows={1} value={text} disabled={busy} maxLength={4000} placeholder="Личное сообщение…" aria-label="Личное сообщение" onChange={e=>{operation.current=null;setText(e.target.value);}}/>
     <label className="icon-button messenger-attach messenger-camera" title="Снять фото"><Camera size={22}/><input type="file" aria-label="Снять фото" accept="image/*" capture="environment" onChange={choose} disabled={busy}/></label>
     <button className="messenger-send" aria-label="Отправить личное сообщение" disabled={busy||(!text.trim()&&!files.length)}><Send size={20}/></button>
    </div>

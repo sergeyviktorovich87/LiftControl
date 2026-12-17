@@ -31,7 +31,8 @@ class BoundedUploadHandler(FileUploadHandler):
         self.files = 0
         path = self.request.path.rstrip('/')
         multiple = path in ('/api/chat', '/api/commissioning/chat') or re.fullmatch(
-            r'/api/commissioning/\d+/(?:messages|lifts/\d+/progress)', path)
+            r'/api/commissioning/\d+/(?:messages|lifts/\d+/progress)', path) or re.fullmatch(
+            r'/api/(?:commissioning/)?chat-private/\d+/messages', path)
         self.max_files = MAX_MULTIPART_FILES if multiple else 1
         self.too_large = bool(content_length and
                               content_length > self.max_files * MAX_FILE_BYTES + 1024**2)

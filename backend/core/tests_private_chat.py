@@ -82,6 +82,8 @@ class PrivateChatTests(TestCase):
         row = NotificationInbox.objects.get(event_type='private_chat_message')
         self.assertEqual((row.user, row.target_id, row.target_type), (self.b, chat, 'private_chat'))
         self.assertEqual(inbox_text(row), '')
+        row.body = 'Unexpected private body in transport record'
+        self.assertEqual(inbox_text(row), '')
         self.assertNotIn(item['body'], str(inbox_push_payload(row)))
         self.assertTrue(target(row).endswith(f'#chat/private/{chat}'))
         self.assertEqual(self.as_user(self.b).get(self.operations).json()['unread'], 1)
@@ -112,10 +114,11 @@ class PrivateChatTests(TestCase):
     def test_private_attachment_and_eligibility_follow_active_scope(self):
         chat = self.create(path=self.commissioning, peer=self.d)
         sent = self.as_user(self.a).post(f'{self.commissioning}{chat}/messages/', {
-            'client_id':str(uuid4()), 'files': SimpleUploadedFile('sample.txt', b'picture data'),
+            'client_id':str(uuid4()), 'files': [SimpleUploadedFile('sample.txt', b'picture data'),SimpleUploadedFile('other.txt', b'other data')],
         })
         self.assertEqual(sent.status_code, 201, sent.content)
-        a = sent.json()['message']['attachments'][0]
+        first, second = sent.json()['message']['attachments']
+        a = first if first['name']=='sample.txt' else second
         self.assertEqual(MediaAsset.objects.count(), 0)
         data = self.as_user(self.d).get(a['url'])
         self.assertEqual(data.status_code, 200)

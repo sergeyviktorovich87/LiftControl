@@ -540,8 +540,9 @@ class _PrivateChatDialogPageState extends State<PrivateChatDialogPage> {
         !_inScope ||
         _loading ||
         _blocked ||
-        (older && _next == null))
+        (older && _next == null)) {
       return;
+    }
     _loading = true;
     final revision = _revision;
     final before = older ? _next : null;
@@ -567,7 +568,7 @@ class _PrivateChatDialogPageState extends State<PrivateChatDialogPage> {
                 '${_path}search/',
                 method: 'POST',
                 expectedOrganization: widget.organization,
-                data: {'query': query, if (before != null) 'before': before},
+                data: {'query': query, 'before': ?before},
               ),
       );
 
@@ -616,12 +617,14 @@ class _PrivateChatDialogPageState extends State<PrivateChatDialogPage> {
         _search ||
         _readBusy ||
         !_scroll.hasClients ||
-        _scroll.offset > 60)
+        _scroll.offset > 60) {
       return;
+    }
     var through = _readThrough;
     for (final item in _byId.entries) {
-      if (item.key > through && item.value['author'] != c.me['id'])
+      if (item.key > through && item.value['author'] != c.me['id']) {
         through = item.key;
+      }
     }
     if (through > _readThrough) unawaited(_markRead(through));
   }
@@ -704,7 +707,7 @@ class _PrivateChatDialogPageState extends State<PrivateChatDialogPage> {
                 imageQuality: 78,
               )
             : await picker.pickVideo(source: ImageSource.gallery);
-        next = [if (file != null) file];
+        next = [?file];
       }
       if (_files.length + next.length > maxMultipartFiles) {
         throw const ApiError('Слишком много вложений на сообщение.');
@@ -734,8 +737,9 @@ class _PrivateChatDialogPageState extends State<PrivateChatDialogPage> {
         !_inScope ||
         _peer == null ||
         !c.canWrite ||
-        (body.isEmpty && _files.isEmpty))
+        (body.isEmpty && _files.isEmpty)) {
       return;
+    }
     final clientId = _clientId ??= c.newOperationId();
     setState(() => _busy = true);
     try {
@@ -982,6 +986,7 @@ class _PrivateChatDialogPageState extends State<PrivateChatDialogPage> {
               ],
               Expanded(
                 child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(

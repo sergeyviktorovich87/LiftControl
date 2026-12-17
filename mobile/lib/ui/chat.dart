@@ -106,7 +106,9 @@ class _ChatPageState extends State<ChatPage> {
 
   Future<void> _loadPrivateUnread() async {
     if (!_hasPrivateChat || _loadingPrivateUnread || !mounted ||
-        c.organization != _org || !c.canWrite) return;
+        c.organization != _org || !c.canWrite) {
+      return;
+    }
     _loadingPrivateUnread = true;
     try {
       final result = await c.request(
@@ -702,6 +704,7 @@ class _ChatPageState extends State<ChatPage> {
               const SizedBox(width: 10),
               Expanded(
                 child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
