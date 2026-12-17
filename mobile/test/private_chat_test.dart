@@ -172,6 +172,7 @@ void main() {
           find.byKey(const Key('private-chat-input')),
           'Принял',
         );
+        await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('Отправить'));
         await tester.pumpAndSettle();
         expect(find.text('Принял'), findsOneWidget);
