@@ -31,6 +31,8 @@ def target(item):
     if item.target_type in ('ticket','ticket_delivery'):return base+f'&ticket={item.target_id}#tickets'
     if item.target_type=='chat':return base+'#chat'
     if item.target_type=='commissioning_chat':return base+'#commissioning-chat'
+    if item.target_type=='private_chat':return base+f'#chat/private/{item.target_id}'
+    if item.target_type=='commissioning_private_chat':return base+f'#commissioning-chat/private/{item.target_id}'
     if item.target_type=='commissioning':return base+f'#commissioning/project/{item.target_id}'
     if item.target_type=='part':return base+'#parts'
     return base+'#notifications'

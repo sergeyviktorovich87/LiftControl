@@ -15,6 +15,7 @@ from .notification_preferences import allows, personal_commissioning
 
 logger = logging.getLogger('liftcontrol.push')
 INBOX_PUSH_TARGET_KEYS = {'vacation':'vacation_id', 'duty':'duty_id', 'commissioning': 'project_id', 'commissioning_chat': 'message_id',
+                          'private_chat': 'dialog_id', 'commissioning_private_chat': 'dialog_id',
                           'inspection': 'elevator_id', 'ticket_delivery': 'ticket_id', 'chat': 'message_id', 'ticket': 'ticket_id'}
 
 
@@ -34,7 +35,7 @@ def inbox_push_allowed(item, now):
         ).exists()
             and allows(item.user_id, item.organization_id, 'entrapment', now=now, duty_alarm=True))
     return allows(item.user_id, item.organization_id, 'updates', now=now,
-                  personal=lambda: item.target_type in ('inspection', 'ticket_delivery', 'vacation', 'duty') or
+                  personal=lambda: item.target_type in ('inspection', 'ticket_delivery', 'vacation', 'duty', 'private_chat', 'commissioning_private_chat') or
                   item.event_type == 'commissioning_action' or personal_commissioning(item))
 
 

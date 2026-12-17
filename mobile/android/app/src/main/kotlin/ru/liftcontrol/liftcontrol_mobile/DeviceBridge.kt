@@ -48,7 +48,11 @@ object DeviceBridge {
         }
         if (!PushState.prefs(activity).getBoolean("active", false)) return null
         if (target == "app_update" && ticket > 0) return mapOf("target" to "app_update")
-        if (org <= 0 || ticket <= 0 || target !in listOf("ticket", "ticket_delivery", "task", "commissioning", "commissioning_chat", "chat", "ticket_comment", "inspection")) return null
+        val privateChat = target == "private_chat" || target == "commissioning_private_chat"
+        if (privateChat && eventId <= 0L) return null
+        if (org <= 0 || ticket <= 0 ||
+            (!privateChat && target !in listOf("ticket", "ticket_delivery", "task",
+                "commissioning", "commissioning_chat", "chat", "ticket_comment", "inspection"))) return null
         return mapOf("organization" to org, target to ticket, "target" to target, "event_id" to eventId)
     }
     fun attach(activity: Activity, engine: FlutterEngine) {

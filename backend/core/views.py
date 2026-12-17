@@ -48,6 +48,8 @@ def me(request):
     pwa_icon = organization_icon_url(organization.name, 192)
     is_adjuster = role(request.user) == 'ADJUSTER'
     has_commissioning = commissioning_access(request.user)
+    from .private_chat import eligible_people, OPERATIONS, COMMISSIONING
+    private_chat_enabled = eligible_people(organization.pk, COMMISSIONING if is_adjuster else OPERATIONS).filter(user_id=request.user.pk).exists()
     if is_adjuster:
         return Response({
             'id': request.user.pk, 'name': request.user.get_full_name() or request.user.username,
@@ -58,7 +60,7 @@ def me(request):
             'can_manage_access': False, 'can_create_ticket': False, 'vacation_api':1,
             'field_ops_api': 0, 'offline_sync_api': 0, 'media_api': 0, 'self_push_api': 1,
             'commissioning_sync_api': 1,
-            'notification_live_api':1, 'notification_counts_api': 1,
+            'notification_live_api':1, 'notification_counts_api': 1, 'private_chat_api': int(private_chat_enabled),
             'nameplates_api': 1, 'home_condition_api': 0, 'message_receipts_api': 1, 'notification_content_api': 1, 'notification_push_read_api': 1, 'commissioning_notification_tabs': 1,
             'timezone': organization.timezone, 'utc_offset_minutes': int(timezone.now().astimezone(ZoneInfo(organization.timezone)).utcoffset().total_seconds()//60), 'server_time': timezone.now(),
             'csrf': get_token(request),
@@ -78,6 +80,7 @@ def me(request):
         incoming = None
     return Response({'avatar_api': 1, 'avatar_url': avatar, 'pwa_icon_url': pwa_icon, 'staff_directory_api': 1,
         'commissioning_only':False, 'can_commissioning':has_commissioning, 'commissioning_sync_api':1,
+        'private_chat_api': int(private_chat_enabled),
         'notification_live_api':1, 'notification_counts_api':1, 'notification_push_read_api':1, 'lift_documents_api':1, 'commissioning_notification_tabs':1,
         'chat_design_api':1, 'nameplates_api':1, 'home_condition_api':1, 'message_receipts_api':1, 'notification_content_api':1, 'ticket_delivery_api':1, 'duty_analytics_api':1, 'mechanics_api':1, 'warehouse_api':1, 'can_manage_part_requests':admin_user(request.user),
         'can_manage_lift_documents': admin_user(request.user),

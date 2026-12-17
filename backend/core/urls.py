@@ -61,7 +61,7 @@ urlpatterns += [path('media/',media_api.catalogue),path('media/stats/',media_api
     path('media/<uuid:asset_id>/<str:variant>/',media_api.download)]
 
 
-from . import commissioning, notification_inbox, message_receipts, notification_content, receipt_details, home_condition
+from . import commissioning, notification_inbox, message_receipts, notification_content, receipt_details, home_condition, private_chat
 from . import home_feed
 urlpatterns += [
     path('home/feed/', home_feed.feed),
@@ -120,6 +120,17 @@ urlpatterns += [
     path('commissioning/<int:pk>/messages/', commissioning.send_message),
     path('commissioning/<int:pk>/archive/', commissioning.archive_project),
 ]
+for scope, prefix in private_chat.PREFIX.items():
+    kwargs = {'scope': scope}
+    urlpatterns += [
+        path(prefix, private_chat.dialogs, kwargs),
+        path(prefix+'participants/', private_chat.participants, kwargs),
+        path(prefix+'<int:dialog_id>/', private_chat.dialog, kwargs),
+        path(prefix+'<int:dialog_id>/messages/', private_chat.messages, kwargs),
+        path(prefix+'<int:dialog_id>/search/', private_chat.search, kwargs),
+        path(prefix+'<int:dialog_id>/read/', private_chat.read, kwargs),
+        path(prefix+'<int:dialog_id>/attachments/<int:attachment_id>/', private_chat.attachment, kwargs),
+    ]
 
 from . import document_folders
 urlpatterns += [path("document-folders/", document_folders.explorer)]

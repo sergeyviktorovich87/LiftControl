@@ -55,7 +55,7 @@ def _enqueue(organization, user_ids, event_type, event_id, kind, title,
                           commissioning_push_after=timezone.now() if push else None)
         for uid in unique
     ], ignore_conflicts=True)
-    if target_type in ('vacation','duty','chat','commissioning','commissioning_chat','inspection','ticket_delivery','part','push_test') or event_type=='ticket_comment' or (push and kind=='duty_handover_blocked'):
+    if target_type in ('vacation','duty','chat','commissioning','commissioning_chat','inspection','ticket_delivery','part','push_test','private_chat','commissioning_private_chat') or event_type=='ticket_comment' or (push and kind=='duty_handover_blocked'):
         from .planning_push import enqueue
         enqueue(organization, unique, event_type, event_id)
 
@@ -188,6 +188,10 @@ def _visible_inbox(user, company):
     own_chat=ChatMessage.objects.filter(organization=company,author=user).values('pk')
     own_commissioning=CommissioningMessage.objects.filter(organization=company,author=user).values('pk')
     rows=rows.exclude(event_type='ticket',event_id__in=own_events).exclude(event_type='ticket_comment',event_id__in=own_comments).exclude(target_type='chat',target_id__in=own_chat).exclude(target_type='commissioning_chat',target_id__in=own_commissioning)
+    from .private_chat import TARGETS, visible_dialogs
+    for scope, target in TARGETS.items():
+        current_dialogs = visible_dialogs(company.pk, scope, user.pk).values('pk')
+        rows = rows.filter(~Q(target_type=target) | Q(target_id__in=current_dialogs))
     current_role = role(user)
     if current_role not in ('ADMIN','DIRECTOR'):
         from .models import VacationRequest
@@ -207,7 +211,7 @@ def _visible_inbox(user, company):
         lift__project__organization=company,
     ).values_list('lift__project_id', flat=True)
     if not commissioning_access(user):
-        rows = rows.exclude(target_type__in=['commissioning', 'commissioning_chat'])
+        rows = rows.exclude(target_type__in=['commissioning', 'commissioning_chat', 'commissioning_private_chat'])
     elif current_role not in ('ADMIN', 'DIRECTOR'):
         progress = CommissioningProgress.objects.filter(
             lift__project__organization=company, lift__assignments__user=user,
@@ -216,7 +220,7 @@ def _visible_inbox(user, company):
         rows = rows.filter(~Q(event_type='commissioning_progress') | Q(event_id__in=progress))
     if current_role == 'ADJUSTER':
         return rows.filter(Q(target_type='commissioning', target_id__in=projects) |
-                           Q(target_type='commissioning_chat') | Q(target_type='vacation') | Q(target_type='push_test'))
+                           Q(target_type__in=('commissioning_chat','commissioning_private_chat')) | Q(target_type='vacation') | Q(target_type='push_test'))
     if current_role in ('ADMIN', 'DIRECTOR', 'DISPATCHER'):
         if current_role == 'DISPATCHER':
             return rows.filter(~Q(target_type='commissioning') |
@@ -320,7 +324,7 @@ def inbox(request):
     category = request.query_params.get('category')
     if category not in (None, 'ordinary', 'entrapment', 'commissioning'):
         raise ValidationError({'category': 'Укажите обычные, важные или уведомления наладки.'})
-    commissioning = Q(target_type__in=('commissioning', 'commissioning_chat'))
+    commissioning = Q(target_type__in=('commissioning', 'commissioning_chat', 'commissioning_private_chat'))
     separate = request.query_params.get('group_commissioning') == '1' or category == 'commissioning'
     category_filters = {
         'entrapment': Q(important=True),
@@ -376,7 +380,7 @@ def inbox(request):
             'body': inbox_text(row),
             'target_type': row.target_type, 'target_id': row.target_id,
             'created_at': row.created_at, 'read_at': row.read_at,
-            'category': ('commissioning' if separate and row.target_type in ('commissioning', 'commissioning_chat')
+            'category': ('commissioning' if separate and row.target_type in ('commissioning', 'commissioning_chat', 'commissioning_private_chat')
                          else 'entrapment' if row.important else 'ordinary'),
         }
         if row.important:

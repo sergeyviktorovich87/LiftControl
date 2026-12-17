@@ -37,7 +37,7 @@ import TicketWorkflow from './TicketWorkflow';
 import DutyStatus from './DutyStatus';
 import ArchiveDialog from './ArchiveDialog';
 import Tasks from './Tasks';
-import ChatMedia from './ChatMedia';
+import ChatWorkspace from './PrivateChat';
 import useChatOutbox from './useChatOutbox';
 const navGroups=[
  [
@@ -64,7 +64,7 @@ const commissioningPages=['commissioning','commissioning-chat'];
 function UnreadBadge({count}){
  return count>0?<span className="unread-count" aria-label={count+' непрочитанных'}>{count>99?'99+':count}</span>:null;
 }
-const pageFromHash=()=>location.hash.startsWith('#technicians/')?'technicians':location.hash.startsWith('#vacations/')?'vacations':location.hash.startsWith('#duty/')?'duty':location.hash.startsWith('#commissioning/')?'commissioning':location.hash.startsWith('#settings/')?'settings':location.hash==='#maintenance'?'objects':location.hash.slice(1);
+const pageFromHash=()=>location.hash.startsWith('#chat/private')?'chat':location.hash.startsWith('#commissioning-chat/private')?'commissioning-chat':location.hash.startsWith('#technicians/')?'technicians':location.hash.startsWith('#vacations/')?'vacations':location.hash.startsWith('#duty/')?'duty':location.hash.startsWith('#commissioning/')?'commissioning':location.hash.startsWith('#settings/')?'settings':location.hash==='#maintenance'?'objects':location.hash.slice(1);
 const initialData={buildings:[],elevators:[],technicians:[],tickets:[],maintenance:[],documents:[],parts:[],tasks:[]};
 const inventoryLabel=lift=>lift.inventory_number_missing?'Нет':lift.inventory_number;
 async function loadSections(names,signal){
@@ -229,9 +229,9 @@ export default function App(){
    url.searchParams.delete('pushResult');history.replaceState(history.state,'',url);
  },[]);
  useEffect(()=>{if(!notice)return;const timer=setTimeout(()=>setNotice(''),6500);return()=>clearTimeout(timer);},[notice]);
- const go=(p,target=p)=>{backNavigation.clear();if(p==='home')window.dispatchEvent(new Event('liftcontrol-home-requested'));if(location.hash!=='#'+target&&(target!==p||pageFromHash()!==p)){
+ const go=(p,target=p)=>{backNavigation.clear();if(p==='home')window.dispatchEvent(new Event('liftcontrol-home-requested'));const leavingPrivate=/^#(?:chat|commissioning-chat)\/private(?:\/|$)/.test(location.hash);if(location.hash!=='#'+target&&(target!==p||pageFromHash()!==p||leavingPrivate)){
     history.pushState({lcPage:true},'','#'+target);
-    if(target!==p)window.dispatchEvent(new HashChangeEvent('hashchange'));
+    if(target!==p||leavingPrivate)window.dispatchEvent(new HashChangeEvent('hashchange'));
   }
   setPage(p);setMenu(false);setSearch('');setModal(null);window.scrollTo({top:0});};
  const pageBack=()=>{
@@ -310,12 +310,12 @@ export default function App(){
       initialCode={warehouseTarget?.scope===countScope?warehouseTarget.code:null} onInitialOpen={clearWarehouseTarget}
       onShareToChat={item=>discuss('warehouse',item)} requests={<PartsList user={user} data={data} embedded onCreate={()=>open('parts')} onOpen={part=>open('parts',part)} onRefresh={load} refreshing={loading}/>}/>
    : <PartsList key={countScope} user={user} data={data} onCreate={()=>open('parts')} onOpen={part=>open('parts',part)} onRefresh={load} refreshing={loading}/>)}
- {page==='chat'&&!user.commissioning_only&&<ChatMedia key={countScope} user={user} onBack={pageBack} onOpenMenu={swipeMenu?undefined:()=>setMenu(true)} menuButton={menuButton} drafts={chatDrafts.current} outbox={outbox} onRead={countsChanged} data={data} initialMessage={notificationTarget?.type==='chat'?notificationTarget.id:null} onMessageOpened={()=>setNotificationTarget(null)} initialReference={chatQuote?.scope===countScope?chatQuote.reference:null} onReferenceChange={changeChatQuote} onOpenReference={openReference}/>}
+ {page==='chat'&&!user.commissioning_only&&<ChatWorkspace key={countScope} user={user} onBack={pageBack} openPrivate={id=>go('chat',id===false?'chat':'chat/private'+(id?'/'+id:''))} onOpenMenu={swipeMenu?undefined:()=>setMenu(true)} menuButton={menuButton} drafts={chatDrafts.current} outbox={outbox} onRead={countsChanged} data={data} initialMessage={notificationTarget?.type==='chat'?notificationTarget.id:null} onMessageOpened={()=>setNotificationTarget(null)} initialReference={chatQuote?.scope===countScope?chatQuote.reference:null} onReferenceChange={changeChatQuote} onOpenReference={openReference}/>}
  {page==='tasks'&&<Tasks data={data} user={user} initialTask={notificationTarget?.type==='task'?notificationTarget.id:null} onTaskOpened={()=>setNotificationTarget(null)} onChanged={load} createRequested={taskCreateRequested} onCreateHandled={()=>setTaskCreateRequested(false)}/>}
  {page==='technicians'&&user.mechanics_api===1&&<Mechanics key={user.organization_id} user={user} data={data} onAdd={()=>{go('settings');location.hash='settings/team/add';}} onEdit={t=>open('technicians',t)} onArchive={t=>open('archive-technicians',t)} onOpenLift={lift=>open('lift',lift)} onChanged={refreshAssignments}/>}
  {page==='technicians'&&user.mechanics_api!==1&&<><Heading kicker="КОМАНДА" title="Сотрудники" description="Команда организации и роли"><label><input type="checkbox" checked={showArchived} onChange={e=>setShowArchived(e.target.checked)}/>Показывать архив</label>{user.can_manage_access&&<button onClick={()=>{go('settings');location.hash='settings/team/add';}}><Plus size={17}/>Добавить сотрудника</button>}</Heading><StaffDirectory technicians={data.technicians.filter(t=>(showArchived||t.active)&&matches(t.full_name))} elevators={data.elevators} canManage={user.can_manage_access} onEdit={t=>open('technicians',t)} onArchive={t=>open('archive-technicians',t)}/></>}
  {page==='commissioning'&&user.can_commissioning&&<Commissioning key={user.organization_id} user={user} onOpenChat={user.notification_counts_api===1?()=>go('commissioning-chat'):null} chatCount={counts.commissioning_chat} initialProject={notificationTarget?.type==='commissioning'?notificationTarget.id:null} onProjectOpened={()=>setNotificationTarget(null)}/>}
- {page==='commissioning-chat'&&user.can_commissioning&&<ChatMedia key={'commissioning-'+user.organization_id} user={user} commissioning onOpenMenu={swipeMenu?undefined:()=>setMenu(true)} menuButton={menuButton} drafts={chatDrafts.current} outbox={commissioningOutbox} onRead={countsChanged} onBack={pageBack} initialMessage={notificationTarget?.type==='commissioning_chat'?notificationTarget.id:null} onMessageOpened={()=>setNotificationTarget(null)}/>}
+ {page==='commissioning-chat'&&user.can_commissioning&&<ChatWorkspace key={'commissioning-'+countScope} user={user} commissioning openPrivate={id=>go('commissioning-chat',id===false?'commissioning-chat':'commissioning-chat/private'+(id?'/'+id:''))} onOpenMenu={swipeMenu?undefined:()=>setMenu(true)} menuButton={menuButton} drafts={chatDrafts.current} outbox={commissioningOutbox} onRead={countsChanged} onBack={pageBack} initialMessage={notificationTarget?.type==='commissioning_chat'?notificationTarget.id:null} onMessageOpened={()=>setNotificationTarget(null)}/>}
   {page==='notifications'&&<Notifications key={user.organization_id} user={user} initialEntrapment={counts.entrapment>0} onRead={countsChanged} onOpen={async(type,id)=>{
    if(type==='ticket'||type==='ticket_delivery'){
      go('tickets');setModal({type:'tickets',item:data.tickets.find(t=>t.id===id)||{id}});
@@ -332,6 +332,9 @@ export default function App(){
      go('duty');
    }else if(type==='push_test'){
      go('notifications');
+   }else if(type==='private_chat'||type==='commissioning_private_chat'){
+     const chatPage=type==='private_chat'?'chat':'commissioning-chat';
+     go(chatPage,chatPage+'/private/'+id);
    }else if(type==='commissioning_chat'){
      go('commissioning-chat');setNotificationTarget({type,id});
    }else if(['commissioning','chat','task'].includes(type)){
