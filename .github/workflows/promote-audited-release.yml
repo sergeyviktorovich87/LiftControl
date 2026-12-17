@@ -1,0 +1,52 @@
+name: Promote audited LiftControl release
+
+on:
+  create:
+  push:
+    branches:
+      - 'release-approved/**'
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: audited-promotion-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release-approved/')) || (github.event_name == 'create' && github.event.ref_type == 'branch' && startsWith(github.event.ref, 'release-approved/'))
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      APPROVAL_REF: ${{ github.event.ref || github.ref_name }}
+    steps:
+      - name: Promote only the reviewed, tested candidate
+        run: |
+          set -euo pipefail
+          APPROVAL_REF="${APPROVAL_REF#refs/heads/}"
+          version="${APPROVAL_REF#release-approved/}"
+          [[ "$APPROVAL_REF" == "release-approved/$version" && "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          expected=$(gh api "repos/$GH_REPO/git/ref/heads/release-approved/$version" --jq .object.sha)
+          main=$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)
+          [[ "$expected" == "$main" ]] || { echo 'Audited commit is no longer main'; exit 1; }
+          marker=$(gh api "repos/$GH_REPO/contents/deploy/offline/release-version.txt?ref=$expected" --jq .content | base64 -d)
+          [[ "$marker" == "$version" ]]
+          tag="v$version"
+          [[ $(gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq .object.sha) == "$expected" ]]
+          release=$(gh api "repos/$GH_REPO/releases/tags/$tag")
+          jq -e --arg sha "$expected" '.draft == false and .target_commitish == $sha and (.assets | length >= 4)' <<< "$release" >/dev/null
+          if [[ $(jq -r '.prerelease' <<< "$release") == false ]]; then
+            echo 'Candidate has already been promoted.'
+            exit 0
+          fi
+          runs=$(gh api "repos/$GH_REPO/actions/runs?head_sha=$expected&branch=main&event=push&per_page=100")
+          for check in "Django backend tests" "Verify compact offline update" "Daily home and admin settings browsers"; do
+            result=$(jq -r --arg name "$check" '[.workflow_runs[] | select(.name==$name)] | max_by(.created_at) | .conclusion // "pending"' <<< "$runs")
+            [[ "$result" == success ]] || { echo "$check: $result"; exit 1; }
+          done
+          [[ $(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha) == "$expected" ]]
+          gh release edit "$tag" --repo "$GH_REPO" --draft=false --prerelease=false --latest
+          gh api "repos/$GH_REPO/releases/tags/$tag" --jq '.html_url'

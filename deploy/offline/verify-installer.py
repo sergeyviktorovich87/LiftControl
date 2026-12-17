@@ -101,11 +101,16 @@ secrets:
             try:
                 urllib.request.urlopen('http://127.0.0.1:18080/api/health/',timeout=1).close();break
             except OSError:time.sleep(1)
-        # A real open entrapment must survive an update, not block it or be
-        # silently closed to make the installation proceed.
+        # An active entrapment must defer before stopping the live API.
         run(*command,'exec','-T','api','python','manage.py','shell','-c',"from core.models import Ticket; Ticket.objects.update(priority='ENTRAPMENT')",cwd=root)
         installed=json.load(urllib.request.urlopen('http://127.0.0.1:18080/api/health/'))['version']
-        run('bash',str(package/'update-panel.sh'),cwd=package,env=dict(os.environ,LIFTCONTROL_AUTO_EXPECTED_VERSION=installed))
+        install = ('bash', str(package/'update-panel.sh'))
+        install_env = dict(os.environ, LIFTCONTROL_AUTO_EXPECTED_VERSION=installed)
+        blocked = subprocess.run(install, cwd=package, env=install_env, text=True, capture_output=True)
+        assert blocked.returncode == 75 and 'DEFERRED_ACTIVE_ENTRAPMENT' in blocked.stderr, (blocked.stdout, blocked.stderr)
+        assert json.load(urllib.request.urlopen('http://127.0.0.1:18080/api/health/'))['version'] == installed
+        run(*command,'exec','-T','api','python','manage.py','shell','-c',"from core.models import Ticket; assert Ticket.objects.filter(priority='ENTRAPMENT',status='NEW').exists(); Ticket.objects.update(status='DONE')",cwd=root)
+        run(*install, cwd=package, env=install_env)
         if Path('/run/systemd/system').is_dir():
             run('systemctl', 'is-enabled', 'liftcontrol-workers.timer')
             # Exercise the checker directly against the isolated CI Docker socket.
@@ -115,7 +120,7 @@ secrets:
                          '-f',str(root/'compose.backups.yaml')]
         run(*current,'exec','-T','inspection-reminder-worker','python','manage.py',
             'run_inspection_reminders','--once',cwd=root)
-        check=f"""import hashlib;from core.models import Ticket,TicketPhoto,MediaAsset,HomePreference;from django.core.files.storage import default_storage;from django.test import Client;from django.conf import settings;assert settings.FILE_UPLOAD_TEMP_DIR=='/app/upload_tmp';t=Ticket.objects.get();p=TicketPhoto.objects.get();a=MediaAsset.objects.get();assert t.description=='Keep report';h,_=HomePreference.objects.get_or_create(organization_id=1,defaults=dict(attention_count=4));assert h.attention_count==4;assert t.priority=='ENTRAPMENT' and t.status=='NEW';assert a.file.name.startswith('org_1/');assert p.asset_id==a.pk;assert p.file.name!=a.file.name;assert default_storage.exists(p.file.name);assert hashlib.sha256(p.file.read()).hexdigest()==a.sha256;assert hashlib.sha256(a.file.read()).hexdigest()==a.sha256;assert a.preview.size>0;assert Client(HTTP_HOST='localhost').get('/api/health/').json()['version']=={version!r};print('MIGRATED ORIGINAL AND LEGACY PATH VERIFIED')"""
+        check=f"""import hashlib;from core.models import Ticket,TicketPhoto,MediaAsset,HomePreference;from django.core.files.storage import default_storage;from django.test import Client;from django.conf import settings;assert settings.FILE_UPLOAD_TEMP_DIR=='/app/upload_tmp';t=Ticket.objects.get();p=TicketPhoto.objects.get();a=MediaAsset.objects.get();assert t.description=='Keep report';h,_=HomePreference.objects.get_or_create(organization_id=1,defaults=dict(attention_count=4));assert h.attention_count==4;assert t.priority=='ENTRAPMENT' and t.status=='DONE';assert a.file.name.startswith('org_1/');assert p.asset_id==a.pk;assert p.file.name!=a.file.name;assert default_storage.exists(p.file.name);assert hashlib.sha256(p.file.read()).hexdigest()==a.sha256;assert hashlib.sha256(a.file.read()).hexdigest()==a.sha256;assert a.preview.size>0;assert Client(HTTP_HOST='localhost').get('/api/health/').json()['version']=={version!r};print('MIGRATED ORIGINAL AND LEGACY PATH VERIFIED')"""
         run(*current,'exec','-T','api','python','manage.py','shell','-c',check,cwd=root)
         worker = 'inspection-reminder-worker'
         run(*current, 'stop', worker, cwd=root)
