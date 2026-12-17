@@ -50,6 +50,7 @@ jobs:
           python3 -m unittest discover -s tests -p test_rollback_image_retention.py -v
           python3 -m unittest discover -s tests -p test_backup_retention.py -v
           python3 -m unittest discover -s tests -p test_prebuilt_image.py -v
+          python3 -m unittest discover -s tests -p test_update_space.py -v
           bash -n deploy/offline/install-auto-update.sh
           node --test web/tests/pwa-worker.test.cjs
       - name: Prepare exact source update and check its manifest

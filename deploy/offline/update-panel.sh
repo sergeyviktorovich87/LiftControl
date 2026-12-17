@@ -5,7 +5,7 @@ umask 077
 [[ $EUID -eq 0 ]] || { echo 'Запустите: sudo bash update-panel.sh'; exit 1; }
 release_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 cd "$release_dir"
-for file in Dockerfile PATCH.sha256 SOURCE_COMMIT.txt VERSION.txt payload/requirements.txt compose.updates.yaml compose.media.yaml compose.uploads.yaml compose.fcm-updates.yaml compose.inspections.yaml compose.backups.yaml copy-media.py backup-media.py liftcontrol-panel-backup.service liftcontrol-panel-backup.timer compact-image.py retire-rollback-images.py check-workers.py liftcontrol-workers.service liftcontrol-workers.timer; do
+for file in Dockerfile PATCH.sha256 SOURCE_COMMIT.txt VERSION.txt payload/requirements.txt compose.updates.yaml compose.media.yaml compose.uploads.yaml compose.fcm-updates.yaml compose.inspections.yaml compose.backups.yaml copy-media.py check-update-space.py backup-media.py liftcontrol-panel-backup.service liftcontrol-panel-backup.timer compact-image.py retire-rollback-images.py check-workers.py liftcontrol-workers.service liftcontrol-workers.timer; do
   test -s "$file" || { echo "Отсутствует $file"; exit 1; }
 done
 sha256sum --check --strict PATCH.sha256
@@ -122,6 +122,23 @@ a=json.load(sys.stdin)["services"]["api"]
 assert a.get("environment",{}).get("LIFTCONTROL_UPDATES_DIR")=="/updates", "Неверный каталог обновлений"
 assert any(v.get("type")=="bind" and v.get("source")=="/opt/liftcontrol/updates" and v.get("target")=="/updates" and v.get("read_only") is True for v in a.get("volumes",[])), "Нужен каталог обновлений только для чтения"
 '
+# Retire old, verified LiftControl image references before loading a candidate.
+# The retention tool keeps two usable rollback points and all database dumps.
+mkdir -p /opt/liftcontrol/backups
+if ! python3 "$release_dir/retire-rollback-images.py" /opt/liftcontrol/backups; then
+  echo 'ROLLBACK_RETENTION_FAILED: проверьте свободное место и журнал Docker.' >&2
+fi
+install -d -o root -g root -m 0711 /srv/liftcontrol-data
+install -d -o 10001 -g 10001 -m 0700 /srv/liftcontrol-data/media
+old_media=$(docker inspect "$container" --format '{{range .Mounts}}{{if eq .Destination "/app/private_media"}}{{.Source}}{{end}}{{end}}')
+test -n "$old_media" || { echo 'Исходное хранилище файлов не найдено.'; exit 1; }
+check_update_space() {
+  local database_bytes
+  database_bytes=$("${base[@]}" exec -T db psql -U postgres -d liftcontrol -Atc 'SELECT pg_database_size(current_database())')
+  python3 "$release_dir/check-update-space.py" "$old_media" /srv/liftcontrol-data/media \
+    /opt/liftcontrol/backups /srv/liftcontrol-data/backups "$database_bytes"
+}
+check_update_space
 if [[ -f "$release_dir/SERVER_IMAGE.json" ]]; then
   python3 "$release_dir/load-release-image.py" "$release_dir" "$target" "$source_commit" "$candidate_tag"
 else
@@ -142,6 +159,9 @@ else
 fi
 docker run --rm --read-only --network none --cap-drop ALL --security-opt no-new-privileges \
   -e DJANGO_DEBUG=True --entrypoint python "$candidate_tag" manage.py check
+# Loading/building the candidate consumes disk. Recheck before writing a
+# rollback point or stopping any services.
+check_update_space
 # Persist a rollback point only after build and application preflight succeed.
 mkdir -p "$backup"
 docker tag "$previous_image" "$previous_tag"
@@ -171,21 +191,6 @@ test -s "$backup/database.dump"
 "${base[@]}" exec -T db pg_restore --list < "$backup/database.dump" > "$backup/database.list"
 # Keep the original volume intact. Copy before changing the API mount; an
 # interrupted copy can be repeated and a conflicting destination stops migration.
-install -d -o root -g root -m 0711 /srv/liftcontrol-data
-install -d -o 10001 -g 10001 -m 0700 /srv/liftcontrol-data/media
-old_media=$(docker inspect "$container" --format '{{range .Mounts}}{{if eq .Destination "/app/private_media"}}{{.Source}}{{end}}{{end}}')
-test -n "$old_media" || { echo 'Исходное хранилище файлов не найдено.'; exit 1; }
-python3 - "$old_media" "$backup/database.dump" <<'PY'
-from pathlib import Path
-import shutil,sys
-source=Path(sys.argv[1])
-size=sum(p.stat().st_size for p in source.rglob('*') if p.is_file())
-destination=Path('/srv/liftcontrol-data/media')
-copies=2 if source==destination else 5
-required=size*copies+Path(sys.argv[2]).stat().st_size*3+1024**3
-if shutil.disk_usage(destination).free<required:
-    raise SystemExit('Недостаточно места для переноса и резервной копии. Нужно свободно примерно %.1f ГБ.' % (required/1024**3))
-PY
 if [[ "$old_media" != /srv/liftcontrol-data/media ]]; then
   docker run --rm --read-only --network none --cap-drop ALL --security-opt no-new-privileges --user 10001:10001 \
     --volumes-from "$container":ro -v /srv/liftcontrol-data/media:/new-media \
