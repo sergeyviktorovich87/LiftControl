@@ -24,7 +24,7 @@ function fallbackDayNumbers(tickets, calendar) {
  return numbers;
 }
 
-export default function HomeTicketRows({rows,data,zone,showNextStep,onOpen,daily=false}) {
+export default function HomeTicketRows({rows,data,zone,showNextStep,onOpen,daily=false,dutyPeriod=false}) {
  const calendar=useMemo(()=>new Intl.DateTimeFormat('en-CA',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit'}),[zone]);
  const clock=useMemo(()=>new Intl.DateTimeFormat('ru-RU',{timeZone:zone,hour:'2-digit',minute:'2-digit'}),[zone]);
  const dateLabel=useMemo(()=>new Intl.DateTimeFormat('ru-RU',{timeZone:'UTC',day:'numeric',month:'long',year:'numeric'}),[]);
@@ -52,7 +52,7 @@ export default function HomeTicketRows({rows,data,zone,showNextStep,onOpen,daily
     const statusLabel=status==='REPAIR'?'Лифт в ремонте':
      daily&&!urgent&&!ticket.accepted_at&&['NEW','ASSIGNED'].includes(status)?'Не принята':undefined;
     return <button type="button" className={'home-ticket'+(daily?' daily-ticket':'')+(urgent?' home-ticket-critical':'')} key={ticket.id} onClick={()=>onOpen(ticket)}>
-     <span className="home-ticket-numbers"><span className="home-ticket-day-number"><small>За день</small><b>{ticket.day_number??fallback.get(ticket.id)??'—'}</b></span><span className="home-ticket-id"><small>Заявка</small><b>№{ticket.id}</b></span></span>
+     <span className="home-ticket-numbers"><span className="home-ticket-day-number"><small>{dutyPeriod?'За период':'За день'}</small><b>{ticket.day_number??fallback.get(ticket.id)??'—'}</b></span><span className="home-ticket-id"><small>Заявка</small><b>№{ticket.id}</b></span></span>
      <span className="home-ticket-address"><b>{ticket.address||'Без адреса'}</b>{place&&<span className="home-ticket-place">{place}{ticket.second_elevator&&' · '+[secondLift?entranceLabel(secondLift):ticket.second_elevator_label||'Лифт №'+ticket.second_elevator,...(ticket.extra_elevators||[]).map((id,i)=>lifts.has(id)?entranceLabel(lifts.get(id)):ticket.extra_elevator_labels?.[i]||'Лифт №'+id)].join(' · ')}</span>}</span>
      <span className="home-ticket-problem">{urgent&&<span className="home-urgent">Застревание</span>}{ticket.title||ticket.description}{step&&<small className="home-next-step">{step}</small>}<small className="home-ticket-person">{ticket.technician_name||people.get(ticket.assigned_to)||'Не назначен'}</small></span>
      <span className="home-ticket-status">{Number.isFinite(stamp)&&<time dateTime={ticket.created_at}>{clock.format(stamp)}</time>}<Badge value={status}>{statusLabel}</Badge></span>

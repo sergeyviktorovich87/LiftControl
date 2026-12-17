@@ -64,7 +64,7 @@ def me(request):
             'csrf': get_token(request),
         })
     from .ticket_flow import is_on_duty, can_create_ticket
-    from .duty_flow import current_shift, shift_data
+    from .duty_flow import current_shift, early_shift, shift_data
     from .organizations import available_organizations
     from .mobile_sync import offline_grant
     from .duty_routing import available, decision
@@ -73,6 +73,9 @@ def me(request):
     if duty is not None:
         duty['avatar_url'] = technician_avatar_url(organization, shift.technician_id)
     route = decision(organization, shift, timezone.now())
+    incoming = early_shift(organization, timezone.now(), shift)[1] if shift and role(request.user) == 'MECHANIC' else None
+    if incoming and incoming.technician_id != technician_id(request.user):
+        incoming = None
     return Response({'avatar_api': 1, 'avatar_url': avatar, 'pwa_icon_url': pwa_icon, 'staff_directory_api': 1,
         'commissioning_only':False, 'can_commissioning':has_commissioning, 'commissioning_sync_api':1,
         'notification_live_api':1, 'notification_counts_api':1, 'notification_push_read_api':1, 'lift_documents_api':1, 'commissioning_notification_tabs':1,
@@ -85,7 +88,7 @@ def me(request):
         'organization':organization.name,'organization_id':organization.pk,'organizations':available_organizations(request.user),
         'timezone':organization.timezone,'utc_offset_minutes':int(timezone.now().astimezone(ZoneInfo(organization.timezone)).utcoffset().total_seconds()//60),
         'server_time':timezone.now(),'duty_start':organization.duty_start.strftime('%H:%M'),
-        'duty_shift':duty, 'ticket_routing':{'reason':route, 'available':route != 'lift' and available(organization,shift)}, 'duty_roster_api': 1, 'duty_roster_review_api': 1, 'duty_planner_api':1, 'vacation_api':1,
+        'duty_shift':duty, 'early_duty_shift':shift_data(incoming), 'ticket_routing':{'reason':route, 'available':route != 'lift' and available(organization,shift)}, 'duty_roster_api': 1, 'duty_roster_review_api': 1, 'duty_planner_api':1, 'vacation_api':1,
         'duty_assignment_api':1, 'next_duty_shift':shift_data(DutyShift.objects.filter(organization=organization,start__gt=timezone.now()).select_related('technician').order_by('start').first()), 'technician':technician_id(request.user),
         'can_manage_access':role(request.user) in ('ADMIN','DIRECTOR'),
         'can_manage':manager(request.user),'can_export_chat':admin_user(request.user),'chat_sync_api':1,'is_superuser':request.user.is_superuser,
@@ -569,7 +572,8 @@ class DutyViewSet(TenantViewSet):
     def acknowledge(self,request,pk=None):
         from .duty_flow import acknowledge
         self.get_object()
-        return Response(acknowledge(request.user,pk))
+        early = request.data.get('early', False) if hasattr(request.data, 'get') else False
+        return Response(acknowledge(request.user,pk, early=early))
     @action(detail=True,methods=['post'])
     def swap(self,request,pk=None):
         from .duty_flow import request_swap, swap_data

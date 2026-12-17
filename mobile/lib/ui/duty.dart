@@ -23,6 +23,11 @@ class _DutyCardState extends State<DutyCard> {
             ? Map<String, dynamic>.from(c.me['duty_shift'])
             : <String, dynamic>{};
     final own = c.me['on_duty'] == true;
+    final upcoming = c.me['early_duty_shift'];
+    final early = upcoming is Map && upcoming['id'] != null;
+    final mayAcknowledge = own && shift['acknowledged_at'] == null;
+    final take = mayAcknowledge ? shift : (early ? upcoming : null);
+    final takeEarly = !mayAcknowledge && early;
     return Sheet(
       color: forest,
       padding: 12,
@@ -60,18 +65,41 @@ class _DutyCardState extends State<DutyCard> {
                 style: const TextStyle(color: Color(0xFFC2D4CA)),
               ),
             ],
-            if (own && shift['acknowledged_at'] == null) ...[
+            if (take != null) ...[
               const SizedBox(height: 14),
               FilledButton(
                 onPressed: c.canWrite && !_busy
                     ? () async {
+                        final org = c.organization;
+                        if (takeEarly) {
+                          final confirmed = await showDialog<bool>(
+                            context: context,
+                            builder: (context) => AlertDialog(
+                              title: const Text('Принять смену сейчас?'),
+                              content: const Text(
+                                'Дежурство и нумерация заявок начнутся сразу.',
+                              ),
+                              actions: [
+                                TextButton(
+                                  onPressed: () => Navigator.pop(context, false),
+                                  child: const Text('Отмена'),
+                                ),
+                                FilledButton(
+                                  onPressed: () => Navigator.pop(context, true),
+                                  child: const Text('Принять сейчас'),
+                                ),
+                              ],
+                            ),
+                          );
+                          if (!mounted || confirmed != true || org != c.organization) return;
+                        }
                         setState(() => _busy = true);
                         try {
                           await c.request(
-                            'duty/${shift['id']}/acknowledge/',
+                            'duty/${take['id']}/acknowledge/',
                             method: 'POST',
-                            data: {},
-                            expectedOrganization: c.organization,
+                            data: takeEarly ? {'early': true} : {},
+                            expectedOrganization: org,
                           );
                           await c.refresh();
                         } catch (e) {
@@ -85,7 +113,9 @@ class _DutyCardState extends State<DutyCard> {
                   backgroundColor: const Color(0xFFDCECDC),
                   foregroundColor: forest,
                 ),
-                child: Text(_busy ? 'Подтверждение…' : 'Принял смену'),
+                child: Text(
+                  _busy ? 'Подтверждение…' : (takeEarly ? 'Принять смену раньше' : 'Принял смену'),
+                ),
               ),
             ],
             if (own && shift['acknowledged_at'] != null)
