@@ -17,6 +17,33 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/'backend'))
 
 
+def verify_stock_summary(browser, base, cookie, org, *, mechanic, on_duty=False):
+    with browser.new_context(viewport={'width':390,'height':844},is_mobile=True,has_touch=True) as context:
+        context.add_cookies([{'name':'sessionid','value':cookie,'url':base}])
+        page = context.new_page()
+        me = page.request.get(f'{base}/api/me/?organization={org}').json()
+        assert (me['role']=='MECHANIC') == mechanic
+        assert me['on_duty'] == on_duty
+        page.goto(f'{base}/?organization={org}#parts')
+        expect(page.get_by_role('button',name='Остатки',exact=True)).to_have_attribute('aria-current','page')
+        part = page.get_by_role('button',name=re.compile('Фотозавеса BLT'))
+        expect(part).to_be_visible()
+        expect(part.get_by_text('На складе',exact=True)).to_be_visible()
+        expect(page.get_by_role('button',name='Сканировать QR')).to_be_visible()
+        summary = page.locator('.warehouse-summary')
+        if mechanic:
+            expect(summary).to_have_count(0)
+        else:
+            expect(summary).to_be_visible()
+            for label in ('На складе','У механиков','Требуют пополнения'):
+                expect(summary.get_by_text(label,exact=True)).to_be_visible()
+        search = page.get_by_role('searchbox',name='Поиск по складу')
+        search.fill('неизвестный артикул')
+        expect(part).to_have_count(0)
+        search.fill('BLT-1')
+        expect(part).to_be_visible()
+
+
 def download_label(browser, base, cookie, org, destination):
     with browser.new_context(viewport={'width':390,'height':844},is_mobile=True,has_touch=True) as context:
         context.add_cookies([{'name':'sessionid','value':cookie,'url':base}])
@@ -320,7 +347,7 @@ def main():
         from django.contrib.auth import get_user_model
         from django.core.management import call_command
         from django.test import Client
-        from core.models import Building, Elevator, Membership, Organization, Technician, Ticket, WarehouseItem
+        from core.models import Building, DutyShift, Elevator, Membership, Organization, Technician, Ticket, WarehouseItem
 
         call_command('migrate',verbosity=0)
         org = Organization.objects.create(name='Мегаполис')
@@ -337,6 +364,13 @@ def main():
                                        title='Обрыв фотозавесы',status='IN_PROGRESS')
         WarehouseItem.objects.create(organization=org,name='Фотозавеса BLT',article='BLT-1',on_hand=8)
         WarehouseItem.objects.create(organization=org,name='Пустая карточка',article='EMPTY-1')
+        from datetime import timedelta
+        from django.utils import timezone
+
+        now = timezone.now()
+        DutyShift.objects.create(
+            organization=org,technician=recipient,start=now-timedelta(hours=1),
+            end=now+timedelta(hours=1),acknowledged_at=now,acknowledged_by=other_user)
         client = Client()
         client.force_login(user)
         qr = temp/'label.png'
@@ -344,6 +378,8 @@ def main():
         Membership.objects.create(user=owner,organization=org,role='ADMIN')
         admin = Client()
         admin.force_login(owner)
+        duty = Client()
+        duty.force_login(other_user)
         address = '127.0.0.1:18087'
         with (temp/'server.log').open('w+') as log:
             server = subprocess.Popen([sys.executable,'manage.py','runserver',address,'--noreload'],
@@ -362,6 +398,13 @@ def main():
                 with sync_playwright() as playwright:
                     browser = playwright.chromium.launch(executable_path=os.getenv('LIFTCONTROL_CHROMIUM_PATH'))
                     try:
+                        verify_stock_summary(browser,f'http://{address}',client.cookies['sessionid'].value,
+                                             org.pk,mechanic=True)
+                        verify_stock_summary(browser,f'http://{address}',duty.cookies['sessionid'].value,
+                                             org.pk,mechanic=True,on_duty=True)
+                        verify_stock_summary(browser,f'http://{address}',admin.cookies['sessionid'].value,
+                                             org.pk,mechanic=False)
+                        print('Stock summary: mechanic, on-duty mechanic and admin passed',flush=True)
                         download_label(browser,f'http://{address}',admin.cookies['sessionid'].value,org.pk,qr)
                         print_thermal_labels(browser,f'http://{address}',admin.cookies['sessionid'].value,org.pk)
                         share_item(browser,f'http://{address}',client.cookies['sessionid'].value,org.pk)
