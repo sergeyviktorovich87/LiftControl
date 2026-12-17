@@ -153,7 +153,7 @@ old_media=$(docker inspect "$container" --format '{{range .Mounts}}{{if eq .Dest
 test -n "$old_media" || { echo 'Исходное хранилище файлов не найдено.'; exit 1; }
 database_bytes=$("${base[@]}" exec -T db psql -U postgres -d liftcontrol -Atqc 'SELECT pg_database_size(current_database())')
 [[ "$database_bytes" =~ ^[0-9]+$ ]] || { echo 'Не удалось определить размер базы до остановки API.' >&2; exit 1; }
-python3 - "$old_media" /srv/liftcontrol-data/media "$backup" "$database_bytes" <<'UPDATE_SPACE_PREFLIGHT_PY'
+python3 - "$old_media" /srv/liftcontrol-data/media "$backup" /srv/liftcontrol-data/backups "$database_bytes" <<'UPDATE_SPACE_PREFLIGHT_PY'
 from pathlib import Path
 import os
 import shutil
@@ -177,18 +177,23 @@ def directory_bytes(path):
         if (file := Path(root, name)).is_file()
     )
 
-def check_space(source, destination, backup_dir, database_bytes):
+def check_space(source, destination, rollback_dir, archive_dir, database_bytes):
     source = Path(source).resolve(strict=True)
     destination = Path(destination).resolve()
     media_bytes = directory_bytes(source)
-    # Reserve the first database dump plus the old post-dump reserve,
-    # and keep the existing reserve for media and initial migration.
-    media_copies = 2 if source == destination else 5
+    relocating = source != destination
     budgets = {}
-    for location, extra in (
-        (destination, media_bytes * media_copies),
-        (backup_dir, database_bytes * 4),
-    ):
+    # The first dump stays with the rollback recipe. The full backup takes
+    # another dump and writes the archive under /srv/liftcontrol-data/backups.
+    # On a media relocation, reserve room for the original copy and vault copy
+    # on the media filesystem; the backup check then sees up to twice the media.
+    destinations = [
+        (rollback_dir, database_bytes),
+        (archive_dir, database_bytes * 3 + media_bytes * (4 if relocating else 2)),
+    ]
+    if relocating:
+        destinations.append((destination, media_bytes * 2))
+    for location, extra in destinations:
         location = existing_parent(location)
         device = location.stat().st_dev
         path, required = budgets.get(device, (location, GIB))
@@ -202,7 +207,7 @@ def check_space(source, destination, backup_dir, database_bytes):
             )
 
 if __name__ == '__main__':
-    check_space(sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]))
+    check_space(sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], int(sys.argv[5]))
 UPDATE_SPACE_PREFLIGHT_PY
 # Persist a rollback point only after build and application preflight succeed.
 mkdir -p "$backup"
