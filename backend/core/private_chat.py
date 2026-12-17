@@ -177,7 +177,8 @@ def messages(request, scope, dialog_id):
         if before is not None:
             source = source.filter(pk__lt=_num(before))
         if after is not None:
-            source = source.filter(pk__gt=_num(after))
+            boundary = IntegerField(min_value=0, max_value=2**63 - 1).run_validation(after)
+            source = source.filter(pk__gt=boundary)
         rows = list(source.order_by('pk' if after is not None else '-pk')[:PAGE_SIZE+1])
         more = len(rows) > PAGE_SIZE
         rows = rows[:PAGE_SIZE]
@@ -224,8 +225,10 @@ def messages(request, scope, dialog_id):
                 peer = chat.person_high_id if chat.person_low_id == actor else chat.person_low_id
                 from .notification_inbox import _enqueue
                 target = TARGETS[scope]
+                # Private chats ship to the PWA only. _enqueue schedules the
+                # browser transport by target; don't feed the native APK worker.
                 _enqueue(company, [peer], 'private_chat_message', row.pk, 'message',
-                         'Новое личное сообщение', target, chat.pk, push=True)
+                         'Новое личное сообщение', target, chat.pk)
     except BaseException:
         # A failed send must not leave uploaded files nor delete a committed file.
         for path in saved:

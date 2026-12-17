@@ -39,6 +39,9 @@ def target(item):
 
 def allowed(item,now):
     if item.event_type=='push_test':return True
+    if item.target_type in ('private_chat','commissioning_private_chat'):
+        from .notification_preferences import allows
+        return allows(item.user_id,item.organization_id,'updates',personal=True,now=now)
     if item.target_type=='ticket_delivery':
         from .models import TicketEvent
         from .notification_preferences import allows

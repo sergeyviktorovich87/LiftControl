@@ -55,21 +55,17 @@ fun displayPushEvent(context: Context, data: Map<String, String>, source: String
         "ticket_delivery" -> "ticket_delivery"
         "commissioning" -> "commissioning"
         "commissioning_chat" -> "commissioning_chat"
-        "private_chat" -> "private_chat"
-        "commissioning_private_chat" -> "commissioning_private_chat"
         "inspection" -> "inspection"
         else -> "ticket"
     }
     val personal = target == "task"
     val commissioning = target == "commissioning"
     val teamChat = target == "commissioning_chat" || target == "chat"
-    val privateChat = target == "private_chat" || target == "commissioning_private_chat"
     val inspection = target == "inspection"
     val objectId = data[when (target) {
         "task" -> "task_id"
         "commissioning" -> "project_id"
         "chat", "commissioning_chat" -> "message_id"
-        "private_chat", "commissioning_private_chat" -> "dialog_id"
         "inspection" -> "elevator_id"
         else -> "ticket_id"
     }]?.toIntOrNull() ?: return false
@@ -82,9 +78,6 @@ fun displayPushEvent(context: Context, data: Map<String, String>, source: String
     val title = if (inspection) {
         if (kind != "reminder") return false
         "Предстоит освидетельствование лифта"
-    } else if (privateChat) {
-        if (kind != "message") return false
-        "Новое личное сообщение"
     } else if (teamChat) {
         if (kind != "message") return false
         if (target == "chat") "Новое сообщение в чате команды" else "Новое сообщение в чате наладчиков"
@@ -126,7 +119,6 @@ fun displayPushEvent(context: Context, data: Map<String, String>, source: String
     val initial = kind in listOf("created", "reassigned")
     val group = when {
         inspection -> "inspection"
-        privateChat -> if (target == "private_chat") "updates" else "commissioning_chat"
         teamChat -> if (target == "chat") "updates" else "commissioning_chat"
         commissioning -> "commissioning"
         personal -> "tasks"
@@ -148,12 +140,8 @@ fun displayPushEvent(context: Context, data: Map<String, String>, source: String
     }
 
     val headline = if (group == "entrapment" && !handoverAlarm) "Застревание: люди в кабине" else title
-    // Never use a private event payload as a lock-screen preview.
-    val body = if (privateChat) "Откройте LiftControl" else
-        data["body"]?.takeIf { it.isNotBlank() } ?: "Откройте для просмотра подробностей"
-    val shown = PushState.show(context, organization, objectId,
-        if (commissioning || teamChat || inspection || privateChat) headline else "$headline #$objectId",
-        body, group, target, eventId)
+    val shown = PushState.show(context, organization, objectId, if (commissioning || teamChat || inspection) headline else "$headline #$objectId",
+        data["body"]?.takeIf { it.isNotBlank() } ?: "Откройте для просмотра подробностей", group, target, eventId)
     if (shown) PushState.record(context, "${source}_event_displayed")
     return shown
 }

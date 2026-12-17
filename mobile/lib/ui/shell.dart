@@ -11,7 +11,6 @@ import 'elevators.dart';
 import 'duty.dart';
 import 'extras.dart';
 import 'chat.dart';
-import 'private_chat.dart';
 import 'tasks.dart';
 import 'sync_queue.dart';
 import 'commissioning.dart';
@@ -219,11 +218,9 @@ class _LiftShellState extends State<LiftShell> with WidgetsBindingObserver {
     }
     final target = text(data, 'target', 'ticket');
     final eventId = data['event_id'];
-    final private = target == 'private_chat' || target == 'commissioning_private_chat';
     final org = data['organization'],
-        ticket = private
-            ? data[target] ?? data['dialog'] ?? data['target_id']
-            : data[target == 'ticket_comment' ||
+        ticket =
+            data[target == 'ticket_comment' ||
                     target == 'chat' ||
                     target == 'task' ||
                     target == 'commissioning' ||
@@ -244,28 +241,12 @@ class _LiftShellState extends State<LiftShell> with WidgetsBindingObserver {
         if (mounted) Navigator.popUntil(context, (r) => r.isFirst);
       }
       if (mounted && c.organization == org) {
-        if (!private && eventId is int &&
+        if (eventId is int &&
             eventId > 0 &&
             c.me['notification_push_read_api'] == 1) {
           unawaited(_markOpenedPush(org, target, ticket, eventId));
         }
-        if (private) {
-          final commissioning = target == 'commissioning_private_chat';
-          if (c.me['private_chat_api'] != 1 ||
-              (commissioning && c.me['can_commissioning'] != true) ||
-              (!commissioning && c.me['commissioning_only'] == true)) {
-            return;
-          }
-          Navigator.push(
-            context,
-            MaterialPageRoute<void>(
-              builder: (_) => PrivateChatDialogPage(
-                controller: c, commissioning: commissioning, organization: org,
-                dialog: ticket,
-              ),
-            ),
-          );
-        } else if (target == 'chat') {
+        if (target == 'chat') {
           Navigator.push(
             context,
             MaterialPageRoute<void>(

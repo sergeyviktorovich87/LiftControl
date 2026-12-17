@@ -10,7 +10,6 @@ import 'tickets.dart';
 import 'extras.dart';
 import 'dart:async';
 import 'message_receipts.dart';
-import 'private_chat.dart';
 
 class ChatPage extends StatefulWidget {
   const ChatPage({
@@ -38,8 +37,6 @@ class _ChatPageState extends State<ChatPage> {
   final _focus = FocusNode();
   Json? _reply, _pinned;
   bool _searching = false;
-  int _privateUnread = 0;
-  bool _loadingPrivateUnread = false;
   String _query = '';
   int _lastMessageId = 0, _newMessages = 0;
   late final int _org;
@@ -101,48 +98,9 @@ class _ChatPageState extends State<ChatPage> {
     }
   }
 
-  bool get _hasPrivateChat =>
-      c.me['private_chat_api'] == 1 && widget.messageId == null;
-
-  Future<void> _loadPrivateUnread() async {
-    if (!_hasPrivateChat || _loadingPrivateUnread || !mounted ||
-        c.organization != _org || !c.canWrite) {
-      return;
-    }
-    _loadingPrivateUnread = true;
-    try {
-      final result = await c.request(
-        privateChatPath(widget.commissioning),
-        expectedOrganization: _org,
-      );
-      final unread = result is Map ? result['unread'] : null;
-      if (mounted && c.organization == _org && unread is int && unread != _privateUnread) {
-        setState(() => _privateUnread = unread);
-      }
-    } catch (e) {
-      if (e is ApiError && (e.status == 403 || e.status == 404) &&
-          mounted && c.organization == _org && _privateUnread != 0) {
-        setState(() => _privateUnread = 0);
-      }
-    } finally {
-      _loadingPrivateUnread = false;
-    }
-  }
-
-  Future<void> _openPrivateChats() async {
-    if (!_hasPrivateChat || c.organization != _org) return;
-    await Navigator.push<void>(context, MaterialPageRoute(
-      builder: (_) => PrivateChatInboxPage(
-        controller: c, commissioning: widget.commissioning, organization: _org,
-      ),
-    ));
-    if (mounted) unawaited(_loadPrivateUnread());
-  }
-
   Future<void> _reload() async {
     if (_loadingMessages || !mounted || c.organization != _org) return;
     _loadingMessages = true;
-    unawaited(_loadPrivateUnread());
     try {
       final id = widget.messageId;
       if (id != null || widget.commissioning) {
@@ -704,34 +662,22 @@ class _ChatPageState extends State<ChatPage> {
               const SizedBox(width: 10),
               Expanded(
                 child: Column(
-                  mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
                       widget.commissioning ? 'Чат наладчиков' : 'Чат',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                         fontSize: 19,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
-                    InkWell(
-                      onTap: _hasPrivateChat
-                          ? () => unawaited(showChatParticipants(
-                              context: context, controller: c, organization: _org,
-                              endpoint: '${privateChatPath(widget.commissioning)}participants/',
-                              commissioning: widget.commissioning,
-                            )) : null,
-                      child: Text(
-                        chatOrganization(c, _org) +
-                            (_hasPrivateChat ? ' · Участники' : ''),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: _hasPrivateChat ? scheme.primary : scheme.onSurfaceVariant,
-                        ),
+                    Text(
+                      text(c.me, 'organization', ''),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: scheme.onSurfaceVariant,
                       ),
                     ),
                   ],
@@ -740,17 +686,6 @@ class _ChatPageState extends State<ChatPage> {
             ],
           ),
           actions: [
-            if (_hasPrivateChat)
-              TextButton(
-                key: const Key('chat-private-inbox'),
-                onPressed: _openPrivateChats,
-                style: TextButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                  textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
-                ),
-                child: Text(_privateUnread == 0 ? 'Личные' :
-                    'Личные ${_privateUnread > 99 ? "99+" : _privateUnread}'),
-              ),
             PopupMenuButton<String>(
               tooltip: 'Меню чата',
               onSelected: (value) {
@@ -761,13 +696,6 @@ class _ChatPageState extends State<ChatPage> {
                   });
                 }
                 if (value == 'refresh') _reload();
-                if (value == 'participants') {
-                  unawaited(showChatParticipants(
-                    context: context, controller: c, organization: _org,
-                    endpoint: '${privateChatPath(widget.commissioning)}participants/',
-                    commissioning: widget.commissioning,
-                  ));
-                }
                 if (value == 'media') {
                   Navigator.push(
                     context,
@@ -782,8 +710,6 @@ class _ChatPageState extends State<ChatPage> {
                   value: 'search',
                   child: Text('Поиск в чате'),
                 ),
-                if (_hasPrivateChat)
-                  const PopupMenuItem(value: 'participants', child: Text('Участники')),
                 if (!widget.commissioning)
                   const PopupMenuItem(value: 'media', child: Text('Вложения')),
                 const PopupMenuItem(value: 'refresh', child: Text('Обновить')),

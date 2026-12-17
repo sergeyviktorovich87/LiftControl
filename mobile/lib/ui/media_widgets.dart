@@ -11,12 +11,10 @@ class PrivateMedia extends StatefulWidget {
     required this.controller,
     required this.organization,
     required this.attachment,
-    this.cacheDownload = true,
   });
   final LiftController controller;
   final int organization;
   final Json attachment;
-  final bool cacheDownload;
   @override
   State<PrivateMedia> createState() => _PrivateMediaState();
 }
@@ -42,7 +40,6 @@ class _PrivateMediaState extends State<PrivateMedia> {
                 text(widget.attachment, 'url'),
               ),
               widget.organization,
-              cache: widget.cacheDownload,
             );
     }
   }
@@ -60,7 +57,6 @@ class _PrivateMediaState extends State<PrivateMedia> {
               text(widget.attachment, 'url'),
               widget.organization,
               video: true,
-              cache: widget.cacheDownload,
             );
       if (!mounted ||
           !widget.controller.loggedIn ||
@@ -157,7 +153,6 @@ class _PrivateMediaState extends State<PrivateMedia> {
                               : widget.controller.download(
                                   text(widget.attachment, 'url'),
                                   widget.organization,
-                                  cache: widget.cacheDownload,
                                 ),
                           builder: (context, full) => full.hasData
                               ? Image.memory(full.data!, cacheWidth: 2560)

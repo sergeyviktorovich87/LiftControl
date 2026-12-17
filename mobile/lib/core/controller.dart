@@ -1621,7 +1621,6 @@ class LiftController extends ChangeNotifier {
     int expectedOrg, {
     bool pdf = false,
     bool video = false,
-    bool cache = true,
   }) async {
     if (session == null ||
         expectedOrg != organization ||
@@ -1637,7 +1636,7 @@ class LiftController extends ChangeNotifier {
             ? 'video'
             : 'image'}';
     final useCache =
-        cache && store is DeviceStore &&
+        store is DeviceStore &&
         !uri.path.startsWith('/api/commissioning/') &&
         !uri.path.startsWith('/api/lift-documents/');
     void checkScope() {

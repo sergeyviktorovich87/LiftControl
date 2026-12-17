@@ -107,8 +107,9 @@ function PrivateDialog({request,id,user,section,onBack,onRead}){
  const [dialog,setDialog]=useState(null),[people,setPeople]=useState([]),[showPeople,setShowPeople]=useState(false);
  const [rows,setRows]=useState([]),[before,setBefore]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const [text,setText]=useState(''),[files,setFiles]=useState([]),[search,setSearch]=useState(false),[query,setQuery]=useState(''),[found,setFound]=useState([]),[searchMore,setSearchMore]=useState(null),[searchPending,setSearchPending]=useState(false);
- const operation=useRef(null),active=useRef(false),read=useRef(0),pending=useRef(false),bottom=useRef(true),first=useRef(true),cursor=useRef(0);
+ const operation=useRef(null),active=useRef(false),read=useRef(0),pending=useRef(false),bottom=useRef(true),cursor=useRef(null),catchingUp=useRef(true);
  const viewport=useRef(null),tail=useRef(null),history=useRef(null),upload=useRef(null),field=useRef(null);
+ const rowsRef=useRef(rows);rowsRef.current=rows;
  const queryRef=useRef(query);queryRef.current=query;
  const errorHandler=useCallback(e=>{
   if(active.current){setError(e.message);if(isDenied(e)){setDialog(null);setRows([]);setFound([]);setPeople([]);}}
@@ -117,33 +118,57 @@ function PrivateDialog({request,id,user,section,onBack,onRead}){
   if(pending.current||document.hidden)return;
   pending.current=true;
   try{
-   const [meta,page]=await Promise.all([request(endpoint),request(endpoint+'messages/')]);
+   const meta=await request(endpoint);
    if(!active.current)return;
-   setDialog(meta.dialog);setPeople(meta.participants);setError('');
-   const newest=page.messages.at(-1)?.id||0;
-   if(first.current){setBefore(page.next_before);setRows(page.messages);cursor.current=newest;first.current=false;}
-   else {
-    const batch=[];
-    if(cursor.current&&page.next_before&&page.messages[0]?.id>cursor.current){
-     for(let round=0;round<4&&cursor.current<newest;round++){
-      const gap=await request(endpoint+'messages/?after='+cursor.current);
+   const previous=cursor.current;
+   const newest=meta.dialog.last_message?.id||0;
+   const batch=[];
+   let next=previous;
+   let complete=true;
+   if(previous===null){
+    const page=await request(endpoint+'messages/');
+    if(!active.current)return;
+    setBefore(page.next_before);
+    batch.push(...page.messages);
+    next=page.messages.at(-1)?.id||0;
+   }else{
+    if(newest>previous){
+     catchingUp.current=true;
+     for(let round=0;round<4;round++){
+      const gap=await request(endpoint+'messages/?after='+next);
       if(!active.current)return;
-      if(!gap.messages.length)break;
-      batch.push(...gap.messages);cursor.current=gap.messages.at(-1).id;
-      if(!gap.next_after)break;
+      const last=gap.messages.at(-1)?.id;
+      if(!last||last<=next){throw new Error('Не удалось продолжить загрузку сообщений. Повторите попытку.');}
+      batch.push(...gap.messages);
+      next=last;
+      complete=!gap.next_after;
+      if(complete)break;
      }
-    }else if(!cursor.current&&page.next_before){
-     setBefore(page.next_before);cursor.current=newest;
-    }else cursor.current=Math.max(cursor.current,newest);
-    if(cursor.current>=newest)batch.push(...page.messages);
-    setRows(current=>{
-     const all=new Map(current.map(m=>[m.id,m]));
-     for(const m of batch)all.set(m.id,m);
-     return [...all.values()].sort((a,b)=>a.id-b.id);
-    });
+    }
+    // Older outgoing messages can gain a receipt without any new message.
+    // Never use a receipt-only response to advance the synchronization cursor.
+    const ownPending=rowsRef.current.find(m=>m.id<=previous&&m.author===user.id&&!m.read_at);
+    if(ownPending&&complete){
+     try{
+      const receipts=await request(endpoint+'messages/?after='+(ownPending.id-1));
+      if(!active.current)return;
+      const known=new Set(rowsRef.current.map(m=>m.id));
+      batch.push(...receipts.messages.filter(m=>m.id<=previous&&known.has(m.id)));
+     }catch(e){if(isDenied(e))throw e;}
+    }
    }
+   // Publish a batch and its cursor together. If any page fails, retry from
+   // the last rendered boundary rather than silently skipping the batch.
+   cursor.current=next;
+   catchingUp.current=!complete;
+   setRows(current=>{
+    const all=new Map(current.map(m=>[m.id,m]));
+    for(const m of batch)all.set(m.id,m);
+    return [...all.values()].sort((a,b)=>a.id-b.id);
+   });
+   setDialog(meta.dialog);setPeople(meta.participants);setError('');
   }catch(e){errorHandler(e);}finally{pending.current=false;}
- },[endpoint,request,errorHandler]);
+ },[endpoint,request,errorHandler,user.id]);
  useEffect(()=>{active.current=true;refresh();const timer=setInterval(refresh,7000);
   document.addEventListener('visibilitychange',refresh);window.addEventListener('online',refresh);
   return()=>{active.current=false;clearInterval(timer);document.removeEventListener('visibilitychange',refresh);window.removeEventListener('online',refresh);};
@@ -157,7 +182,8 @@ function PrivateDialog({request,id,user,section,onBack,onRead}){
   if(field.current){field.current.style.height='auto';field.current.style.height=Math.min(field.current.scrollHeight,140)+'px';}
  },[text,Boolean(dialog)]);
  const mark=useCallback(()=>{
-  const latest=rows.findLast(m=>m.author!==user.id)?.id;
+  if(catchingUp.current||cursor.current===null)return;
+  const latest=rows.findLast(m=>m.id<=cursor.current&&m.author!==user.id)?.id;
   if(!latest||latest<=read.current||document.hidden||!bottom.current||query||!dialog)return;
   const previous=read.current;read.current=latest;
   request(endpoint+'read/',{method:'POST',body:{through:latest}}).then(()=>{if(active.current)onRead();}).catch(e=>{read.current=previous;errorHandler(e);});

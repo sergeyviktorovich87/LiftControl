@@ -1,5 +1,6 @@
 """Private chat entry points against disposable local SQLite and two browser profiles."""
 import os
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import re
 import socket
@@ -8,6 +9,8 @@ import sys
 import tempfile
 import time
 from urllib.request import urlopen
+from urllib.parse import urlparse, parse_qs
+from uuid import uuid4
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -88,6 +91,77 @@ def exercise(browser, base, company, accounts):
         print('390px: operations and commissioning, two participants, send/search/media and per-message read passed')
 
 
+def exercise_catch_up(browser, base, company, accounts):
+    from django.contrib.auth import get_user_model
+    from django.db import connections
+    from core.models import PrivateChatDialog, PrivateChatMessage
+
+    def seed():
+        try:
+            chat=PrivateChatDialog.objects.get(organization_id=company,scope='commissioning')
+            author=get_user_model().objects.get(username='private-browser-0')
+            items=PrivateChatMessage.objects.bulk_create([
+                PrivateChatMessage(dialog=chat,author=author,client_id=uuid4(),payload_hash='1'*64,body=f'Пакет сообщение {i:02d}')
+                for i in range(1,63)
+            ])
+            return chat.pk,items[49].pk,items[-1].pk
+        finally:
+            connections.close_all()
+
+    def marked(chat_id):
+        try:
+            return PrivateChatMessage.objects.filter(dialog_id=chat_id,read_at__isnull=False).count()
+        finally:
+            connections.close_all()
+
+    with browser_context(browser, base, accounts[1]) as recipient, ThreadPoolExecutor(max_workers=1) as db:
+        page = recipient.new_page()
+        page.goto(f'{base}/?organization={company}#commissioning-chat')
+        page.get_by_role('button',name='Личные',exact=True).click()
+        page.get_by_role('button',name='Написать').click()
+        picker=page.get_by_role('dialog',name='Новый личный диалог')
+        picker.get_by_role('button',name=re.compile('Первый сотрудник')).click()
+        expect(page.get_by_text('Начните личный диалог',exact=True)).to_be_visible()
+        chat_id,boundary,last=db.submit(seed).result()
+        pending_reads=[]
+        after_attempts=[]
+        state={'failed':False,'held':None}
+
+        def capture(req):
+            if req.method=='POST' and urlparse(req.url).path.endswith(f'/{chat_id}/read/'):
+                pending_reads.append(req.post_data_json['through'])
+
+        page.on('request',capture)
+        def retry_second(route):
+            after=int(parse_qs(urlparse(route.request.url).query)['after'][0]);after_attempts.append(after)
+            if after==boundary and not state['failed']:
+                state['failed']=True
+                route.fulfill(status=503,content_type='application/json',body='{"detail":"Тестовый сбой второй страницы"}')
+            elif after==boundary and state['held'] is None:
+                state['held']=route
+            else:
+                route.continue_()
+
+        page.route(re.compile(f'/commissioning/chat-private/{chat_id}/messages/\\?after=\\d+$'),retry_second)
+        page.evaluate("window.dispatchEvent(new Event('online'))")
+        expect(page.get_by_role('alert')).to_contain_text('Тестовый сбой второй страницы')
+        assert after_attempts[:2]==[0,boundary]
+        assert not pending_reads
+        with page.expect_request(lambda req: req.url.endswith(f'/messages/?after={boundary}'),timeout=15000):
+            page.evaluate("window.dispatchEvent(new Event('online'))")
+        page.wait_for_timeout(150)
+        assert state['held'] is not None
+        assert after_attempts[:4]==[0,boundary,0,boundary]
+        assert not pending_reads
+        with page.expect_response(lambda res: res.url.endswith(f'/{chat_id}/read/') and res.ok,timeout=14000):
+            state['held'].continue_()
+        assert pending_reads==[last]
+        expect(page.get_by_text('Пакет сообщение 01',exact=True)).to_have_count(1)
+        expect(page.get_by_text('Пакет сообщение 62',exact=True)).to_have_count(1)
+        assert db.submit(marked,chat_id).result()==62
+        print('PWA: opened empty dialog, 62 arrivals, recoverable HTTP 503 on page two, no skipped batch or early read-through')
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix='lc-private-chat-browser-') as name:
         temp = Path(name)
@@ -132,6 +206,7 @@ def main():
                     browser = playwright.chromium.launch(executable_path=os.getenv('LIFTCONTROL_CHROMIUM_PATH'))
                     try:
                         exercise(browser,base,company.pk,cookies)
+                        exercise_catch_up(browser,base,company.pk,cookies)
                     finally:
                         browser.close()
             except Exception:

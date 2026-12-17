@@ -7,7 +7,6 @@ import 'common.dart';
 import 'tickets.dart';
 import 'tasks.dart';
 import 'chat.dart';
-import 'private_chat.dart';
 import 'commissioning.dart';
 import 'extras.dart';
 import 'elevators.dart';
@@ -162,22 +161,6 @@ class _NotificationsPageState extends State<NotificationsPage> {
           openElevator(context, c, {'id': id}, inspection: true);
         } else if (target == 'task') {
           openTask(context, c, id);
-        } else if (target == 'private_chat' || target == 'commissioning_private_chat') {
-          final commissioning = target == 'commissioning_private_chat';
-          if (c.me['private_chat_api'] != 1 ||
-              (commissioning && c.me['can_commissioning'] != true) ||
-              (!commissioning && c.me['commissioning_only'] == true)) {
-            return;
-          }
-          Navigator.push(
-            context,
-            MaterialPageRoute<void>(
-              builder: (_) => PrivateChatDialogPage(
-                controller: c, commissioning: commissioning, organization: organization,
-                dialog: id,
-              ),
-            ),
-          );
         } else if (target == 'chat' || target == 'commissioning_chat') {
           Navigator.push(
             context,

@@ -6,8 +6,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
-from .commissioning_push import inbox_push_payload
-from .models import ChatMessage, CommissioningMessage, MediaAsset, Membership, NotificationInbox, Organization, PrivateChatMessage
+from .models import ChatMessage, CommissioningMessage, MediaAsset, Membership, NotificationInbox, Organization, PlanningPushDelivery, PrivateChatMessage, PushSubscription
 from .notification_content import inbox_text
 from .planning_push import target
 
@@ -77,6 +76,9 @@ class PrivateChatTests(TestCase):
         self.assertEqual(result['dialog']['participant']['id'], self.a.pk)
 
     def test_only_pair_receives_notification_and_read_receipt(self):
+        for person in (self.a,self.b,self.c):
+            PushSubscription.objects.create(organization=self.company,user=person,
+                endpoint=f'https://example.invalid/{person.pk}',p256dh='synthetic-key',auth='synthetic-auth')
         chat = self.create()
         item = self.send(chat)
         row = NotificationInbox.objects.get(event_type='private_chat_message')
@@ -84,7 +86,8 @@ class PrivateChatTests(TestCase):
         self.assertEqual(inbox_text(row), '')
         row.body = 'Unexpected private body in transport record'
         self.assertEqual(inbox_text(row), '')
-        self.assertNotIn(item['body'], str(inbox_push_payload(row)))
+        self.assertIsNone(row.commissioning_push_after)
+        self.assertEqual(list(PlanningPushDelivery.objects.filter(notification=row).values_list('subscription__user_id',flat=True)), [self.b.pk])
         self.assertTrue(target(row).endswith(f'#chat/private/{chat}'))
         self.assertEqual(self.as_user(self.b).get(self.operations).json()['unread'], 1)
         counters = self.as_user(self.b).get('/api/notifications/counts/').json()
@@ -109,6 +112,22 @@ class PrivateChatTests(TestCase):
         self.as_user(self.b).post(f'{self.commissioning}{commissioning}/read/', {'through': message['id']}, format='json')
         counters = self.as_user(self.b).get('/api/notifications/counts/').json()
         self.assertEqual((counters['unread'], counters['sections']['chat'], counters['sections']['commissioning'], counters['commissioning_chat']), (1, 1, 0, 0))
+
+    def test_private_after_zero_starts_from_empty_dialog_and_pages_in_ascending_order(self):
+        chat = self.create()
+        rows = PrivateChatMessage.objects.bulk_create([
+            PrivateChatMessage(dialog_id=chat,author=self.a,client_id=uuid4(),payload_hash='0'*64,body=f'Synthetic {i}')
+            for i in range(62)
+        ])
+        client = self.as_user(self.b)
+        path=f'{self.operations}{chat}/messages/'
+        first = client.get(path,{'after':0}).json()
+        self.assertEqual([m['id'] for m in first['messages']], [m.pk for m in rows[:50]])
+        self.assertEqual(first['next_after'],rows[49].pk)
+        second = client.get(path,{'after':first['next_after']}).json()
+        self.assertEqual([m['id'] for m in second['messages']], [m.pk for m in rows[50:]])
+        self.assertIsNone(second['next_after'])
+        self.assertEqual(client.get(path,{'after':-1}).status_code,400)
 
     def test_retry_is_idempotent_and_private_search_returns_only_expected_history(self):
         chat = self.create()
