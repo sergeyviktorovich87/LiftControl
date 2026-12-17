@@ -3,7 +3,7 @@ from threading import Event, Thread
 from unittest import skipUnless
 from unittest.mock import patch
 from django.contrib.auth import get_user_model
-from django.db import close_old_connections, connection
+from django.db import close_old_connections, connection, connections
 from django.test import TestCase, TransactionTestCase
 from rest_framework.test import APIClient
 from django.utils import timezone
@@ -158,7 +158,7 @@ class AlarmHandoverConcurrencyTests(TransactionTestCase):
             finally:
                 if name == 'early':
                     accepted.set()
-                close_old_connections()
+                connections.close_all()
 
         escalation = Thread(target=post, args=('alarm', manager, f'/api/tickets/{ticket.pk}/change-type/',
                                                 {'priority':'ENTRAPMENT', 'reason':'Подтверждено застревание'}))
