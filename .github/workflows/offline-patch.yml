@@ -1,7 +1,7 @@
 name: Verify compact offline update
 on:
   push:
-    paths: ['deploy/offline/**', 'backend/**', 'web/**', 'docs/GITHUB_UPDATES.md', 'tests/test_github_updater.py', '.github/workflows/offline-patch.yml']
+    paths: ['deploy/offline/**', 'backend/**', 'web/**', 'docs/GITHUB_UPDATES.md', 'tests/test_github_updater.py', 'tests/test_update_preflight.py', '.github/workflows/offline-patch.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -50,6 +50,8 @@ jobs:
           python3 -m unittest discover -s tests -p test_rollback_image_retention.py -v
           python3 -m unittest discover -s tests -p test_backup_retention.py -v
           python3 -m unittest discover -s tests -p test_prebuilt_image.py -v
+          python3 -m unittest discover -s tests -p test_update_preflight.py -v
+          bash -n deploy/offline/update-panel.sh
           bash -n deploy/offline/install-auto-update.sh
           node --test web/tests/pwa-worker.test.cjs
       - name: Prepare exact source update and check its manifest
@@ -210,11 +212,11 @@ jobs:
           archive="LiftControl-v$RELEASE_VERSION-update.zip"
           cp "$BUNDLE_PATH" "$archive.intoto.jsonl"
           env -u GH_TOKEN -u GITHUB_TOKEN GH_CONFIG_DIR="$(mktemp -d)" GH_PROMPT_DISABLED=1 gh attestation verify "$archive" --bundle "$archive.intoto.jsonl" --repo "$GH_REPO" --signer-workflow "$GH_REPO/.github/workflows/offline-patch.yml" --source-ref refs/heads/main --source-digest "$GITHUB_SHA" --deny-self-hosted-runners
-      - name: Publish checked release without replacing an existing one
+      - name: Publish checked candidate without enabling VPS auto-update
         if: steps.gate.outputs.publish == 'true'
         run: |
           set -euo pipefail
           archive="LiftControl-v$RELEASE_VERSION-update.zip"
           tag="v$RELEASE_VERSION"
-          gh release create "$tag" "$archive" "$archive.sha256" "$archive.intoto.jsonl" "LiftControl-v$RELEASE_VERSION-server-image.tar.gz" --target "$GITHUB_SHA" --draft --title "Рабочая панель $RELEASE_VERSION — сервер и PWA" --notes "Сервер и PWA. Проверенный пакет с подписанной аттестацией. APK заморожен. Перед включением автообновлений проверьте на стенде."
-          gh release edit "$tag" --draft=false --latest
+          gh release create "$tag" "$archive" "$archive.sha256" "$archive.intoto.jsonl" "LiftControl-v$RELEASE_VERSION-server-image.tar.gz" --target "$GITHUB_SHA" --draft --prerelease --latest=false --title "Кандидат $RELEASE_VERSION — сервер и PWA" --notes "Проверенный пакет с аттестацией. Кандидат не доступен штатному автообновлятору VPS. Переводить в стабильный выпуск только после аудита именно этого коммита."
+          gh release edit "$tag" --draft=false --prerelease --latest=false

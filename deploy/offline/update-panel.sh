@@ -122,6 +122,11 @@ a=json.load(sys.stdin)["services"]["api"]
 assert a.get("environment",{}).get("LIFTCONTROL_UPDATES_DIR")=="/updates", "Неверный каталог обновлений"
 assert any(v.get("type")=="bind" and v.get("source")=="/opt/liftcontrol/updates" and v.get("target")=="/updates" and v.get("read_only") is True for v in a.get("volumes",[])), "Нужен каталог обновлений только для чтения"
 '
+# Automatic production updates must never fall back to building on the VPS.
+if [[ -n "${LIFTCONTROL_AUTO_EXPECTED_VERSION:-}" && ! -s "$release_dir/SERVER_IMAGE.json" ]]; then
+  echo 'PREBUILT_IMAGE_REQUIRED: автообновление без готового серверного образа не запущено.' >&2
+  exit 1
+fi
 if [[ -f "$release_dir/SERVER_IMAGE.json" ]]; then
   python3 "$release_dir/load-release-image.py" "$release_dir" "$target" "$source_commit" "$candidate_tag"
 else
@@ -142,6 +147,63 @@ else
 fi
 docker run --rm --read-only --network none --cap-drop ALL --security-opt no-new-privileges \
   -e DJANGO_DEBUG=True --entrypoint python "$candidate_tag" manage.py check
+# Check again after loading the candidate: its unpacked layers occupy real space.
+# Do this while the live API is still running and before creating an incomplete rollback point.
+old_media=$(docker inspect "$container" --format '{{range .Mounts}}{{if eq .Destination "/app/private_media"}}{{.Source}}{{end}}{{end}}')
+test -n "$old_media" || { echo 'Исходное хранилище файлов не найдено.'; exit 1; }
+database_bytes=$("${base[@]}" exec -T db psql -U postgres -d liftcontrol -Atqc 'SELECT pg_database_size(current_database())')
+[[ "$database_bytes" =~ ^[0-9]+$ ]] || { echo 'Не удалось определить размер базы до остановки API.' >&2; exit 1; }
+python3 - "$old_media" /srv/liftcontrol-data/media "$backup" "$database_bytes" <<'UPDATE_SPACE_PREFLIGHT_PY'
+from pathlib import Path
+import os
+import shutil
+import sys
+
+GIB = 1024 ** 3
+
+def existing_parent(path):
+    path = Path(path)
+    while not path.exists():
+        path = path.parent
+    return path
+
+def directory_bytes(path):
+    def onerror(error):
+        raise error
+    return sum(
+        file.stat().st_size
+        for root, _, names in os.walk(path, onerror=onerror)
+        for name in names
+        if (file := Path(root, name)).is_file()
+    )
+
+def check_space(source, destination, backup_dir, database_bytes):
+    source = Path(source).resolve(strict=True)
+    destination = Path(destination).resolve()
+    media_bytes = directory_bytes(source)
+    # Reserve the first database dump plus the old post-dump reserve,
+    # and keep the existing reserve for media and initial migration.
+    media_copies = 2 if source == destination else 5
+    budgets = {}
+    for location, extra in (
+        (destination, media_bytes * media_copies),
+        (backup_dir, database_bytes * 4),
+    ):
+        location = existing_parent(location)
+        device = location.stat().st_dev
+        path, required = budgets.get(device, (location, GIB))
+        budgets[device] = (path, required + extra)
+    for path, required in budgets.values():
+        free = shutil.disk_usage(path).free
+        if free < required:
+            raise SystemExit(
+                f'UPDATE_SPACE_BEFORE_STOP: {path}: доступно {free/GIB:.2f} ГиБ, '
+                f'нужно {required/GIB:.2f} ГиБ. API и воркеры не остановлены.'
+            )
+
+if __name__ == '__main__':
+    check_space(sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]))
+UPDATE_SPACE_PREFLIGHT_PY
 # Persist a rollback point only after build and application preflight succeed.
 mkdir -p "$backup"
 docker tag "$previous_image" "$previous_tag"
@@ -173,19 +235,6 @@ test -s "$backup/database.dump"
 # interrupted copy can be repeated and a conflicting destination stops migration.
 install -d -o root -g root -m 0711 /srv/liftcontrol-data
 install -d -o 10001 -g 10001 -m 0700 /srv/liftcontrol-data/media
-old_media=$(docker inspect "$container" --format '{{range .Mounts}}{{if eq .Destination "/app/private_media"}}{{.Source}}{{end}}{{end}}')
-test -n "$old_media" || { echo 'Исходное хранилище файлов не найдено.'; exit 1; }
-python3 - "$old_media" "$backup/database.dump" <<'PY'
-from pathlib import Path
-import shutil,sys
-source=Path(sys.argv[1])
-size=sum(p.stat().st_size for p in source.rglob('*') if p.is_file())
-destination=Path('/srv/liftcontrol-data/media')
-copies=2 if source==destination else 5
-required=size*copies+Path(sys.argv[2]).stat().st_size*3+1024**3
-if shutil.disk_usage(destination).free<required:
-    raise SystemExit('Недостаточно места для переноса и резервной копии. Нужно свободно примерно %.1f ГБ.' % (required/1024**3))
-PY
 if [[ "$old_media" != /srv/liftcontrol-data/media ]]; then
   docker run --rm --read-only --network none --cap-drop ALL --security-opt no-new-privileges --user 10001:10001 \
     --volumes-from "$container":ro -v /srv/liftcontrol-data/media:/new-media \

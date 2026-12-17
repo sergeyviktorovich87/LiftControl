@@ -4,7 +4,7 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from .access import org, manager, role, technician_id, audit
-from .models import DutyShift, DutySwap, Membership, Organization, Technician
+from .models import AuditEvent, DutyShift, DutySwap, Membership, Organization, Technician, Ticket
 from .roster import get_config, on_leave
 
 
@@ -28,17 +28,57 @@ def swap_data(row):
             'reason':row.reason,'status':row.status,'created_at':row.created_at}
 
 
+def early_shift(organization, now, current=None, *, lock=False):
+    shifts = DutyShift.objects.filter(organization=organization)
+    if lock:
+        shifts = shifts.select_for_update()
+    active = list(shifts.filter(start__lte=now, end__gt=now).order_by('-start', '-pk')[:2])
+    if len(active) != 1 or (current and active[0].pk != current.pk):
+        return None, None
+    previous = active[0]
+    if previous.start >= now:
+        return None, None
+    incoming = shifts.filter(start__gt=now).order_by('start', 'pk').first()
+    if not incoming or incoming.start != previous.end:
+        return None, None
+    if shifts.filter(start__lt=incoming.end, end__gt=now).exclude(pk__in=[previous.pk, incoming.pk]).exists():
+        return None, None
+    return previous, incoming
+
+
 @transaction.atomic
-def acknowledge(user, shift_id):
+def acknowledge(user, shift_id, early=False):
     Organization.objects.select_for_update().get(pk=org(user).pk)
     shift = get_object_or_404(DutyShift.objects.select_for_update(), pk=shift_id, organization=org(user))
     now = timezone.now()
-    if role(user) != 'MECHANIC' or technician_id(user) != shift.technician_id or not shift.start <= now < shift.end:
-        raise PermissionDenied('Подтвердить можно только своё текущее дежурство.')
-    if not shift.acknowledged_at:
-        shift.acknowledged_at, shift.acknowledged_by = now, user
-        shift.save(update_fields=['acknowledged_at','acknowledged_by'])
-        audit(user, 'duty.acknowledged', shift.pk)
+    if role(user) != 'MECHANIC' or technician_id(user) != shift.technician_id or shift.end <= now:
+        raise PermissionDenied('Принять можно только своё незавершённое дежурство.')
+    if shift.acknowledged_at:
+        return shift_data(shift)
+    scheduled_start = shift.start
+    if now < shift.start:
+        previous, candidate = early_shift(shift.organization, now, lock=True)
+        if not candidate or candidate.pk != shift.pk:
+            raise PermissionDenied('Досрочно можно принять только ближайшую смену без разрыва в графике.')
+        if early is not True:
+            raise ValidationError('Подтвердите досрочную передачу дежурства.')
+        if on_leave(get_config(shift.organization), shift.technician_id, now, shift.end, shift.organization):
+            raise ValidationError('Сменщик в отпуске в этом интервале.')
+        if Ticket.objects.filter(organization=shift.organization, priority=Ticket.Priority.ENTRAPMENT
+                                 ).exclude(status__in=(Ticket.Status.DONE, Ticket.Status.CANCELED)).exists():
+            raise ValidationError('Есть открытое застревание. Досрочная передача смены сейчас недоступна.')
+        previous.end = now
+        previous.save(update_fields=['end', 'updated_at'])
+        shift.start = now
+    shift.acknowledged_at, shift.acknowledged_by = now, user
+    fields = ['acknowledged_at', 'acknowledged_by']
+    if scheduled_start != shift.start:
+        fields += ['start', 'updated_at']
+    shift.save(update_fields=fields)
+    event = audit(user, 'duty.shift_taken', shift.pk, {'scheduled_start': scheduled_start.isoformat(),
+                                                    'effective_at': now.isoformat()})
+    AuditEvent.objects.filter(pk=event.pk).update(created_at=now)
+    audit(user, 'duty.acknowledged', shift.pk)
     return shift_data(shift)
 
 
