@@ -158,7 +158,7 @@ class _ParticipantSheetState extends State<_ParticipantSheet> {
                           child: Text(
                             widget.personal
                                 ? 'Участники личного диалога'
-                                : 'Кто имеет доступ к чату',
+                                : 'Сотрудники с доступом',
                             style: Theme.of(context).textTheme.bodySmall,
                           ),
                         ),
@@ -488,10 +488,13 @@ class _PrivateChatDialogPageState extends State<PrivateChatDialogPage> {
   final _scroll = ScrollController();
   final _files = <XFile>[];
   final _byId = <int, Json>{};
+  final _searchHits = <int, Json>{};
+  Map<int, Json> get _currentRows => _query.isEmpty ? _byId : _searchHits;
   late final Object? _session;
   Json? _peer;
   Timer? _poll, _searchDelay;
-  int? _next;
+  int? _next, _nextSearch, _confirmedThrough;
+  bool _loadedLatest = false, _catchingUp = false;
   int _readThrough = 0, _revision = 0;
   bool _first = true, _busy = false, _readBusy = false;
   bool _loading = false, _search = false, _blocked = false, _failed = false;
@@ -535,64 +538,171 @@ class _PrivateChatDialogPageState extends State<PrivateChatDialogPage> {
     super.dispose();
   }
 
+  Future<Json?> _messages({int? before, int? after}) async => _map(
+    await c.request(
+      Uri(
+        path: '${_path}messages/',
+        queryParameters: {
+          if (before != null) 'before': '$before',
+          if (after != null) 'after': '$after',
+        },
+      ).toString(),
+      expectedOrganization: widget.organization,
+    ),
+  );
+
+  void _mergeRows(Map<int, Json> target, Json? response) {
+    for (final item in records(response?['messages'] ?? [])) {
+      final id = item['id'];
+      if (id is int) target[id] = item;
+    }
+  }
+
   Future<void> _reload({bool older = false}) async {
+    final query = _query;
+    final before = older ? (query.isEmpty ? _next : _nextSearch) : null;
     if (!mounted ||
         !_inScope ||
         _loading ||
         _blocked ||
-        (older && _next == null)) {
+        (older && before == null)) {
       return;
     }
     _loading = true;
     final revision = _revision;
-    final before = older ? _next : null;
-    final query = _query;
+    bool valid() => mounted && _inScope && revision == _revision;
     try {
       if (_peer == null) {
         final response = _map(
           await c.request(_path, expectedOrganization: widget.organization),
         );
-        if (!mounted || !_inScope || revision != _revision) return;
+        if (!valid()) return;
         _peer = _map(_map(response?['dialog'])?['participant']);
       }
-      final response = _map(
-        query.isEmpty
-            ? await c.request(
-                Uri(
-                  path: '${_path}messages/',
-                  queryParameters: {if (before != null) 'before': '$before'},
-                ).toString(),
-                expectedOrganization: widget.organization,
-              )
-            : await c.request(
-                '${_path}search/',
-                method: 'POST',
-                expectedOrganization: widget.organization,
-                data: {'query': query, 'before': ?before},
-              ),
-      );
-
-      if (!mounted || !_inScope || revision != _revision) return;
-      setState(() {
-        if (older || _byId.isEmpty || query.isNotEmpty) {
-          _next = response?['next_before'] as int?;
+      if (query.isNotEmpty) {
+        final result = _map(
+          await c.request(
+            '${_path}search/',
+            method: 'POST',
+            expectedOrganization: widget.organization,
+            data: {'query': query, 'before': ?before},
+          ),
+        );
+        if (!valid()) return;
+        setState(() {
+          _nextSearch = result?['next_before'] as int?;
+          _mergeRows(_searchHits, result);
+          _first = false;
+          _failed = false;
+        });
+      } else if (older) {
+        final result = await _messages(before: before);
+        if (!valid()) return;
+        setState(() {
+          _next = result?['next_before'] as int?;
+          _mergeRows(_byId, result);
+          _first = false;
+          _failed = false;
+        });
+      } else {
+        _catchingUp = true;
+        final newest = <int, Json>{};
+        final previous = _confirmedThrough;
+        var cursor = previous;
+        int? nextEarlier = _next;
+        var complete = true;
+        if (previous == null) {
+          var result = await _messages();
+          if (!valid()) return;
+          _mergeRows(newest, result);
+          nextEarlier = result?['next_before'] as int?;
+          // An already-open empty dialog has no positive cursor the API can
+          // accept. Backfill all of its new history before marking anything.
+          while (_loadedLatest && nextEarlier != null) {
+            final earlier = nextEarlier;
+            result = await _messages(before: earlier);
+            if (!valid()) return;
+            _mergeRows(newest, result);
+            nextEarlier = result?['next_before'] as int?;
+            if (nextEarlier != null && nextEarlier >= earlier) {
+              throw const ApiError('Не удалось продолжить загрузку сообщений.');
+            }
+          }
+        } else {
+          // Follow ascending pages from the guaranteed cursor. A locally
+          // echoed send must not advance this cursor or cover a remote gap.
+          for (var page = 0; page < 8; page++) {
+            final result = await _messages(after: cursor);
+            if (!valid()) return;
+            _mergeRows(newest, result);
+            final next = result?['next_after'] as int?;
+            complete = next == null;
+            if (next == null) break;
+            if (next <= cursor!) {
+              throw const ApiError('Не удалось продолжить загрузку сообщений.');
+            }
+            cursor = next;
+          }
         }
-        for (final item in records(response?['messages'] ?? [])) {
-          final id = item['id'];
-          if (id is int) _byId[id] = item;
+        // Read receipts of older own messages can change without a new row.
+        // Refresh from the oldest pending own receipt, one page per poll.
+        final actor = c.me['id'];
+        final pending =
+            _byId.entries
+                .where(
+                  (e) =>
+                      previous != null &&
+                      e.key <= previous &&
+                      e.value['author'] == actor &&
+                      e.value['read_at'] == null,
+                )
+                .map((e) => e.key)
+                .toList()
+              ..sort();
+        if (pending.isNotEmpty && complete) {
+          final first = pending.first;
+          Json? receipts;
+          try {
+            receipts = first == 1
+                ? await _messages(before: 2)
+                : await _messages(after: first - 1);
+          } on ApiError catch (e) {
+            if (e.status == 401 || e.status == 403 || e.status == 404) rethrow;
+          }
+          if (!valid()) return;
+          for (final row in records(receipts?['messages'] ?? [])) {
+            final id = row['id'];
+            if (id is int &&
+                id <= previous! &&
+                _byId.containsKey(id) &&
+                !newest.containsKey(id)) {
+              newest[id] = row;
+            }
+          }
         }
-        _first = false;
-        _failed = false;
-      });
+        for (final id in newest.keys) {
+          if (cursor == null || id > cursor) cursor = id;
+        }
+        setState(() {
+          _next = nextEarlier;
+          _byId.addAll(newest);
+          _confirmedThrough = cursor;
+          _loadedLatest = true;
+          _catchingUp = !complete;
+          _first = false;
+          _failed = false;
+        });
+      }
       WidgetsBinding.instance.addPostFrameCallback((_) => _scheduleRead());
     } catch (e) {
-      if (mounted && _inScope && revision == _revision) {
+      if (valid()) {
         setState(() {
           _first = false;
           _failed = true;
           if (e is ApiError && (e.status == 403 || e.status == 404)) {
             _blocked = true;
             _byId.clear();
+            _searchHits.clear();
             _peer = null;
             _files.clear();
             _input.clear();
@@ -615,14 +725,19 @@ class _PrivateChatDialogPageState extends State<PrivateChatDialogPage> {
         !_inScope ||
         !c.canWrite ||
         _search ||
+        _catchingUp ||
         _readBusy ||
         !_scroll.hasClients ||
         _scroll.offset > 60) {
       return;
     }
+    final confirmed = _confirmedThrough;
+    if (confirmed == null) return;
     var through = _readThrough;
     for (final item in _byId.entries) {
-      if (item.key > through && item.value['author'] != c.me['id']) {
+      if (item.key <= confirmed &&
+          item.key > through &&
+          item.value['author'] != c.me['id']) {
         through = item.key;
       }
     }
@@ -653,8 +768,8 @@ class _PrivateChatDialogPageState extends State<PrivateChatDialogPage> {
     setState(() {
       _query = query;
       _revision++;
-      _byId.clear();
-      _next = null;
+      _searchHits.clear();
+      _nextSearch = null;
       _first = true;
       _failed = false;
     });
@@ -971,8 +1086,8 @@ class _PrivateChatDialogPageState extends State<PrivateChatDialogPage> {
     animation: c,
     builder: (context, _) {
       final accessible = _inScope && !_blocked;
-      final ids = _byId.keys.toList()..sort((a, b) => b.compareTo(a));
-      final hasOlder = _next != null;
+      final ids = _currentRows.keys.toList()..sort((a, b) => b.compareTo(a));
+      final hasOlder = (_query.isEmpty ? _next : _nextSearch) != null;
       final colors = Theme.of(context).colorScheme;
       return Scaffold(
         appBar: AppBar(
@@ -1095,7 +1210,7 @@ class _PrivateChatDialogPageState extends State<PrivateChatDialogPage> {
                                         ),
                                       ),
                                     )
-                                  : _bubble(context, _byId[ids[index]]!),
+                                  : _bubble(context, _currentRows[ids[index]]!),
                             ),
                     ),
                     if (!_search) _composer(context),

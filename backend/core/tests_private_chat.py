@@ -87,6 +87,8 @@ class PrivateChatTests(TestCase):
         self.assertNotIn(item['body'], str(inbox_push_payload(row)))
         self.assertTrue(target(row).endswith(f'#chat/private/{chat}'))
         self.assertEqual(self.as_user(self.b).get(self.operations).json()['unread'], 1)
+        counters = self.as_user(self.b).get('/api/notifications/counts/').json()
+        self.assertEqual((counters['unread'], counters['sections']['chat'], counters['sections']['commissioning'], counters['commissioning_chat']), (1, 1, 0, 0))
         self.as_user(self.a).post(f'{self.operations}{chat}/read/', {'through': item['id']}, format='json')
         self.assertIsNone(PrivateChatMessage.objects.get(pk=item['id']).read_at)
         result = self.as_user(self.b).post(f'{self.operations}{chat}/read/', {'through': item['id']}, format='json')
@@ -96,6 +98,17 @@ class PrivateChatTests(TestCase):
         row.refresh_from_db()
         self.assertIsNotNone(row.read_at)
         self.assertEqual(self.as_user(self.b).get('/api/notifications/counts/').json()['sections']['chat'], 0)
+
+    def test_section_badges_include_only_corresponding_private_chat_inboxes(self):
+        ops = self.create()
+        self.send(ops)
+        commissioning = self.create(path=self.commissioning)
+        message = self.send(commissioning, path=self.commissioning)
+        counters = self.as_user(self.b).get('/api/notifications/counts/').json()
+        self.assertEqual((counters['unread'], counters['sections']['chat'], counters['sections']['commissioning'], counters['commissioning_chat']), (2, 1, 1, 1))
+        self.as_user(self.b).post(f'{self.commissioning}{commissioning}/read/', {'through': message['id']}, format='json')
+        counters = self.as_user(self.b).get('/api/notifications/counts/').json()
+        self.assertEqual((counters['unread'], counters['sections']['chat'], counters['sections']['commissioning'], counters['commissioning_chat']), (1, 1, 0, 0))
 
     def test_retry_is_idempotent_and_private_search_returns_only_expected_history(self):
         chat = self.create()

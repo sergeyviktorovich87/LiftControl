@@ -38,7 +38,8 @@ TASK_TITLES = {
 SECTION_BY_TARGET = {
     'vacation':'vacations', 'duty':'duty',
     'ticket': 'tickets', 'task': 'tasks', 'commissioning': 'commissioning',
-    'commissioning_chat': 'commissioning', 'part': 'parts', 'chat': 'chat',
+    'commissioning_chat': 'commissioning', 'commissioning_private_chat': 'commissioning',
+    'part': 'parts', 'chat': 'chat', 'private_chat': 'chat',
     'inspection': 'elevators', 'ticket_delivery': 'tickets',
 }
 
@@ -263,7 +264,7 @@ def counts(request):
         total += count
         if row['important']:
             entrapment += count
-        if target == 'commissioning_chat':
+        if target in ('commissioning_chat', 'commissioning_private_chat'):
             chat += count
         if target in SECTION_BY_TARGET:
             sections[SECTION_BY_TARGET[target]] += count

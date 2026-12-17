@@ -15,11 +15,11 @@ const date=(user,value)=>new Date(value).toLocaleDateString('ru-RU',{timeZone:us
 const badge=n=>n>99?'99+':n;
 const isDenied=e=>[401,403,404].includes(e.status);
 
-function People({title,people,error,loading,close,onPick,userId}){
+function People({title,people,error,loading,close,onPick,userId,isGroup=false}){
  const [query,setQuery]=useState('');
  const matching=people.filter(p=>(!onPick||p.id!==userId)&&p.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
  return <Dialog title={title} onClose={close}>
-  <p className="muted">{onPick?'Выберите сотрудника с доступом к этому разделу.':'Здесь те, у кого есть доступ к чату. Кто прочитал сообщение, видно отдельно.'}</p>
+  <p className="muted">{onPick?'Выберите сотрудника с доступом к этому разделу.':isGroup?'В списке действующие сотрудники организации с доступом к чату. Системные администраторы без членства здесь не показаны. Кто прочитал сообщение, видно отдельно.':'В личном диалоге два участника. Кто прочитал сообщение, видно отдельно.'}</p>
   {onPick&&<input className="private-person-search" aria-label="Найти сотрудника" placeholder="Имя сотрудника" value={query} onChange={e=>setQuery(e.target.value)}/>}
   {error&&<p className="error" role="alert">{error}</p>}
   <div className="private-people" aria-busy={loading}>
@@ -78,7 +78,7 @@ export default function ChatWorkspace({user,commissioning=false,onBack,openPriva
  const notifyRead=useCallback(()=>{refresh();onRead?.();},[refresh,onRead]);
  if(!match)return <><ChatMedia {...group} user={user} commissioning={commissioning} onBack={onBack} onRead={onRead}
   onOpenPrivate={enabled?()=>openPrivate():null} onParticipants={enabled?()=>showPeople('group'):null} privateUnread={listing.unread} memberTotal={memberTotal}/>
-  {modal==='group'&&<People title="Участники общего чата" people={people} userId={user.id} loading={peopleLoading} error={peopleError} close={()=>setModal(null)}/>}</>;
+  {modal==='group'&&<People isGroup title="Сотрудники с доступом" people={people} userId={user.id} loading={peopleLoading} error={peopleError} close={()=>setModal(null)}/>}</>;
  if(!enabled)return <section className="messenger" aria-label="Личный чат недоступен"><header className="messenger-header">
   <button type="button" className="icon-button messenger-back" onClick={()=>openPrivate(false)} aria-label="В общий чат"><ArrowLeft/></button>
   <div className="messenger-title"><h1>Личный чат недоступен</h1></div></header></section>;
