@@ -30,6 +30,8 @@ async def verify(company,sessions,accepted_time):
                 page.on('pageerror',lambda error:errors.append(str(error)))
                 await page.goto(f'{ORIGIN}/?organization={company}#home')
                 await expect(page.get_by_role('heading',name='Заявки за сегодня',exact=True)).to_be_visible()
+                await expect(page.locator('.daily-list-title p')).to_contain_text('Рабочий день организации с ')
+                await expect(page.locator('.daily-list-title p')).to_contain_text('07:45')
                 await expect(page.locator('.daily-ticket')).to_have_count(10)
                 duty=page.get_by_role('button',name='Дежурный: Проверочный механик',exact=True)
                 await expect(duty.locator('.topbar-duty-avatar')).to_have_text('ПМ')
@@ -138,9 +140,11 @@ def main():
         from django.core.management import call_command
         from django.test import Client
         from django.utils import timezone
-        from core.models import Organization,Building,Elevator,Technician,Membership,Ticket,TicketEvent,HomePreference,DutyShift
+        from core.models import Organization,Building,Elevator,Technician,Membership,Ticket,TicketEvent,HomePreference,DutyShift,DutyRoster
         call_command('migrate',verbosity=0)
         company=Organization.objects.create(name='Главная — проверка',timezone='Asia/Chita')
+        from core.duty_routing import DEFAULT
+        DutyRoster.objects.create(organization=company,config={'routing':{**DEFAULT,'start':'07:45'}})
         person=Technician.objects.create(organization=company,full_name='Проверочный механик')
         now=timezone.now()
         DutyShift.objects.create(organization=company,technician=person,start=now-timedelta(hours=1),

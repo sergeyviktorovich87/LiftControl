@@ -57,23 +57,22 @@ function DailyHome({user,data,onOpen,onCreate,onRefresh,onAll,onLift}){
  const switchView=next=>{if(next==='today'&&view!=='today'&&backNavigation.back())return;resetView(next);};
  useEffect(()=>{const home=()=>resetView('today');window.addEventListener('liftcontrol-home-requested',home);return()=>window.removeEventListener('liftcontrol-home-requested',home);},[]);
  const refresh=()=>{load();loadCondition();onRefresh?.();};
- const dutyPeriod=feed?.duty_period;
- const since=dutyPeriod?new Date(feed.since).toLocaleString('ru-RU',{timeZone:zone,day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'';
- const title=view==='older'?'Ранее незакрытые заявки':view==='alarms'?'Открытые застревания':dutyPeriod?'Заявки за смену':'Заявки за сегодня';
+ const since=feed?.since?new Date(feed.since).toLocaleString('ru-RU',{timeZone:zone,day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'';
+ const title=view==='older'?'Ранее незакрытые заявки':view==='alarms'?'Открытые застревания':'Заявки за сегодня';
  return <section className="home-workspace home-daily">{view!=='today'&&<FeedBackLayer onBack={()=>resetView('today')}/>}<DutyAssignmentBanner user={user}/>
   <div className="page-heading home-heading"><div><h1>Главная</h1><p>Сегодня, {date.toLocaleDateString('ru-RU',{timeZone:zone,day:'numeric',month:'long'})}</p></div><div className="actions">{feed?.through&&<small className="daily-updated">Обновлено в {date.toLocaleTimeString('ru-RU',{timeZone:zone,hour:'2-digit',minute:'2-digit'})}</small>}{user.can_create_ticket&&<button type="button" className="primary daily-create" onClick={onCreate}><Plus size={18}/>Новая заявка</button>}</div></div>
   {counts.alarms>0&&<button type="button" className="home-alarms" aria-pressed={view==='alarms'} onClick={()=>switchView(view==='alarms'?'today':'alarms')}><TriangleAlert size={19}/><span><b>Открытые застревания</b><small>По всей организации, независимо от даты</small></span><strong>{counts.alarms}</strong><ChevronRight size={17}/></button>}
   <div className="home-daily-grid">
    <section className="daily-main" aria-label="Лента заявок">
-    <header className="daily-list-title"><div><h2>{title}</h2><p>{view==='today'?(dutyPeriod?'С принятия смены: '+since:'Все обращения с 00:00 по времени организации'):'Незавершённые обращения сохраняются до закрытия'}</p></div><button type="button" className="icon-button" aria-label="Обновить заявки" disabled={busy} onClick={refresh}><RefreshCw size={18}/></button></header>
-    {view!=='today'&&<button className="daily-return" onClick={()=>switchView('today')}>{dutyPeriod?'Вернуться к заявкам за смену':'Вернуться к заявкам за сегодня'}</button>}
+    <header className="daily-list-title"><div><h2>{title}</h2><p>{view==='today'?(since?'Рабочий день организации с '+since:'По рабочему времени организации'):'Незавершённые обращения сохраняются до закрытия'}</p></div><button type="button" className="icon-button" aria-label="Обновить заявки" disabled={busy} onClick={refresh}><RefreshCw size={18}/></button></header>
+    {view!=='today'&&<button className="daily-return" onClick={()=>switchView('today')}>Вернуться к заявкам за сегодня</button>}
     <div className="home-filters" role="group" aria-label="Фильтры заявок">{[['all','Все'],['open','Открытые'],['done','Выполненные']].map(([id,label])=><button key={id} type="button" aria-label={label} aria-pressed={filter===id&&!mine} onClick={()=>{setMine(false);choose(id);}}>{label}{view==='today'&&<span aria-hidden="true">{counts[id]||0}</span>}</button>)}{user.technician&&<button type="button" aria-label="Мои" aria-pressed={mine} onClick={()=>{setMine(!mine);setPage(1);}}>Мои</button>}</div>
-    {view==='today'&&counts.older>0&&<button type="button" className="daily-older" onClick={()=>switchView('older')}>{dutyPeriod?'Не закрыты с прошлых смен':'Не закрыты с прошлых дней'} · {counts.older}<ChevronRight size={16}/></button>}
+    {view==='today'&&counts.older>0&&<button type="button" className="daily-older" onClick={()=>switchView('older')}>Не закрыты с прошлых дней · {counts.older}<ChevronRight size={16}/></button>}
     {error&&<p className="error" role="alert">Не удалось обновить ленту. {error} <button onClick={refresh}>Повторить</button></p>}
     {busy&&!feed&&<p role="status">Загрузка заявок…</p>}
     <div className="daily-list" aria-label={title} aria-busy={busy}>
-     <HomeTicketRows rows={rows} data={data} zone={zone} showNextStep={mine} dutyPeriod={dutyPeriod} onOpen={onOpen} daily/>
-     {!busy&&!error&&!rows?.length&&<div className="home-empty"><h3>{view==='today'&&filter==='all'&&!mine?(dutyPeriod?'Заявок за смену нет':'Заявок за сегодня нет'):'В этом списке заявок нет'}</h3><p>Новые данные появятся автоматически.</p></div>}
+     <HomeTicketRows rows={rows} data={data} zone={zone} showNextStep={mine} onOpen={onOpen} daily/>
+     {!busy&&!error&&!rows?.length&&<div className="home-empty"><h3>{view==='today'&&filter==='all'&&!mine?'Заявок за сегодня нет':'В этом списке заявок нет'}</h3><p>Новые данные появятся автоматически.</p></div>}
     </div>
     <footer className="home-list-footer"><span role="status">Найдено: {feed?.count||0}</span>{feed?.count>10&&<nav className="home-pagination" aria-label="Страницы заявок"><button disabled={feed.page===1||busy} onClick={()=>setPage(feed.page-1)}>Назад</button><span>{feed.page} / {Math.ceil(feed.count/10)}</span><button disabled={feed.page*10>=feed.count||busy} onClick={()=>setPage(feed.page+1)}>Далее</button></nav>}<button type="button" className="home-history" onClick={onAll}>Все заявки и история<ChevronRight size={16}/></button></footer>
    </section>

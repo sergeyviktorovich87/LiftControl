@@ -1,16 +1,15 @@
 """Organization-local daily queue and administrator-owned home preferences."""
-from bisect import bisect_right
-from datetime import datetime, time, timedelta
+from datetime import datetime, time, timedelta, timezone as utc
 from zoneinfo import ZoneInfo
 from django.db import transaction, connection
 from django.db.models import Case, When, Value, IntegerField, Q, Func, TextField, F, Exists, OuterRef
-from django.db.models.functions import TruncDate
 from django.utils import timezone
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 from .access import MemberAccess, admin_user, audit, org, technician_id
-from .models import AuditEvent, Elevator, HomePreference, Organization, Ticket
+from .duty_routing import policy_for
+from .models import Elevator, HomePreference, Organization, Ticket
 
 DEFAULTS = {'refresh_seconds':30, 'attention_count':6, 'attention_days':7}
 LIMITS = {'refresh_seconds':(10,300), 'attention_count':(2,100), 'attention_days':(1,90)}
@@ -49,54 +48,46 @@ def settings(request):
     return Response(preferences(company), headers={'Cache-Control':'private, no-store'})
 
 
-def shift_boundaries(company):
-    return AuditEvent.objects.filter(organization=company, action='duty.shift_taken')
+def workday_period(instant, zone, work_start):
+    """Return the organization-local label and half-open UTC workday bounds.
+
+    Number every local date, including days off: the 24-hour feed also
+    serves emergency calls. Compare UTC instants across offset transitions.
+    """
+    day = instant.astimezone(zone).date()
+
+    def boundary(date):
+        return datetime.combine(date, work_start, zone).astimezone(utc.utc)
+
+    start = boundary(day)
+    effective = instant.astimezone(utc.utc)
+    while effective < start:
+        day -= timedelta(days=1)
+        start = boundary(day)
+    return day, start, boundary(day + timedelta(days=1))
 
 
-def day_numbers(rows, company, zone, now):
+def day_numbers(rows, company, zone, now, work_start):
     if not rows:
         return {}, {}
 
-    earliest = min(row.created_at for row in rows)
-    first_day = datetime.combine(earliest.astimezone(zone).date(), time.min, zone)
-    latest = max(row.created_at for row in rows)
-    events = shift_boundaries(company)
-    previous = events.filter(created_at__lt=first_day).order_by('-created_at').values_list('created_at', flat=True).first()
-    edges = list(events.filter(created_at__gte=first_day, created_at__lte=latest)
-                 .order_by('created_at').values_list('created_at', flat=True))
-    if previous:
-        edges.insert(0, previous)
-    if edges:
-        next_edge = events.filter(created_at__gt=latest, created_at__lte=now).order_by('created_at').values_list('created_at', flat=True).first()
-        if next_edge:
-            edges.append(next_edge)
-
     def period(created):
-        i = bisect_right(edges, created)
-        if i:
-            return edges[i-1], edges[i] if i < len(edges) else None
-        day = created.astimezone(zone).date()
-        start = datetime.combine(day, time.min, zone)
-        end = datetime.combine(day + timedelta(days=1), time.min, zone)
-        return start, min(end, edges[0]) if edges else end
+        return workday_period(created, zone, work_start)
 
     blocks = {period(row.created_at) for row in rows}
     periods = Q()
-    for start, end in blocks:
-        part = Q(created_at__gte=start)
-        if end is not None:
-            part &= Q(created_at__lt=end)
-        periods |= part
+    for _, start, end in blocks:
+        periods |= Q(created_at__gte=start, created_at__lt=end)
     entries = (Ticket.objects.filter(periods, organization=company, created_at__lte=now)
                .order_by('created_at', 'pk').values_list('pk', 'created_at'))
     wanted = {row.pk for row in rows}
     numbers, counters, labels = {}, {}, {}
     for pk, created in entries.iterator():
-        start, _ = period(created)
+        day, start, _ = period(created)
         counters[start] = counters.get(start, 0) + 1
         if pk in wanted:
             numbers[pk] = counters[start]
-            labels[pk] = start.astimezone(zone).date()
+            labels[pk] = day
     return numbers, labels
 
 
@@ -119,15 +110,12 @@ def feed(request):
     from .serializers import TicketSerializer
     company,now=org(request.user),timezone.now()
     zone=ZoneInfo(company.timezone)
-    day=now.astimezone(zone).date()
-    taken = shift_boundaries(company).filter(created_at__lte=now).order_by('-created_at').values_list('created_at', flat=True).first()
-    start = taken or datetime.combine(day, time.min, zone)
-    end = None if taken else datetime.combine(day + timedelta(days=1), time.min, zone)
+    # Routing enabled/disabled controls assignment only, never the day boundary.
+    work_start = time.fromisoformat(policy_for(company)['start'])
+    day, start, end = workday_period(now, zone, work_start)
     # Use the same annotated, tenant-scoped records and serializer as tickets.
-    all_rows=TicketViewSet.queryset.filter(organization=company,created_at__lte=now)
-    today=all_rows.filter(created_at__gte=start)
-    if end is not None:
-        today=today.filter(created_at__lt=end)
+    all_rows = TicketViewSet.queryset.filter(organization=company, created_at__lte=now)
+    today = all_rows.filter(created_at__gte=start, created_at__lt=end)
     active=all_rows.exclude(status__in=CLOSED)
     older=active.filter(created_at__lt=start)
     alarms=active.filter(priority='ENTRAPMENT')
@@ -189,21 +177,21 @@ def feed(request):
     if not 1<=page<=100000:raise ValidationError('Некорректная страница.')
     size = 20 if view == 'history' else 10
     count=rows.count();page=min(page,max(1,(count+size-1)//size))
-    ordering = ('-created_at','-pk') if view == 'history' else ('-home_day','home_urgency','-created_at','-pk')
-    if taken and view == 'today':
+    # Descending instants keep distinct workdays contiguous in non-today views.
+    ordering = ('-created_at','-pk')
+    if view == 'today':
         ordering = ('home_urgency', '-created_at', '-pk')
     rows = list(rows.annotate(
-        home_day=TruncDate('created_at', tzinfo=zone),
         home_urgency=Case(When(Q(priority='ENTRAPMENT') & ~Q(status__in=CLOSED), then=Value(0)),
                           default=Value(1), output_field=IntegerField()),
     ).order_by(*ordering)[(page-1)*size:page*size])
-    numbers, labels = day_numbers(rows, company, zone, now)
+    numbers, labels = day_numbers(rows, company, zone, now, work_start)
     tickets = TicketSerializer(rows, many=True, context={'request': request}).data
     for row, ticket in zip(rows, tickets):
         ticket['day_number'] = numbers.get(row.pk)
-        ticket['day'] = labels.get(row.pk, row.home_day).isoformat()
+        ticket['day'] = (labels.get(row.pk) or workday_period(row.created_at, zone, work_start)[0]).isoformat()
 
-    return Response({'date':day,'since':start,'until':end,'through':now,'duty_period':bool(taken),'timezone':company.timezone,
+    return Response({'date':day,'since':start,'until':end,'through':now,'duty_period':False,'timezone':company.timezone,
         'preferences':preferences(company),'count':count,'page':page,'page_size':size,
         'counts':{'all':today.count(),'open':today.exclude(status__in=CLOSED).count(),
                   'done':today.filter(status='DONE').count(),'older':older.count(),'alarms':alarms.count()},

@@ -60,7 +60,7 @@ class ActualDutyTests(fixture.TestCase):
         self.assertEqual(incoming.start, self.planned_start)
         self.assertIsNone(incoming.acknowledged_at)
 
-    def test_late_acceptance_changes_counter_not_routing_and_spans_midnight(self):
+    def test_late_acceptance_does_not_reset_workday_counter(self):
         self.org.timezone = 'Asia/Yakutsk'
         self.org.save(update_fields=['timezone'])
         _, incoming = self.plan()
@@ -82,9 +82,28 @@ class ActualDutyTests(fixture.TestCase):
         self.assertEqual((incoming.start, incoming.updated_at), (self.planned_start, before_version))
         with patch('core.home_feed.timezone.now', return_value=midnight+timedelta(minutes=1)):
             data = self.client.get('/api/home/feed/').data
-            self.assertEqual(data['since'], takeover)
-            self.assertIsNone(data['until'])
+            self.assertEqual(data['since'], self.planned_start)
+            self.assertEqual(data['until'], self.planned_start+timedelta(days=1))
             self.assertEqual([(t['id'], t['day_number']) for t in data['results']],
-                             [(second.pk, 2), (first.pk, 1)])
+                             [(second.pk, 3), (first.pk, 2), (before.pk, 1)])
             old = self.client.get('/api/home/feed/', {'view': 'older'}).data
-            self.assertEqual([t['id'] for t in old['results']], [before.pk])
+            self.assertEqual(old['results'], [])
+
+    def test_early_acceptance_precedes_the_policy_boundary(self):
+        _, incoming = self.plan()
+        accepted = self.planned_start-timedelta(minutes=20)
+        early = self.make_ticket(accepted+timedelta(minutes=1))
+        boundary = self.make_ticket(self.planned_start)
+        self.login(self.colleague)
+        with patch('core.duty_flow.timezone.now',return_value=accepted):
+            self.assertEqual(self.accept(incoming,early=True).status_code,200)
+        with patch('core.home_feed.timezone.now',return_value=accepted+timedelta(minutes=2)):
+            data=self.client.get('/api/home/feed/').data
+            self.assertEqual(data['until'],self.planned_start)
+            self.assertEqual([(t['id'],t['day_number']) for t in data['results']],[(early.pk,1)])
+        with patch('core.home_feed.timezone.now',return_value=self.planned_start):
+            data=self.client.get('/api/home/feed/').data
+            self.assertEqual(data['since'],self.planned_start)
+            self.assertEqual([(t['id'],t['day_number']) for t in data['results']],[(boundary.pk,1)])
+            older=self.client.get('/api/home/feed/',{'view':'older'}).data
+            self.assertEqual([t['id'] for t in older['results']],[early.pk])
