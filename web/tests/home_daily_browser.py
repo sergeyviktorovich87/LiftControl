@@ -45,6 +45,81 @@ async def verify(company,sessions,accepted_time):
                 await expect(first.locator('.home-ticket-place')).to_have_text('Подъезд 2')
                 await expect(first.locator('.badge')).to_have_text('Лифт в ремонте')
                 await expect(page.get_by_role('button',name='Все',exact=True)).to_have_attribute('aria-pressed','true')
+                if width==390:
+                    # Hold the filtered request while real cards and pagination
+                    # stay matched. Supersede it with another filter and release
+                    # it last: its empty response must not overwrite newer data.
+                    slow_started=asyncio.Event()
+                    release_slow=asyncio.Event()
+                    slow_finished=asyncio.Event()
+                    async def slow_open(route):
+                        response=await route.fetch()
+                        slow_started.set()
+                        await release_slow.wait()
+                        try:
+                            await route.fulfill(response=response)
+                        except Exception:
+                            # The selected filter was superseded and aborted.
+                            pass
+                        finally:
+                            slow_finished.set()
+                    await page.route(re.compile(r'/api/home/feed/\?.*state=open'),slow_open)
+                    try:
+                        top=await page.locator('.home-list-footer').evaluate('(el) => el.getBoundingClientRect().top + scrollY')
+                        await page.get_by_role('button',name='Открытые',exact=True).click()
+                        await asyncio.wait_for(slow_started.wait(),5)
+                        await expect(page.get_by_text('Загрузка нового списка…')).to_be_visible()
+                        await expect(page.locator('.daily-ticket')).to_have_count(10)
+                        await expect(page.get_by_role('button',name='Все',exact=True)).to_have_attribute('aria-pressed','true')
+                        assert await page.locator('.home-list-footer').evaluate('(el) => el.getBoundingClientRect().top + scrollY')==top
+                        await expect(page.locator('.home-alarms')).to_be_visible()
+                        await page.get_by_role('button',name='Выполненные',exact=True).click()
+                        await expect(page.locator('.daily-ticket')).to_have_count(1)
+                        await expect(page.locator('.daily-ticket')).to_contain_text('Выполненная сегодня')
+                        release_slow.set()
+                        await asyncio.wait_for(slow_finished.wait(),5)
+                        await expect(page.locator('.daily-ticket')).to_have_count(1)
+                    finally:
+                        release_slow.set()
+                        await page.unroute(re.compile(r'/api/home/feed/\?.*state=open'),slow_open)
+                    await page.get_by_role('button',name='Все',exact=True).click()
+                    await expect(page.locator('.daily-ticket')).to_have_count(10)
+                    empty_started=asyncio.Event()
+                    release_empty=asyncio.Event()
+                    empty_requests=0
+                    async def empty_done(route):
+                        nonlocal empty_requests
+                        empty_requests+=1
+                        response=await route.fetch()
+                        result=await response.json()
+                        result.update(count=0,results=[])
+                        if empty_requests>1:
+                            empty_started.set()
+                            await release_empty.wait()
+                        try:
+                            await route.fulfill(response=response,json=result)
+                        except Exception:
+                            pass
+                    empty_pattern=re.compile(r'/api/home/feed/\?.*state=done')
+                    await page.route(empty_pattern,empty_done)
+                    try:
+                        await page.get_by_role('button',name='Выполненные',exact=True).click()
+                        empty=page.locator('.daily-list .home-empty')
+                        await expect(empty).to_be_visible()
+                        footer_top=await page.locator('.home-list-footer').evaluate('(el) => el.getBoundingClientRect().top + scrollY')
+                        await page.evaluate("window.dispatchEvent(new Event('focus'))")
+                        await asyncio.wait_for(empty_started.wait(),5)
+                        await expect(page.locator('.daily-list')).to_have_attribute('aria-busy','true')
+                        await expect(empty).to_be_visible()
+                        assert await page.locator('.home-list-footer').evaluate('(el) => el.getBoundingClientRect().top + scrollY')==footer_top
+                        await expect(page.locator('.home-alarms')).to_be_visible()
+                        release_empty.set()
+                        await expect(page.locator('.daily-list')).to_have_attribute('aria-busy','false')
+                    finally:
+                        release_empty.set()
+                        await page.unroute(empty_pattern,empty_done)
+                    await page.get_by_role('button',name='Все',exact=True).click()
+                    await expect(page.locator('.daily-ticket')).to_have_count(10)
                 attention=page.get_by_role('region',name='Лифты с повторными заявками',exact=True)
                 if width<=1050:await attention.locator('.daily-condition-heading').click()
                 await attention.locator('.home-condition-row').first.click()
