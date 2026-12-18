@@ -24,7 +24,8 @@ async def verify(company,sessions,accepted_time):
         for engine_name,engine,options in engines:
             browser=await engine.launch(headless=True,**options)
             for width in ([320,390,1440] if engine_name=='chromium' else [390]):
-                context=await browser.new_context(viewport={'width':width,'height':920})
+                # Service workers can bypass page.route even for same-origin API fetches.
+                context=await browser.new_context(viewport={'width':width,'height':920},service_workers='block')
                 await context.add_cookies([{'name':'sessionid','value':sessions[0],'url':ORIGIN}])
                 page=await context.new_page();errors=[]
                 page.on('pageerror',lambda error:errors.append(str(error)))
@@ -53,8 +54,8 @@ async def verify(company,sessions,accepted_time):
                     release_slow=asyncio.Event()
                     slow_finished=asyncio.Event()
                     async def slow_open(route):
-                        response=await route.fetch()
                         slow_started.set()
+                        response=await route.fetch()
                         await release_slow.wait()
                         try:
                             await route.fulfill(response=response)
