@@ -24,7 +24,8 @@ async def verify(company,sessions,accepted_time):
         for engine_name,engine,options in engines:
             browser=await engine.launch(headless=True,**options)
             for width in ([320,390,1440] if engine_name=='chromium' else [390]):
-                context=await browser.new_context(viewport={'width':width,'height':920})
+                # Service workers can bypass page.route even for same-origin API fetches.
+                context=await browser.new_context(viewport={'width':width,'height':920},service_workers='block')
                 await context.add_cookies([{'name':'sessionid','value':sessions[0],'url':ORIGIN}])
                 page=await context.new_page();errors=[]
                 page.on('pageerror',lambda error:errors.append(str(error)))
@@ -47,6 +48,120 @@ async def verify(company,sessions,accepted_time):
                 await expect(first.locator('.home-ticket-place')).to_have_text('Подъезд 2')
                 await expect(first.locator('.badge')).to_have_text('Лифт в ремонте')
                 await expect(page.get_by_role('button',name='Все',exact=True)).to_have_attribute('aria-pressed','true')
+                if width==390:
+                    # An unrelated failed section must not displace urgent
+                    # information or the feed while its visible notice changes.
+                    parts_error=True
+                    async def parts_status(route):
+                        if parts_error:await route.fulfill(status=503,json={'detail':'Temporary failure'})
+                        else:await route.continue_()
+                    await page.route('**/api/parts/',parts_status)
+                    try:
+                        alarm=page.locator('.home-alarms')
+                        await expect(alarm).to_be_visible()
+                        alarm_top=await alarm.evaluate('(el) => el.getBoundingClientRect().top + scrollY')
+                        notice=page.get_by_text('Не удалось обновить: Запчасти.',exact=True)
+                        await page.evaluate("window.dispatchEvent(new Event('focus'))")
+                        await expect(notice).to_have_count(1,timeout=12000)
+                        assert await alarm.evaluate('(el) => el.getBoundingClientRect().top + scrollY')==alarm_top
+                        assert await notice.evaluate("(el) => Boolean(document.querySelector('.home-daily').compareDocumentPosition(el)&Node.DOCUMENT_POSITION_FOLLOWING)")
+                        parts_error=False
+                        await page.evaluate("window.dispatchEvent(new Event('focus'))")
+                        await expect(notice).to_have_count(0,timeout=12000)
+                        assert await alarm.evaluate('(el) => el.getBoundingClientRect().top + scrollY')==alarm_top
+                    finally:
+                        await page.unroute('**/api/parts/',parts_status)
+                    # Hold the filtered request while real cards and pagination
+                    # stay matched. Supersede it with another filter and release
+                    # it last: its response must not overwrite newer data.
+                    slow_started=asyncio.Event()
+                    release_slow=asyncio.Event()
+                    slow_finished=asyncio.Event()
+                    async def slow_open(route):
+                        slow_started.set()
+                        response=await route.fetch()
+                        await release_slow.wait()
+                        try:
+                            await route.fulfill(response=response)
+                        except Exception:
+                            # The selected filter was superseded and aborted.
+                            pass
+                        finally:
+                            slow_finished.set()
+                    await page.route(re.compile(r'/api/home/feed/\?.*state=open'),slow_open)
+                    try:
+                        top=await page.locator('.home-list-footer').evaluate('(el) => el.getBoundingClientRect().top + scrollY')
+                        await page.get_by_role('button',name='Открытые',exact=True).click()
+                        await asyncio.wait_for(slow_started.wait(),5)
+                        await expect(page.get_by_text('Загрузка нового списка…')).to_be_visible()
+                        await expect(page.locator('.daily-ticket')).to_have_count(10)
+                        await expect(page.get_by_role('button',name='Все',exact=True)).to_have_attribute('aria-pressed','true')
+                        assert await page.locator('.home-list-footer').evaluate('(el) => el.getBoundingClientRect().top + scrollY')==top
+                        await expect(page.locator('.home-alarms')).to_be_visible()
+                        await page.get_by_role('button',name='Выполненные',exact=True).click()
+                        await expect(page.locator('.daily-ticket')).to_have_count(1)
+                        await expect(page.locator('.daily-ticket')).to_contain_text('Выполненная сегодня')
+                        release_slow.set()
+                        await asyncio.wait_for(slow_finished.wait(),5)
+                        await expect(page.locator('.daily-ticket')).to_have_count(1)
+                    finally:
+                        release_slow.set()
+                        await page.unroute(re.compile(r'/api/home/feed/\?.*state=open'),slow_open)
+                    await page.get_by_role('button',name='Все',exact=True).click()
+                    await expect(page.locator('.daily-ticket')).to_have_count(10)
+                    empty_started=asyncio.Event()
+                    release_empty=asyncio.Event()
+                    empty_requests=0
+                    report_error=False
+                    async def empty_done(route):
+                        nonlocal empty_requests
+                        empty_requests+=1
+                        response=await route.fetch()
+                        result=await response.json()
+                        result.update(count=0,results=[])
+                        if report_error:
+                            await route.fulfill(status=503,json={'detail':'Temporary failure'})
+                            return
+                        if empty_requests>1:
+                            result['counts']['alarms']=7
+                        if empty_requests>1:
+                            empty_started.set()
+                            await release_empty.wait()
+                        try:
+                            await route.fulfill(response=response,json=result)
+                        except Exception:
+                            pass
+                    empty_pattern=re.compile(r'/api/home/feed/\?.*state=done')
+                    await page.route(empty_pattern,empty_done)
+                    try:
+                        await page.get_by_role('button',name='Выполненные',exact=True).click()
+                        empty=page.locator('.daily-list .home-empty')
+                        await expect(empty).to_be_visible()
+                        footer_top=await page.locator('.home-list-footer').evaluate('(el) => el.getBoundingClientRect().top + scrollY')
+                        await page.evaluate("window.dispatchEvent(new Event('focus'))")
+                        await asyncio.wait_for(empty_started.wait(),5)
+                        await expect(page.locator('.daily-list')).to_have_attribute('aria-busy','true')
+                        await expect(empty).to_be_visible()
+                        assert await page.locator('.home-list-footer').evaluate('(el) => el.getBoundingClientRect().top + scrollY')==footer_top
+                        await expect(page.locator('.home-alarms')).to_be_visible()
+                        release_empty.set()
+                        await expect(page.locator('.daily-list')).to_have_attribute('aria-busy','false')
+                        await expect(page.locator('.home-alarms strong')).to_have_text('7')
+                        report_error=True
+                        await page.evaluate("window.dispatchEvent(new Event('focus'))")
+                        await expect(page.locator('.daily-feed-feedback [role=alert]')).to_be_visible()
+                        await expect(empty).to_be_visible()
+                        assert await page.locator('.home-list-footer').evaluate('(el) => el.getBoundingClientRect().top + scrollY')==footer_top
+                        report_error=False
+                        await page.evaluate("window.dispatchEvent(new Event('focus'))")
+                        await expect(page.locator('.daily-feed-feedback [role=alert]')).to_have_count(0)
+                        await expect(empty).to_be_visible()
+                        assert await page.locator('.home-list-footer').evaluate('(el) => el.getBoundingClientRect().top + scrollY')==footer_top
+                    finally:
+                        release_empty.set()
+                        await page.unroute(empty_pattern,empty_done)
+                    await page.get_by_role('button',name='Все',exact=True).click()
+                    await expect(page.locator('.daily-ticket')).to_have_count(10)
                 attention=page.get_by_role('region',name='Лифты с повторными заявками',exact=True)
                 if width<=1050:await attention.locator('.daily-condition-heading').click()
                 await attention.locator('.home-condition-row').first.click()
