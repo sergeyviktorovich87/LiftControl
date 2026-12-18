@@ -31,6 +31,8 @@ async def verify(company,sessions,accepted_time):
                 page.on('pageerror',lambda error:errors.append(str(error)))
                 await page.goto(f'{ORIGIN}/?organization={company}#home')
                 await expect(page.get_by_role('heading',name='Заявки за сегодня',exact=True)).to_be_visible()
+                await expect(page.locator('.daily-list-title p')).to_contain_text('Рабочий день организации с ')
+                await expect(page.locator('.daily-list-title p')).to_contain_text('07:45')
                 await expect(page.locator('.daily-ticket')).to_have_count(10)
                 duty=page.get_by_role('button',name='Дежурный: Проверочный механик',exact=True)
                 await expect(duty.locator('.topbar-duty-avatar')).to_have_text('ПМ')
@@ -47,6 +49,28 @@ async def verify(company,sessions,accepted_time):
                 await expect(first.locator('.badge')).to_have_text('Лифт в ремонте')
                 await expect(page.get_by_role('button',name='Все',exact=True)).to_have_attribute('aria-pressed','true')
                 if width==390:
+                    # An unrelated failed section must not displace urgent
+                    # information or the feed while its visible notice changes.
+                    parts_error=True
+                    async def parts_status(route):
+                        if parts_error:await route.fulfill(status=503,json={'detail':'Temporary failure'})
+                        else:await route.continue_()
+                    await page.route('**/api/parts/',parts_status)
+                    try:
+                        alarm=page.locator('.home-alarms')
+                        await expect(alarm).to_be_visible()
+                        alarm_top=await alarm.evaluate('(el) => el.getBoundingClientRect().top + scrollY')
+                        notice=page.get_by_text('Не удалось обновить: Запчасти.',exact=True)
+                        await page.evaluate("window.dispatchEvent(new Event('focus'))")
+                        await expect(notice).to_have_count(1,timeout=12000)
+                        assert await alarm.evaluate('(el) => el.getBoundingClientRect().top + scrollY')==alarm_top
+                        assert await notice.evaluate("(el) => Boolean(document.querySelector('.home-daily').compareDocumentPosition(el)&Node.DOCUMENT_POSITION_FOLLOWING)")
+                        parts_error=False
+                        await page.evaluate("window.dispatchEvent(new Event('focus'))")
+                        await expect(notice).to_have_count(0,timeout=12000)
+                        assert await alarm.evaluate('(el) => el.getBoundingClientRect().top + scrollY')==alarm_top
+                    finally:
+                        await page.unroute('**/api/parts/',parts_status)
                     # Hold the filtered request while real cards and pagination
                     # stay matched. Supersede it with another filter and release
                     # it last: its response must not overwrite newer data.
@@ -231,9 +255,11 @@ def main():
         from django.core.management import call_command
         from django.test import Client
         from django.utils import timezone
-        from core.models import Organization,Building,Elevator,Technician,Membership,Ticket,TicketEvent,HomePreference,DutyShift
+        from core.models import Organization,Building,Elevator,Technician,Membership,Ticket,TicketEvent,HomePreference,DutyShift,DutyRoster
         call_command('migrate',verbosity=0)
         company=Organization.objects.create(name='Главная — проверка',timezone='Asia/Chita')
+        from core.duty_routing import DEFAULT
+        DutyRoster.objects.create(organization=company,config={'routing':{**DEFAULT,'start':'07:45'}})
         person=Technician.objects.create(organization=company,full_name='Проверочный механик')
         now=timezone.now()
         DutyShift.objects.create(organization=company,technician=person,start=now-timedelta(hours=1),
