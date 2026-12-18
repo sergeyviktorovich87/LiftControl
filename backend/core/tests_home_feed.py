@@ -1,9 +1,12 @@
-from datetime import datetime,timedelta,timezone as utc
+from datetime import datetime, time, timedelta, timezone as utc
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 from django.utils import timezone
 from django.test import TestCase
 from . import tests_home_condition as fixture
-from .models import Elevator,HomePreference,Membership,Technician,Ticket,AuditEvent
+from .models import Elevator,HomePreference,Membership,Technician,Ticket,AuditEvent,DutyRoster
+from .duty_routing import DEFAULT
+from .home_feed import workday_period
 
 
 class HomeFeedTests(TestCase):
@@ -19,13 +22,28 @@ class HomeFeedTests(TestCase):
 
     def test_daily_calendar_includes_done_canceled_and_older_open_is_separate(self):
         self.org.timezone='Asia/Chita';self.org.save(update_fields=['timezone'])
-        now=datetime(2026,12,4,16,tzinfo=utc.utc)
-        start=now.replace(hour=15)
+        # Saturday still has a request day, and the disabled flag only governs routing.
+        start=datetime(2026,12,4,22,30,tzinfo=utc.utc)  # 07:30 Saturday in Chita
+        now=start+timedelta(hours=1)
+        old_policy=self.client.get('/api/duty/routing/').data
+        saved=self.client.put('/api/duty/routing/', {
+            'previous':old_policy, 'policy':{**old_policy, 'enabled':False, 'start':'07:30'},
+        },format='json')
+        self.assertEqual(saved.status_code,200,saved.data)
         ids=[]
         for state,stamp in [('NEW',start),('DONE',start+timedelta(minutes=10)),('CANCELED',start+timedelta(minutes=20)),('NEW',start-timedelta(seconds=1)),('NEW',now+timedelta(seconds=1))]:
             ticket=self.ticket(status=state);Ticket.objects.filter(pk=ticket.pk).update(created_at=stamp);ids.append(ticket.pk)
+        with patch('core.home_feed.timezone.now',return_value=start-timedelta(seconds=1)):
+            data=self.feed().data
+            self.assertEqual(str(data['date']),'2026-12-04')
+            self.assertEqual(data['until'],start)
+            self.assertEqual([row['id'] for row in data['results']],[ids[3]])
+        with patch('core.home_feed.timezone.now',return_value=start):
+            data=self.feed().data
+            self.assertEqual([row['id'] for row in data['results']],[ids[0]])
         with patch('core.home_feed.timezone.now',return_value=now):
             data=self.feed().data
+            self.assertEqual((data['since'],data['until']),(start,start+timedelta(days=1)))
             self.assertEqual(str(data['date']),'2026-12-05')
             self.assertEqual(data['counts'],{'all':3,'open':1,'done':1,'older':1,'alarms':0})
             self.assertEqual([(row['id'], row['day_number'], row['day']) for row in data['results']],
@@ -34,6 +52,42 @@ class HomeFeedTests(TestCase):
                              [(ids[3], 1, '2026-12-04')])
             self.assertEqual([(row['id'], row['day_number']) for row in self.feed(state='done').data['results']],
                              [(ids[1], 2)])
+
+    def test_active_policy_is_scoped_to_organization_and_reflected_in_history(self):
+        self.org.timezone = 'Asia/Yakutsk'
+        self.org.save(update_fields=['timezone'])
+        self.other.timezone = 'Asia/Chita'
+        self.other.save(update_fields=['timezone'])
+        Membership.objects.create(user=self.sender,organization=self.other,role='ADMIN')
+        DutyRoster.objects.create(organization=self.org,config={'routing':{**DEFAULT,'start':'10:00'}})
+        DutyRoster.objects.create(organization=self.other,config={'routing':{**DEFAULT,'start':'11:30'}})
+        now = datetime(2026,12,5,1,29,tzinfo=utc.utc)
+        morning = self.ticket()
+        Ticket.objects.filter(pk=morning.pk).update(created_at=now)
+        with patch('core.home_feed.timezone.now',return_value=now):
+            self.assertEqual(self.feed().data['since'],datetime(2026,12,5,1,tzinfo=utc.utc))
+            foreign = self.client.get('/api/home/feed/',HTTP_X_ORGANIZATION_ID=str(self.other.pk)).data
+            self.assertEqual(foreign['since'],datetime(2026,12,4,2,30,tzinfo=utc.utc))
+            self.assertEqual(foreign['results'],[])
+            previous=self.client.get('/api/duty/routing/').data
+            result=self.client.put('/api/duty/routing/',{
+                'previous':previous,'policy':{**previous,'start':'11:30'},
+            },format='json')
+            self.assertEqual(result.status_code,200,result.data)
+            self.assertEqual(self.feed().data['results'],[])
+            history=self.feed(view='history').data['results']
+            self.assertEqual([(t['id'],t['day'],t['day_number']) for t in history],
+                             [(morning.pk,'2026-12-04',1)])
+        morning.refresh_from_db()
+        self.assertEqual(morning.created_at,now)
+
+    def test_dst_fall_back_does_not_restart_the_workday_twice(self):
+        zone=ZoneInfo('America/New_York')
+        work_start=time(1,30)
+        boundary=datetime(2026,11,1,5,30,tzinfo=utc.utc)
+        self.assertEqual(workday_period(boundary-timedelta(seconds=1),zone,work_start)[2],boundary)
+        for minutes in (0,30,60):
+            self.assertEqual(workday_period(boundary+timedelta(minutes=minutes),zone,work_start)[1],boundary)
 
     def test_all_pages_and_old_entrapments_remain_reachable(self):
         for _ in range(23):self.ticket(status='DONE')
