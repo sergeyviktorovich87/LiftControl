@@ -48,7 +48,7 @@ async def verify(company,sessions,accepted_time):
                 if width==390:
                     # Hold the filtered request while real cards and pagination
                     # stay matched. Supersede it with another filter and release
-                    # it last: its empty response must not overwrite newer data.
+                    # it last: its response must not overwrite newer data.
                     slow_started=asyncio.Event()
                     release_slow=asyncio.Event()
                     slow_finished=asyncio.Event()
@@ -87,12 +87,18 @@ async def verify(company,sessions,accepted_time):
                     empty_started=asyncio.Event()
                     release_empty=asyncio.Event()
                     empty_requests=0
+                    report_error=False
                     async def empty_done(route):
                         nonlocal empty_requests
                         empty_requests+=1
                         response=await route.fetch()
                         result=await response.json()
                         result.update(count=0,results=[])
+                        if report_error:
+                            await route.fulfill(status=503,json={'detail':'Temporary failure'})
+                            return
+                        if empty_requests>1:
+                            result['counts']['alarms']=7
                         if empty_requests>1:
                             empty_started.set()
                             await release_empty.wait()
@@ -115,6 +121,17 @@ async def verify(company,sessions,accepted_time):
                         await expect(page.locator('.home-alarms')).to_be_visible()
                         release_empty.set()
                         await expect(page.locator('.daily-list')).to_have_attribute('aria-busy','false')
+                        await expect(page.locator('.home-alarms strong')).to_have_text('7')
+                        report_error=True
+                        await page.evaluate("window.dispatchEvent(new Event('focus'))")
+                        await expect(page.locator('.daily-feed-feedback [role=alert]')).to_be_visible()
+                        await expect(empty).to_be_visible()
+                        assert await page.locator('.home-list-footer').evaluate('(el) => el.getBoundingClientRect().top + scrollY')==footer_top
+                        report_error=False
+                        await page.evaluate("window.dispatchEvent(new Event('focus'))")
+                        await expect(page.locator('.daily-feed-feedback [role=alert]')).to_have_count(0)
+                        await expect(empty).to_be_visible()
+                        assert await page.locator('.home-list-footer').evaluate('(el) => el.getBoundingClientRect().top + scrollY')==footer_top
                     finally:
                         release_empty.set()
                         await page.unroute(empty_pattern,empty_done)
