@@ -3,7 +3,6 @@ from datetime import datetime, time, timedelta, timezone as utc
 from zoneinfo import ZoneInfo
 from django.db import transaction, connection
 from django.db.models import Case, When, Value, IntegerField, Q, Func, TextField, F, Exists, OuterRef
-from django.db.models.functions import TruncDate
 from django.utils import timezone
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.exceptions import PermissionDenied, ValidationError
@@ -61,7 +60,8 @@ def workday_period(instant, zone, work_start):
         return datetime.combine(date, work_start, zone).astimezone(utc.utc)
 
     start = boundary(day)
-    if instant.astimezone(utc.utc) < start:
+    effective = instant.astimezone(utc.utc)
+    while effective < start:
         day -= timedelta(days=1)
         start = boundary(day)
     return day, start, boundary(day + timedelta(days=1))
@@ -177,11 +177,11 @@ def feed(request):
     if not 1<=page<=100000:raise ValidationError('Некорректная страница.')
     size = 20 if view == 'history' else 10
     count=rows.count();page=min(page,max(1,(count+size-1)//size))
-    ordering = ('-created_at','-pk') if view == 'history' else ('-home_day','home_urgency','-created_at','-pk')
+    # Descending instants keep distinct workdays contiguous in non-today views.
+    ordering = ('-created_at','-pk')
     if view == 'today':
         ordering = ('home_urgency', '-created_at', '-pk')
     rows = list(rows.annotate(
-        home_day=TruncDate('created_at', tzinfo=zone),
         home_urgency=Case(When(Q(priority='ENTRAPMENT') & ~Q(status__in=CLOSED), then=Value(0)),
                           default=Value(1), output_field=IntegerField()),
     ).order_by(*ordering)[(page-1)*size:page*size])
@@ -189,7 +189,7 @@ def feed(request):
     tickets = TicketSerializer(rows, many=True, context={'request': request}).data
     for row, ticket in zip(rows, tickets):
         ticket['day_number'] = numbers.get(row.pk)
-        ticket['day'] = labels.get(row.pk, row.home_day).isoformat()
+        ticket['day'] = (labels.get(row.pk) or workday_period(row.created_at, zone, work_start)[0]).isoformat()
 
     return Response({'date':day,'since':start,'until':end,'through':now,'duty_period':False,'timezone':company.timezone,
         'preferences':preferences(company),'count':count,'page':page,'page_size':size,

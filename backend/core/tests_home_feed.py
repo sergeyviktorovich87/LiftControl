@@ -74,10 +74,17 @@ class HomeFeedTests(TestCase):
                 'previous':previous,'policy':{**previous,'start':'11:30'},
             },format='json')
             self.assertEqual(result.status_code,200,result.data)
-            self.assertEqual(self.feed().data['results'],[])
+            active=self.feed().data
+            self.assertEqual(active['until'],datetime(2026,12,5,2,30,tzinfo=utc.utc))
+            self.assertEqual([t['id'] for t in active['results']],[morning.pk])
             history=self.feed(view='history').data['results']
             self.assertEqual([(t['id'],t['day'],t['day_number']) for t in history],
                              [(morning.pk,'2026-12-04',1)])
+        boundary=datetime(2026,12,5,2,30,tzinfo=utc.utc)
+        with patch('core.home_feed.timezone.now',return_value=boundary):
+            self.assertEqual(self.feed().data['results'],[])
+            older=self.feed(view='older').data['results']
+            self.assertEqual([t['id'] for t in older],[morning.pk])
         morning.refresh_from_db()
         self.assertEqual(morning.created_at,now)
 
@@ -88,6 +95,20 @@ class HomeFeedTests(TestCase):
         self.assertEqual(workday_period(boundary-timedelta(seconds=1),zone,work_start)[2],boundary)
         for minutes in (0,30,60):
             self.assertEqual(workday_period(boundary+timedelta(minutes=minutes),zone,work_start)[1],boundary)
+
+    def test_older_groups_are_chronological_across_the_same_calendar_morning(self):
+        self.org.timezone='Asia/Chita'
+        self.org.save(update_fields=['timezone'])
+        start=datetime(2026,12,5,tzinfo=utc.utc)  # 09:00 locally
+        alarm=self.ticket(priority='ENTRAPMENT')
+        normal=self.ticket()
+        for ticket,stamp in ((alarm,start-timedelta(minutes=1)),(normal,start+timedelta(minutes=1))):
+            Ticket.objects.filter(pk=ticket.pk).update(created_at=stamp)
+        with patch('core.home_feed.timezone.now',return_value=start+timedelta(days=1,minutes=1)):
+            data=self.feed(view='older').data
+            self.assertEqual([(t['id'],t['day']) for t in data['results']],
+                             [(normal.pk,'2026-12-05'),(alarm.pk,'2026-12-04')])
+            self.assertEqual(data['counts']['alarms'],1)
 
     def test_all_pages_and_old_entrapments_remain_reachable(self):
         for _ in range(23):self.ticket(status='DONE')
