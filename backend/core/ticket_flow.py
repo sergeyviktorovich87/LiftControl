@@ -235,11 +235,19 @@ def can_acknowledge_entrapment(user, ticket):
             or ticket.status in (Ticket.Status.DONE, Ticket.Status.CANCELED)
             or role(user) != 'MECHANIC'):
         return False
-    if ticket.assigned_to_id:
-        from .ticket_delivery import DISPATCH
+    if ticket.responsible_id:
+        from .ticket_delivery import DISPATCH, active_confirmation_duty
         latest = ticket.events.filter(action__in=DISPATCH).order_by('-pk').values_list('action', flat=True).first()
-        if latest == 'reassigned':
+        if latest == 'reassigned' and ticket.assigned_to_id:
             return technician_id(user) == ticket.assigned_to_id
+        if latest == 'escalated':
+            if is_on_duty(user):
+                return True
+            if technician_id(user) != ticket.responsible_id:
+                return False
+            from .notification_preferences import ticket_recipients
+            mechanics = ticket_recipients(ticket, latest).filter(role='MECHANIC')
+            return not active_confirmation_duty(ticket, mechanics).exists()
     return is_on_duty(user)
 
 
