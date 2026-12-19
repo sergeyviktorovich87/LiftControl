@@ -36,16 +36,21 @@ function notificationActions(url,commands){
  if(actions.length<2)actions.push({action:'open',title:labels[route.hash]||'Открыть'});
  return actions;
 }
-function display(tag,id,data,title,body,url,critical,{commands=[],confirm=true,fullBody=false}={}){
+function queueDisplay(tag,show){
  const previous=displayJobs.get(tag)||Promise.resolve();
- const job=previous.catch(()=>{}).then(async()=>{
+ const job=previous.catch(()=>{}).then(show);
+ displayJobs.set(tag,job);job.finally(()=>{if(displayJobs.get(tag)===job)displayJobs.delete(tag);}).catch(()=>{});
+ return job;
+}
+function display(tag,id,data,title,body,url,critical,{commands=[],confirm=true,fullBody=false}={}){
+ return queueDisplay(tag,async()=>{
   const shown=await cursor(tag);
   if(shown>=id){if(shown===id)await receipt(data);return;}
   const active=await foreground(Number(data.organization_id));
   await self.registration.showNotification(title.slice(0,120),{body:fullBody?body:body.slice(0,1000),actions:notificationActions(url,commands),icon:PUSH_ICON,tag,silent:active,renotify:critical,requireInteraction:critical,...(active?{}:{vibrate:critical?[600,120,600,120,600]:[250,100,250]}),data:{url,event_id:id,commands}});
   // Leave temporary previews unconfirmed so the delivery worker can retry them.
   if(confirm){await cursor(tag,id);await receipt(data);}
- });displayJobs.set(tag,job);job.finally(()=>{if(displayJobs.get(tag)===job)displayJobs.delete(tag);}).catch(()=>{});return job;
+ });
 }
 async function ticketPushContent(url){
  for(let attempt=0;attempt<2;attempt++){
@@ -154,12 +159,21 @@ async function handleClick(notification,action){
   const followup=retry?[{...command,label:'Повторить принятие'}]:[];
   const status=retry?'Сервер не подтвердил принятие. Можно повторить.':'✓ Принята в работу';
   try{
-   const originalBody=verified?(notification.data.originalBody??notification.body):'';
-   const title=verified?(notification.title||'Заявка №'+id):'Рабочая панель';
-   await self.registration.showNotification(title,{
-    body:[status,originalBody].filter(Boolean).join('\n\n'),tag:notification.tag,
-    icon:PUSH_ICON,silent:true,actions:notificationActions(url,followup),
-    data:{url,event_id:notification.data.event_id,commands:followup,originalBody},
+   await queueDisplay(notification.tag,async()=>{
+    const eventId=Number(notification.data.event_id);
+    if(!Number.isSafeInteger(eventId)||eventId<1)return;
+    // A newer push may have arrived while the action request was pending.
+    // Generic previews are deliberately not persisted in the receipt cursor.
+    if(await cursor(notification.tag)>eventId)return;
+    const visible=await self.registration.getNotifications({tag:notification.tag});
+    if(visible.some(item=>Number(item.data?.event_id)>eventId))return;
+    const originalBody=verified?(notification.data.originalBody??notification.body):'';
+    const title=verified?(notification.title||'Заявка №'+id):'Рабочая панель';
+    await self.registration.showNotification(title,{
+     body:[status,originalBody].filter(Boolean).join('\n\n'),tag:notification.tag,
+     icon:PUSH_ICON,silent:true,actions:notificationActions(url,followup),
+     data:{url,event_id:notification.data.event_id,commands:followup,originalBody},
+    });
    });
    return;
   }catch{}

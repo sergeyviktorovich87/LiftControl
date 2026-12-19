@@ -35,7 +35,7 @@ test('API, files, cross-origin and mutations are not intercepted',()=>{
 
 function pushWorker(network,{failShow=0}={}){
  const handlers={},shown=[],receipts=[],closed=[],opened=[];let calls=0;
- const context={self:{location:{origin:'https://lift.example'},registration:{showNotification:async(title,options)=>{calls++;if(calls<=failShow)throw Error('OS temporarily unavailable');shown.push({title,...options});},getNotifications:async()=>[{close:()=>closed.push(true)}]},addEventListener:(name,fn)=>handlers[name]=fn},clients:{matchAll:async()=>[],openWindow:async url=>opened.push(url)},URL,Response,AbortController,AbortSignal,atob,setTimeout,clearTimeout,fetch:async(url,options)=>{if(url==='/api/push/received/'){receipts.push(JSON.parse(options.body));return new Response('{}');}return network(url,options);}};
+ const context={self:{location:{origin:'https://lift.example'},registration:{showNotification:async(title,options)=>{calls++;if(calls<=failShow)throw Error('OS temporarily unavailable');shown.push({title,...options});},getNotifications:async({tag}={})=>shown.filter(notice=>!tag||notice.tag===tag).map(notice=>({...notice,close:()=>closed.push(true)}))},addEventListener:(name,fn)=>handlers[name]=fn},clients:{matchAll:async()=>[],openWindow:async url=>opened.push(url)},URL,Response,AbortController,AbortSignal,atob,setTimeout,clearTimeout,fetch:async(url,options)=>{if(url==='/api/push/received/'){receipts.push(JSON.parse(options.body));return new Response('{}');}return network(url,options);}};
  vm.runInNewContext(source,context);
  const push=async data=>{let done;handlers.push({data:{json:()=>data},waitUntil:value=>done=value});return done;};
  return {push,handlers,shown,receipts,closed,opened,get calls(){return calls;}};
@@ -177,6 +177,34 @@ test('temporary accept failure keeps a retry button and never claims success ear
  assert.doesNotMatch(p.shown[2].body,/Сервер не подтвердил/);
  assert.equal(p.opened.length,0);
 });
+
+for(const generic of [false,true])for(const fail of [false,true]){
+ test(`late accept ${fail?'retry':'success'} never replaces a newer ${generic?'generic':'detailed'} emergency push`,async()=>{
+  let begin,finish;
+  const started=new Promise(resolve=>begin=resolve);
+  const response=new Promise(resolve=>finish=resolve);
+  const p=pushWorker(async(url,options)=>{
+   if(url.startsWith('/api/push/action-session/'))return Response.json({id:6,organization_id:1,csrf:'current'});
+   if(options.method==='POST'){begin();return response;}
+   if(url.includes('event=13'))return generic
+    ? new Response(null,{status:403})
+    : Response.json({status:'IN_PROGRESS',priority:'ENTRAPMENT',body:'Люди в кабине',updated_at:'new'});
+   return Response.json({...currentTicket,can_accept:true,updated_at:'old'});
+  });
+  await p.push(pushData);
+  let done;
+  p.handlers.notificationclick({action:'accept',notification:{...p.shown[0],close(){}},waitUntil:value=>done=value});
+  await started;
+  await p.push({...pushData,event_id:13,status:'IN_PROGRESS',kind:'escalated',priority:'ENTRAPMENT'});
+  finish(fail?new Response(null,{status:503}):Response.json({status:'IN_PROGRESS'}));
+  await done;
+  assert.equal(p.shown.length,2);
+  assert.equal(p.shown[1].data.event_id,13);
+  assert.equal(p.shown[1].requireInteraction,true);
+  assert.equal(p.receipts.length,generic?1:2);
+  assert.equal(p.opened.length,0);
+ });
+}
 
 test('duty entrapment offers both actions and cannot be changed from another account',async()=>{
  const p=pushWorker(async url=>url.startsWith('/api/me/')||url.startsWith('/api/push/action-session/')?Response.json({id:7,csrf:'new',organization_id:1}):
