@@ -113,6 +113,9 @@ async def verify(company,sessions,accepted_time):
                         async with page.expect_response(lambda r:'/api/home/feed/?' in r.url,timeout=12000):
                             await page.evaluate("window.dispatchEvent(new Event('focus'))")
                         assert not inactive,inactive
+                        await expect(page.get_by_text('Не удалось обновить: Запчасти.',exact=True)).to_have_count(0)
+                        await expect(page.get_by_role('button',name='Все',exact=True)).to_have_attribute('aria-pressed','true')
+                        assert await alarm.evaluate('(el) => el.getBoundingClientRect().top + scrollY')==alarm_top
                     finally:
                         page.remove_listener('request',unexpected_request)
                     # Hold the filtered request while real cards and pagination
