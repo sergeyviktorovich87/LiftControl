@@ -29,7 +29,19 @@ async def verify(company,sessions,accepted_time):
                 await context.add_cookies([{'name':'sessionid','value':sessions[0],'url':ORIGIN}])
                 page=await context.new_page();errors=[]
                 page.on('pageerror',lambda error:errors.append(str(error)))
+                if width==390:
+                    # Model an app opened from its home-screen icon; keep API
+                    # fixtures independent of actual OS PWA installation.
+                    await page.add_init_script("Object.defineProperty(navigator,'standalone',{value:true})")
+                    await page.goto(f'{ORIGIN}/?organization={company}#home')
+                    changes=page.get_by_role('dialog',name='Что нового',exact=True)
+                    await expect(changes).to_be_visible()
+                    await expect(changes.locator('li').first).to_be_visible()
+                    await changes.get_by_role('button',name='Понятно',exact=True).click()
+                    await expect(changes).to_have_count(0)
+                    assert await page.evaluate("Object.keys(localStorage).some(key=>key.startsWith('liftcontrol-whats-new:'))")
                 await page.goto(f'{ORIGIN}/?organization={company}#home')
+                await expect(page.get_by_role('dialog',name='Что нового',exact=True)).to_have_count(0)
                 await expect(page.get_by_role('heading',name='Заявки за сегодня',exact=True)).to_be_visible()
                 await expect(page.locator('.daily-list-title p')).to_contain_text('Рабочий день организации с ')
                 await expect(page.locator('.daily-list-title p')).to_contain_text('07:45')
@@ -195,6 +207,25 @@ async def verify(company,sessions,accepted_time):
                 await page.screenshot(path=f'/tmp/lift-home-daily-{engine_name}-{width}.png',full_page=True)
                 assert not errors,errors
                 await context.close()
+            # Opening an alert must bypass What's New and recover from a
+            # temporary failure even when the ticket is absent from the list.
+            context=await browser.new_context(viewport={'width':390,'height':920},service_workers='block')
+            await context.add_cookies([{'name':'sessionid','value':sessions[0],'url':ORIGIN}])
+            page=await context.new_page()
+            await page.add_init_script("Object.defineProperty(navigator,'standalone',{value:true})")
+            attempts=0
+            async def fail_ticket_once(route):
+                nonlocal attempts
+                attempts+=1
+                if attempts==1:await route.fulfill(status=503,json={'detail':'Temporary failure'})
+                else:await route.continue_()
+            await page.route('**/api/tickets/',lambda route:route.fulfill(json=[]))
+            await page.route('**/api/tickets/1/',fail_ticket_once)
+            await page.goto(f'{ORIGIN}/?organization={company}&ticket=1#tickets')
+            await expect(page.get_by_role('dialog',name='Заявка #1',exact=True)).to_be_visible(timeout=12000)
+            await expect(page.get_by_role('dialog',name='Что нового',exact=True)).to_have_count(0)
+            assert attempts>=2
+            await context.close()
             for index,role in enumerate(('ADMIN','MECHANIC','DIRECTOR')):
                 context=await browser.new_context(viewport={'width':390,'height':920})
                 await context.add_cookies([{'name':'sessionid','value':sessions[index],'url':ORIGIN}])

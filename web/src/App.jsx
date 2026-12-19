@@ -39,6 +39,8 @@ import ArchiveDialog from './ArchiveDialog';
 import Tasks from './Tasks';
 import ChatWorkspace from './PrivateChat';
 import useChatOutbox from './useChatOutbox';
+import WhatsNew from './WhatsNew';
+import {shouldRetryTicketOpen} from './liveRecovery.mjs';
 const navGroups=[
  [
   ['home','Главная',LayoutDashboard],
@@ -206,21 +208,36 @@ export default function App(){
      document.removeEventListener('visibilitychange',updateDuty);
    };
  },[user?.id,user?.organization_id,user?.commissioning_only,user?.duty_shift?.end,user?.next_duty_shift?.start]);
- const openedTicket=useRef(null);
+ const openedTicket=useRef(null),initialPushPage=useRef(page);
  useEffect(()=>{
    const query=new URLSearchParams(location.search),id=query.get('ticket');
-   if(!/^[1-9][0-9]*$/.test(id||'')||loading||!user||String(user.organization_id)!==query.get('organization'))return;
+   if(!/^[1-9][0-9]*$/.test(id||'')||loading||!user||String(user.organization_id)!==query.get('organization')||page!==initialPushPage.current||modal||menu)return;
    const key=user.organization_id+':'+id;
    if(openedTicket.current===key)return;
-   const show=ticket=>{openedTicket.current=key;setPage('tickets');setModal({type:'tickets',item:ticket});};
+   const hash=location.hash;
+   const abort=new AbortController();
+   const stillHere=()=>!abort.signal.aborted&&location.hash===hash&&new URLSearchParams(location.search).get('ticket')===id;
+   const show=ticket=>{if(stillHere()){openedTicket.current=key;setPage('tickets');setModal({type:'tickets',item:ticket});}};
    const cached=data.tickets.find(t=>String(t.id)===id);
    if(cached){show(cached);return;}
-   const abort=new AbortController();
-   api('tickets/'+id+'/',{organization:user.organization_id,signal:abort.signal})
-    .then(row=>{if(!abort.signal.aborted)show(row);})
-    .catch(e=>{if(!abort.signal.aborted){openedTicket.current=key;setNotice(e.message||'Заявка сейчас недоступна.');}});
-   return()=>abort.abort();
- },[data.tickets,loading,user?.organization_id]);
+   let busy=false,attempts=0,timer;
+   const tryOpen=async()=>{
+    if(!stillHere()||busy||openedTicket.current===key)return;
+    clearTimeout(timer);
+    busy=true;
+    try{show(await api('tickets/'+id+'/',{organization:user.organization_id,signal:abort.signal}));}
+    catch(e){
+     if(!stillHere())return;
+     if(!shouldRetryTicketOpen(e)){openedTicket.current=key;setNotice(e.message||'Заявка сейчас недоступна.');}
+     else if(++attempts<4)timer=setTimeout(tryOpen,1000*2**(attempts-1));
+     else setNotice('Не удалось открыть заявку из уведомления. Проверьте связь и обновите страницу.');
+    }finally{busy=false;}
+   };
+   const online=()=>{attempts=0;tryOpen();};
+   window.addEventListener('online',online);
+   tryOpen();
+   return()=>{abort.abort();clearTimeout(timer);window.removeEventListener('online',online);};
+ },[data.tickets,loading,user?.organization_id,page,modal,menu]);
  useEffect(()=>{
    const url=new URL(location.href),result=url.searchParams.get('pushResult');
    if(!result)return;
@@ -349,6 +366,7 @@ export default function App(){
  {page==='reports'&&<><Heading kicker="АНАЛИТИКА" title="Отчёты" description="Показатели по загруженным данным организации"><button onClick={()=>csv('requests.csv',[['Заявка','Адрес','Лифт','Статус','Выполненные работы'],...data.tickets.map(t=>[t.id,t.address,(t.elevator_label||t.elevator_factory_number||'Лифт не уточнён'),t.status,t.repair])])}><Download size={17}/>Выгрузить заявки</button></Heading><div className="metrics">{[['Лифтов на обслуживании',data.elevators.filter(e=>e.active).length],['Механиков',data.technicians.filter(t=>t.active).length],['Всего заявок',data.tickets.length],['Выполнено',data.tickets.filter(t=>t.status==='DONE').length],['Работ ТО выполнено',data.maintenance.filter(t=>t.completed_at).length],['Запчастей ожидается',data.parts.filter(t=>['NEW','APPROVED','ORDERED'].includes(t.status)).length]].map(([n,v])=><div key={n}><small>{n}</small><strong>{v}</strong></div>)}</div><p className="notice">Журнал отдельного лифта доступен в его карточке. Для печати выберите нужный период.</p></>}
  {page==='settings'&&<SettingsPage key={user.organization_id} user={user} data={data} onChanged={load} onAvatarChange={avatar_url=>setUser(current=>current?.id===user.id?{...current,avatar_url}:current)} appearance={appearance} onAppearance={saveAppearance} onNotice={setNotice} onLogout={logoutNow} onPreviewRole={value=>setUser(previewRole(value))}/>}
  <footer className="page-footer">{PREVIEW?'Макет интерфейса · демоданные · изменения до перезагрузки':user.organization} <span>Web {webPackage.version}</span></footer></main></div>
+ <WhatsNew ready={!PREVIEW&&!loading&&!menu&&!modal&&(page==='home'||page==='commissioning')&&(!new URLSearchParams(location.search).has('ticket')||openedTicket.current)}/>
  {modals.map((modal,index)=><div key={modal.viewKey} hidden={index!==modals.length-1}>{['delete-building','delete-elevator'].includes(modal?.type)
    ? <DeleteObject type={modal.type} item={modal.item} onClose={()=>closeModal(modal.viewKey)} onSaved={()=>load(true)}/>
    : modal?.type==='object-tickets'

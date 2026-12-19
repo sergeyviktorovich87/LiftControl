@@ -194,3 +194,68 @@ class PushReliabilityTests(TestCase):
         row.state='SENT';row.attempts=3;row.next_attempt_at=timezone.now()-timedelta(seconds=1);row.save()
         with patch('core.push_notifications.push_config',return_value=self.config),patch('core.push_notifications.deliver_one') as send:
             process_batch();send.assert_not_called()
+
+    def test_sole_duty_actor_entrapment_has_privileged_warning(self):
+        from datetime import time
+        from .commissioning_push import inbox_push_allowed
+        from .models import DutyShift
+        from .ticket_delivery import enqueue_due_receipt_warnings
+        from .ticket_flow import add_event
+        ticket = self.ticket()
+        now = timezone.now()
+        DutyShift.objects.create(organization=self.company, technician=self.tech,
+                                 start=now-timedelta(hours=1), end=now+timedelta(hours=1))
+        dispatcher = self.user('dispatcher', 'DISPATCHER')
+        NotificationPreference.objects.create(
+            organization=self.company, user=dispatcher, updates=False,
+            quiet_enabled=True, quiet_start=time(0), quiet_end=time(23, 59),
+        )
+        ticket.priority = Ticket.Priority.ENTRAPMENT
+        ticket.save(update_fields=['priority'])
+        escalation = add_event(ticket, self.worker, 'escalated')
+        receipt = TicketDeliveryReceipt.objects.get(event=escalation)
+        self.assertIsNone(receipt.recipient_id, 'do not turn self-notification into a receipt')
+        self.assertIsNotNone(receipt.warn_after)
+        TicketDeliveryReceipt.objects.filter(pk=receipt.pk).update(warn_after=now-timedelta(seconds=1))
+        enqueue_due_receipt_warnings()
+        enqueue_due_receipt_warnings()
+        warnings = NotificationInbox.objects.filter(event_type='ticket_delivery', event_id=escalation.pk)
+        self.assertCountEqual(warnings.values_list('user_id', flat=True), [self.admin.pk, dispatcher.pk])
+        row = warnings.get(user=dispatcher)
+        self.assertTrue(row.is_entrapment)
+        self.assertTrue(inbox_push_allowed(row, now))
+        self.client.force_authenticate(dispatcher)
+        content_url = f'/api/push/inbox/{row.pk}/?organization={self.company.pk}'
+        response = self.client.get(content_url)
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertTrue(response.data['urgent'])
+        add_event(ticket, self.admin, 'reassigned')
+        self.assertFalse(inbox_push_allowed(row, now), 'never send the old dispatch warning')
+        self.assertEqual(self.client.get(content_url).status_code, 404)
+
+    def test_reassignment_requires_fresh_entrapment_acknowledgment(self):
+        from .models import DutyShift
+        from .ticket_delivery import enqueue_due_receipt_warnings
+        from .ticket_flow import acknowledge_entrapment, add_event, entrapment_acknowledged
+        ticket = self.ticket()
+        ticket.priority = Ticket.Priority.ENTRAPMENT
+        ticket.save(update_fields=['priority'])
+        now = timezone.now()
+        DutyShift.objects.create(organization=self.company, technician=self.tech,
+                                 start=now-timedelta(hours=1), end=now+timedelta(hours=1))
+        self.worker._organization_id = self.company.pk
+        acknowledge_entrapment(self.worker, ticket.pk)
+        self.assertTrue(entrapment_acknowledged(ticket))
+        reassigned = add_event(ticket, self.admin, 'reassigned')
+        self.assertFalse(entrapment_acknowledged(ticket))
+        for _ in range(2):
+            acknowledge_entrapment(self.worker, ticket.pk)
+        self.assertTrue(entrapment_acknowledged(ticket))
+        self.assertEqual(ticket.events.filter(action='entrapment_acknowledged', pk__gt=reassigned.pk).count(), 1)
+        receipt = TicketDeliveryReceipt.objects.get(event=reassigned)
+        TicketDeliveryReceipt.objects.filter(pk=receipt.pk).update(warn_after=now-timedelta(seconds=1))
+        enqueue_due_receipt_warnings()
+        receipt.refresh_from_db()
+        self.assertIsNone(receipt.warn_after)
+        self.assertIsNone(receipt.received_at)
+        self.assertFalse(NotificationInbox.objects.filter(event_type='ticket_delivery', event_id=reassigned.pk).exists())

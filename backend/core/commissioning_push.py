@@ -18,7 +18,25 @@ INBOX_PUSH_TARGET_KEYS = {'vacation':'vacation_id', 'duty':'duty_id', 'commissio
                           'inspection': 'elevator_id', 'ticket_delivery': 'ticket_id', 'chat': 'message_id', 'ticket': 'ticket_id'}
 
 
+def is_delivery_alarm(item):
+    return item.event_type == 'ticket_delivery' and item.kind == 'unconfirmed' and item.is_entrapment
+
+
 def inbox_push_allowed(item, now):
+    if is_delivery_alarm(item):
+        from .models import Membership, Ticket, TicketDeliveryReceipt, TicketEvent
+        from .ticket_delivery import DISPATCH
+        from .ticket_flow import PRIVILEGED
+        return bool(Membership.objects.filter(
+            organization_id=item.organization_id, user_id=item.user_id,
+            active=True, user__is_active=True, role__in=PRIVILEGED,
+        ).exists() and Ticket.objects.filter(
+            organization_id=item.organization_id, pk=item.target_id, priority=Ticket.Priority.ENTRAPMENT,
+        ).exclude(status__in=(Ticket.Status.DONE, Ticket.Status.CANCELED)).exists()
+            and not TicketEvent.objects.filter(ticket_id=item.target_id, pk__gt=item.event_id,
+                action__in=(*DISPATCH, 'entrapment_acknowledged')).exists()
+            and not TicketDeliveryReceipt.objects.filter(event_id=item.event_id, received_at__isnull=False).exists()
+            and allows(item.user_id, item.organization_id, 'entrapment', now=now, duty_alarm=True))
     if item.kind == 'duty_handover_blocked' and item.event_type == 'ticket':
         from .duty_handover import OPEN_STATES
         from .models import Membership, Ticket, TicketEvent

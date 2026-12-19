@@ -1,3 +1,4 @@
+const {dismissWhatsNew}=require('./dismiss-whats-new.cjs');
 const {chromium}=require('playwright');
 const assert=require('node:assert/strict');
 const origin=process.env.HOME_TEST_ORIGIN||'http://127.0.0.1:5173';
@@ -34,6 +35,7 @@ const origin=process.env.HOME_TEST_ORIGIN||'http://127.0.0.1:5173';
    await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(value)});
   });
   await page.goto(origin+'/#home');await page.getByRole('heading',{name:'Главная',exact:true}).waitFor();
+  if(mechanic)await dismissWhatsNew(page);
   const home=page.locator('.home-workspace'),filters=home.getByRole('group',{name:'Фильтры заявок'});
   const layout=async(label)=>{
    const value=await page.evaluate(()=>({overflow:document.documentElement.scrollWidth>innerWidth+1,outside:[...document.querySelectorAll('.home-workspace button,.home-workspace input,.topbar button')].filter(e=>e.getClientRects().length).filter(e=>{const r=e.getBoundingClientRect();return r.left< -1||r.right>innerWidth+1;}).map(e=>e.getAttribute('aria-label')||e.textContent)}));

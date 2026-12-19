@@ -1,3 +1,4 @@
+const {dismissWhatsNew}=require('./dismiss-whats-new.cjs');
 const {chromium}=require('playwright');
 const assert=require('node:assert/strict');
 (async()=>{
@@ -100,6 +101,7 @@ const assert=require('node:assert/strict');
   });
   await page.reload();await wallpaper.waitFor();
   await page.locator('.home-workspace').waitFor();
+  await dismissWhatsNew(page);
   await page.locator('.topbar-organization').click();
   assert.deepEqual(await page.evaluate(()=>window.testOrientationRequests),[],'Installed app ignores the retired orientation preference');
   assert.equal(await page.evaluate(()=>document.fullscreenElement),null);
