@@ -23,6 +23,7 @@ import useAppearance from './useAppearance';
 import {WallpaperBackdrop} from './Wallpaper';
 import Documentation from './Documentation';
 import {useLiveRefresh} from './liveRefresh';
+import {refreshSections,shareSnapshot} from './refreshSnapshots.mjs';
 import MediaLibrary from './MediaLibrary';
 import Commissioning from './Commissioning';
 import Notifications from './Notifications';
@@ -114,7 +115,7 @@ export default function App(){
      const serial=++request;
      try{
        const value=await api('notifications/counts/',{signal:abort.signal});
-       if(!abort.signal.aborted&&serial===request)setCountState({scope:countScope,value});
+       if(!abort.signal.aborted&&serial===request)setCountState(old=>shareSnapshot(old,{scope:countScope,value}));
      }catch(error){if(!abort.signal.aborted)record('error','notifications/counts',error.status||'network');}
    };
    loadCounts();
@@ -123,8 +124,29 @@ export default function App(){
    window.addEventListener('liftcontrol-notifications-changed',loadCounts);
    return()=>{abort.abort();clearInterval(timer);document.removeEventListener('visibilitychange',loadCounts);window.removeEventListener('liftcontrol-notifications-changed',loadCounts);};
  },[countScope,countRevision,user?.notification_counts_api]);
- const [staleSections,setStaleSections]=useState([]);const staleNotice=staleSections.length>0&&<p className="notice" role="status">Не удалось обновить: {staleSections.map(key=>sectionTitles[key]).join(', ')}.</p>;const [showArchived,setShowArchived]=useState(false);const menuButton=useRef(),sidebar=useRef(),ticketIds=useRef(null);
- const load=useCallback(async(background=false)=>{if(!background)setLoading(true);try{const profile=await api('me/');setUser(profile);const names=profile.commissioning_only?[]:Object.keys(initialData);const result=await loadSections(names);setData({...initialData,...result.values});setStaleSections(result.failed);if(!background)window.dispatchEvent(new Event('liftcontrol-data-refreshed'));if(profile.commissioning_only)setPage(current=>profile.can_commissioning?(['commissioning-chat','vacations','settings'].includes(current)?current:'commissioning'):'settings');setError('');}catch(e){setError(e.message);}finally{setLoading(false);}},[]);
+ const [staleSections,setStaleSections]=useState([]);const staleNotice=()=>staleSections.some(key=>pollNames.includes(key))&&<p className="notice" role="status">Не удалось обновить: {staleSections.filter(key=>pollNames.includes(key)).map(key=>sectionTitles[key]).join(', ')}.</p>;const [showArchived,setShowArchived]=useState(false);const menuButton=useRef(),sidebar=useRef(),ticketIds=useRef(null),loadedScope=useRef(null),loadSerial=useRef(0);
+ const load=useCallback(async(background=false)=>{
+  const serial=++loadSerial.current;
+  if(!background)setLoading(true);
+  try{
+   const profile=await api('me/');
+   const names=profile.commissioning_only?[]:Object.keys(initialData);
+   const result=await loadSections(names);
+   if(serial!==loadSerial.current)return;
+   const scope=profile.id+':'+profile.organization_id;
+   const same=scope===loadedScope.current;
+   loadedScope.current=scope;
+   if(result.values.tickets&&(!same||!ticketIds.current))ticketIds.current=new Set(result.values.tickets.map(t=>t.id));
+   else if(!same)ticketIds.current=null;
+   setUser(current=>same?shareSnapshot(current,profile):profile);
+   setData(current=>same?shareSnapshot(current,{...current,...result.values}):{...initialData,...result.values});
+   setStaleSections(old=>shareSnapshot(old,result.failed));
+   if(!background)window.dispatchEvent(new Event('liftcontrol-data-refreshed'));
+   if(profile.commissioning_only)setPage(current=>profile.can_commissioning?(['commissioning-chat','vacations','settings'].includes(current)?current:'commissioning'):'settings');
+   setError('');
+  }catch(e){if(serial===loadSerial.current)setError(e.message);}
+  finally{if(serial===loadSerial.current)setLoading(false);}
+ },[]);
  useEffect(()=>{load();const onError=()=>record('error','browser','runtime');const onReject=()=>record('error','browser','promise');window.addEventListener('error',onError);window.addEventListener('unhandledrejection',onReject);return()=>{window.removeEventListener('error',onError);window.removeEventListener('unhandledrejection',onReject);};},[load]);
  useEffect(()=>{
   document.title=user?.organization||'Рабочая панель';
@@ -167,11 +189,13 @@ export default function App(){
    document.removeEventListener('touchcancel',end);
   };
  },[menu,modal,user?.id]);
+ const pollNames=refreshSections(page,modals,user?.commissioning_only);
+ const pollScope=countScope+':'+pollNames.join(',');
  useLiveRefresh(async signal=>{
-   const names=user.commissioning_only?[]:Object.keys(initialData);
-   const result=await loadSections(names,signal);
-   if(signal.aborted)return;
-   setStaleSections(result.failed);
+   const startingLoad=loadSerial.current;
+   const result=await loadSections(pollNames,signal);
+   if(signal.aborted||startingLoad!==loadSerial.current)return;
+   setStaleSections(old=>shareSnapshot(old,result.failed));
    const next=result.values;
    const before=ticketIds.current;
    if(next.tickets){
@@ -179,8 +203,8 @@ export default function App(){
      if(newest)setNotice('Новая заявка #'+newest.id+' · '+newest.address);
      ticketIds.current=new Set(next.tickets.map(t=>t.id));
    }
-   setData(current=>({...current,...next}));
- },countScope,!!user&&!PREVIEW);
+   setData(current=>shareSnapshot(current,{...current,...next}));
+ },pollScope,!!user&&!loading&&!PREVIEW&&pollNames.length>0,undefined,true);
  useEffect(()=>{
    if(!user||PREVIEW||user.commissioning_only)return;
    const abort=new AbortController();
@@ -329,12 +353,12 @@ export default function App(){
   {page==='home'&&!user.commissioning_only?<TopbarDuty user={user} onOpen={()=>go('duty')}/>:<span className="topbar-spacer"/>}
   {!PREVIEW&&<button className="icon-button quick-chat unread-shortcut" aria-label="Центр уведомлений" title="Центр уведомлений" onClick={()=>go('notifications')}><Bell size={23}/><UnreadBadge count={counts.unread}/></button>}
   {(!inCommissioning||user.can_commissioning&&user.notification_counts_api===1)&&<button className="icon-button quick-chat unread-shortcut" aria-label={inCommissioning?'Открыть чат наладчиков':'Открыть чат'} title={inCommissioning?'Чат наладчиков':'Чат'} onClick={()=>go(inCommissioning?'commissioning-chat':'chat')}><MessageSquare size={23}/><UnreadBadge count={inCommissioning?counts.commissioning_chat:sectionCount('chat')}/></button>}
- </header>}<main>{page!=='home'&&!fullPageChat&&staleNotice}
+ </header>}<main>{page!=='home'&&!fullPageChat&&staleNotice()}
  {error&&<div className="error" role="alert">{error} <button onClick={load}>Повторить</button> <a href="/login/">Войти</a></div>}
  {!PREVIEW&&page==='home'&&<DutyStatus key={"duty-status:"+user.organization_id} user={user} data={data} onChanged={load} compact allowSwapRequest={false}/>}
  {page==='home'&&<HomeTickets key={countScope} user={{...user,can_create_ticket:PREVIEW||user.can_create_ticket}} data={data} onOpen={t=>open('tickets',t)} onCreate={()=>open('tickets')} onRefresh={load} refreshing={loading} onAll={()=>go('tickets')} onLift={id=>{const lift=elevator(id);if(lift)open('lift',lift);}}/>}
  {/* The home feed and urgent cards must not move when an unrelated section retries. */}
- {page==='home'&&staleNotice}
+ {page==='home'&&staleNotice()}
  {page==='objects'&&<Objects key={user.organization_id} {...{data,user,search,setSearch}} onEdit={open} onLift={lift=>open('lift',lift)} onTickets={scope=>open('object-tickets',scope)}/>}
  {page==='vacations'&&user.vacation_api&&<Vacations key={user.organization_id} user={user}/>}
  {page==='duty'&&<Duty key={user.organization_id} data={data} user={user} onChanged={load}/>}

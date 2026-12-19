@@ -1,3 +1,4 @@
+import {shareSnapshot} from './refreshSnapshots.mjs';
 import {backNavigation} from './useBackLayer';
 import React,{useCallback,useEffect,useRef,useState} from 'react';
 import {ArrowLeft,MoreHorizontal,Camera,Clock,TriangleAlert,Send,Paperclip,CheckCircle2,Play,Plus,MessageSquare,Wrench} from 'lucide-react';
@@ -54,7 +55,7 @@ function TicketDetail({item,data,user,onClose,onSaved,onOpenLift,onDiscuss}){
   const id=++sequence.current;
   const [row,log]=await Promise.all([request(`tickets/${item.id}/`,{signal}),request(`tickets/${item.id}/history/`,{signal})]);
   if(!mounted.current||signal?.aborted||id!==sequence.current)return;
-  setTicket(row);setHistory({events:log.events||[],comments:log.comments||[]});
+  setTicket(old=>shareSnapshot(old,row));setHistory(old=>shareSnapshot(old,{events:log.events||[],comments:log.comments||[]}));
   if(user.message_receipts_api){request('notifications/receipts/',{method:'POST',signal,body:{target:'ticket',ids:[item.id]}}).catch(()=>{});if(log.comments?.length)request('notifications/receipts/',{method:'POST',signal,body:{target:'ticket_comment',ids:log.comments.slice(-200).map(c=>c.id)}}).catch(()=>{});}
  },[request,item.id,user.message_receipts_api]);
  useEffect(()=>{mounted.current=true;const abort=new AbortController();refresh(abort.signal).catch(e=>{if(!abort.signal.aborted)setError(e.message);});loadMedia(abort.signal);const timer=setInterval(()=>{if(!document.hidden&&!working.current){refresh(abort.signal).catch(()=>{});loadMedia(abort.signal);}},10000);return()=>{mounted.current=false;abort.abort();clearInterval(timer);};},[refresh,loadMedia]);
