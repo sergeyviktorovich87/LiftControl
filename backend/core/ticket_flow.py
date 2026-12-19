@@ -64,7 +64,7 @@ def can_complete_ticket(user, ticket):
     # Completion on the current shift does not grant reassignment or stop/resume rights.
     return can_finish_ticket(user, ticket) or (ticket.status in (
         Ticket.Status.NEW, Ticket.Status.IN_PROGRESS, Ticket.Status.STOPPED, Ticket.Status.LONG_REPAIR)
-        and is_on_duty(user))
+        and (role(user) == 'ADMIN' or is_on_duty(user)))
 
 
 def can_stop_ticket(user, ticket):
@@ -258,7 +258,7 @@ def complete_ticket(user, ticket_id, work_description, people_released=False):
         if last and last.actor_id == user.pk:
             return ticket
     if not can_complete_ticket(user, ticket):
-        raise PermissionDenied('Завершить заявку может её исполнитель или действующий дежурный механик.')
+        raise PermissionDenied('Завершить заявку может администратор, её исполнитель или действующий дежурный механик.')
     if ticket.priority == Ticket.Priority.ENTRAPMENT and people_released is not True:
         raise ValidationError({'people_released': 'Подтвердите, что люди освобождены из кабины.'})
     text = work_description.strip() if isinstance(work_description, str) else ''
