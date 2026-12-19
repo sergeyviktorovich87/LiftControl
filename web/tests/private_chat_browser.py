@@ -162,6 +162,51 @@ def exercise_catch_up(browser, base, company, accounts):
         print('PWA: opened empty dialog, 62 arrivals, recoverable HTTP 503 on page two, no skipped batch or marking unseen messages')
 
 
+def exercise_home_navigation(browser, base, company, accounts):
+    for width in (320, 390):
+        with browser_context(browser, base, accounts[0]) as context:
+            page = context.new_page()
+            page.set_viewport_size({'width':width, 'height':844})
+            def controls(back_name):
+                home = page.get_by_role('button', name='Домой', exact=True)
+                back = page.get_by_role('button', name=back_name, exact=True)
+                expect(home).to_be_visible()
+                expect(back).to_be_visible()
+                h, b = home.bounding_box(), back.bounding_box()
+                assert b['x'] + b['width'] <= h['x'] or h['x'] + h['width'] <= b['x']
+                assert h['x'] >= 0 and h['x'] + h['width'] <= width
+                assert not page.evaluate('document.documentElement.scrollWidth > innerWidth')
+                return home
+            for section in ('chat', 'commissioning-chat'):
+                url = f'{base}/?organization={company}#{section}'
+                page.goto(url)
+                expect(page.get_by_role('button', name='Домой', exact=True)).to_be_visible()
+                page.get_by_role('button', name=re.compile('^Личные')).click()
+                list_url = page.url
+                controls('В общий чат').click()
+                expect(page.locator('.home-workspace')).to_be_visible()
+                page.goto(list_url)
+                page.get_by_role('button',name='Написать').click()
+                page.get_by_role('dialog',name='Новый личный диалог').get_by_role(
+                    'button',name=re.compile('Тестовый диспетчер')).click()
+                expect(page.get_by_role('textbox',name='Личное сообщение')).to_be_visible()
+                direct = page.url
+                page.goto(direct)  # Same deep-link entry as a private-chat push.
+                controls('К личным чатам')
+                page.get_by_role('button',name='К личным чатам',exact=True).click()
+                expect(page.get_by_role('heading',name='Личные чаты',exact=True)).to_be_visible()
+                page.goto(direct)
+                home = controls('К личным чатам')
+                composer = page.get_by_role('textbox',name='Личное сообщение')
+                composer.fill('Несохранённый черновик')
+                page.once('dialog', lambda dialog: dialog.dismiss())
+                home.click()
+                expect(composer).to_have_value('Несохранённый черновик')
+                composer.clear()
+                home.click()
+                expect(page.locator('.home-workspace')).to_be_visible()
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix='lc-private-chat-browser-') as name:
         temp = Path(name)
@@ -207,6 +252,7 @@ def main():
                     try:
                         exercise(browser,base,company.pk,cookies)
                         exercise_catch_up(browser,base,company.pk,cookies)
+                        exercise_home_navigation(browser,base,company.pk,cookies)
                     finally:
                         browser.close()
             except Exception:
