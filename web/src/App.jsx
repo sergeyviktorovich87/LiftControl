@@ -147,13 +147,16 @@ export default function App(){
  const load=useCallback(async(background=false,knownProfile=null)=>{
   const serial=++loadSerial.current,write=barrier.beginWrite();
   const current=()=>serial===loadSerial.current&&barrier.canWrite(write);
+  const abort=new AbortController();
+  // Don't leave the profile watchdog blocked by a stuck section request.
+  const deadline=setTimeout(()=>abort.abort(),12000);
   if(!background)setLoading(true);
   try{
-   const profile=knownProfile||await api('me/');
+   const profile=knownProfile||await api('me/',{signal:abort.signal});
    if(!current())return;
    const same=applyProfile(profile);
    const names=profile.commissioning_only?[]:Object.keys(initialData);
-   const result=await loadSections(names);
+   const result=await loadSections(names,abort.signal);
    if(!current())return;
    if(result.values.tickets&&(!same||!ticketIds.current))ticketIds.current=new Set(result.values.tickets.map(t=>t.id));
    if(result.denied.length){setModals(old=>permittedModals(old,result.denied));if(result.denied.includes('tickets'))setNotice('');}
@@ -167,7 +170,7 @@ export default function App(){
    if([401,403].includes(e.status))applyProfile(null);
    setError(e.message);
   }}
-  finally{barrier.endWrite(write);if(serial===loadSerial.current)setLoading(false);}
+  finally{clearTimeout(deadline);barrier.endWrite(write);if(serial===loadSerial.current)setLoading(false);}
  },[applyProfile,barrier]);
  useEffect(()=>{load();const onError=()=>record('error','browser','runtime');const onReject=()=>record('error','browser','promise');window.addEventListener('error',onError);window.addEventListener('unhandledrejection',onReject);return()=>{window.removeEventListener('error',onError);window.removeEventListener('unhandledrejection',onReject);};},[load]);
  useEffect(()=>{
