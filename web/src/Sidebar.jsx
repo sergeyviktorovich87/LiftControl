@@ -1,11 +1,11 @@
 import React, {useState} from 'react';
-import {ChevronDown, ChevronRight, Settings, X} from 'lucide-react';
+import {ChevronDown, ChevronRight, ClipboardList, Settings, X} from 'lucide-react';
 import Avatar, {profileRole} from './Avatar';
 import {record} from './api';
 import {switchOrganization} from './OrganizationControls';
 import {WallpaperBackdrop} from './Wallpaper';
 
-export default function Sidebar({sidebarRef, user, appearance, open, onClose, onNavigate, settingsActive, children}) {
+export default function Sidebar({sidebarRef, user, appearance, open, onClose, onNavigate, settingsActive, onReleaseHistory, children}) {
  const [switching,setSwitching]=useState(false);
  const [error,setError]=useState('');
  const initial=user.organization.trim().slice(0,1).toLocaleUpperCase('ru');
@@ -47,6 +47,7 @@ export default function Sidebar({sidebarRef, user, appearance, open, onClose, on
   </button>
   <nav aria-label="Разделы">{children}</nav>
   <div className="side-bottom">
+   {onReleaseHistory&&<button type="button" onClick={onReleaseHistory}><ClipboardList size={19}/>Что нового</button>}
    <button type="button" className={settingsActive?'active':''} aria-current={settingsActive?'page':undefined} onClick={()=>onNavigate('settings')}><Settings size={19}/>Настройки</button>
   </div>
  </aside>;
