@@ -38,8 +38,12 @@ async def verify(company, sessions, linked):
         changes=page.get_by_role('dialog',name='Что нового',exact=True)
         rows=page.locator('.daily-ticket')
         await expect(rows).to_have_count(10,timeout=20000)
-        if await changes.is_visible():await changes.get_by_role('button',name='Понятно',exact=True).click()
         cold_ms=round((time.perf_counter()-start)*1000,1)
+        # Once the full warm-up finishes, acknowledge the genuine one-time
+        # modal before measuring clicks or crossing Home routes.
+        await expect(changes).to_be_visible(timeout=20000)
+        await changes.get_by_role('button',name='Понятно',exact=True).click()
+        await expect(changes).to_have_count(0)
         await rows.last.scroll_into_view_if_needed()
         phase='scroll-503-recovery'
         alarm=page.locator('.home-alarms')
