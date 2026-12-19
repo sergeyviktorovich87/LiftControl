@@ -42,6 +42,11 @@ function pushWorker(network,{failShow=0}={}){
 }
 const pushData={organization_id:1,ticket_id:4,event_id:12,recipient_id:6,status:'NEW',kind:'created',priority:'NORMAL',title:'Новая заявка',body:'Закрытое описание',receipt_token:'signed-token'};
 const currentTicket={status:'NEW',priority:'NORMAL',body:'Описание с сервера'};
+test('shows the organization-local registration time before ticket details',async()=>{
+ const p=pushWorker(async()=>Response.json({...currentTicket,registered_label:'Зарегистрирована: 19.12.2026 в 10:25'}));
+ await p.push(pushData);
+ assert.equal(p.shown[0].body,'Зарегистрирована: 19.12.2026 в 10:25\nОписание с сервера');
+});
 test('a received push is shown and confirmed even when IndexedDB is unavailable',async()=>{
  const p=pushWorker(async()=>Response.json(currentTicket));
  await p.push(pushData);assert.equal(p.shown.length,1);assert.equal(p.shown[0].body,'Описание с сервера');assert.equal(p.receipts.length,1);
@@ -58,7 +63,7 @@ test('organization branding is shown only after authorized content fetch',async(
  await expired.push(branded);assert.equal(expired.shown[0].title,'Рабочая панель');assert(!expired.shown[0].body.includes('Закрытое'));
 });
 test('expired authentication shows only generic content; stale state is suppressed',async()=>{
- const unauthorized=pushWorker(async()=>new Response('{}',{status:403}));await unauthorized.push(pushData);assert.equal(unauthorized.shown.length,1);assert.equal(unauthorized.shown[0].title,'Рабочая панель');assert(!unauthorized.shown[0].body.includes('Закрытое'));
+ const unauthorized=pushWorker(async()=>new Response('{}',{status:403}));await unauthorized.push(pushData);assert.equal(unauthorized.shown.length,1);assert.equal(unauthorized.shown[0].title,'Рабочая панель');assert(!unauthorized.shown[0].body.includes('Закрытое'));assert.equal(unauthorized.receipts.length,0);
  const missing=pushWorker(async()=>new Response('{}',{status:404}));await missing.push(pushData);assert.equal(missing.shown.length,0);
  const stale=pushWorker(async()=>new Response(JSON.stringify({status:'DONE'})));await stale.push(pushData);assert.equal(stale.shown.length,0);assert.equal(stale.closed.length,0);
 });

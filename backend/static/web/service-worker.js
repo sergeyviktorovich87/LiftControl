@@ -51,7 +51,7 @@ async function ticketPushContent(url){
    const response=await privateFetch(url);
    if(response.ok)return {current:await response.json()};
    if(response.status===404)return {skip:true};
-   if(response.status===401||response.status===403)return {confirm:true};
+   if(response.status===401||response.status===403)return {confirm:false};
    if(response.status!==429&&response.status<500)break;
   }catch{}
  }
@@ -88,7 +88,7 @@ async function handlePush(data){
   if(current.status!==data.status||(data.priority&&current.priority!==data.priority))return;
   const heading=critical?'Застревание':compact(data.title)||'Заявка';
   title=[heading,compact(current.address)||compact(current.title)].filter(Boolean).join(' · ');
-  body=[current.body,compact(current.organization_name)].filter(Boolean).join('\n')||body;
+  body=[current.registered_label,current.body,compact(current.organization_name)].filter(Boolean).join('\n')||body;
   if(current.updated_at){
    if(current.can_accept)commands.push({name:'accept',label:'Принять заявку',recipient,
     updated_at:current.updated_at,ticket_context:current.accept_context||undefined});
@@ -110,10 +110,10 @@ async function handlePush(data){
 self.addEventListener('push',event=>event.waitUntil((async()=>{let data;try{data=event.data?.json();}catch{return;}await handlePush(data);})()));
 async function openPush(url){
  const windows=await clients.matchAll({type:'window',includeUncontrolled:true});
- for(const tab of windows){
-  if(new URL(tab.url).origin!==self.location.origin)continue;
-  try{const next=await tab.navigate(url);if(next){await next.focus();return;}}catch{}
- }
+ const target=new URL(url,self.location.origin).href;
+ const matching=windows.find(tab=>new URL(tab.url).href===target);
+ if(matching)return matching.focus();
+ // Do not replace an existing client: it may hold an unsaved ticket or chat outbox.
  return clients.openWindow(url);
 }
 async function handleClick(notification,action){

@@ -1,4 +1,6 @@
 """Authenticated access to full push notification content."""
+from zoneinfo import ZoneInfo
+
 from django.core import signing
 from django.middleware.csrf import get_token
 from django.shortcuts import get_object_or_404
@@ -101,6 +103,8 @@ def web_ticket(request, pk):
         'updated_at': ticket.updated_at.isoformat(),
         'title': ticket.title,
         'address': ticket.location_address,
+        'registered_label': 'Зарегистрирована: ' + timezone.localtime(
+            ticket.created_at, ZoneInfo(organization.timezone)).strftime('%d.%m.%Y в %H:%M'),
         'body': ticket_text(event),
         'organization_name': organization.name,
         'can_accept': can_accept,
