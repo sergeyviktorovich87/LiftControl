@@ -23,7 +23,7 @@ import useAppearance from './useAppearance';
 import {WallpaperBackdrop} from './Wallpaper';
 import Documentation from './Documentation';
 import {useLiveRefresh} from './liveRefresh';
-import {refreshSections,shareSnapshot} from './refreshSnapshots.mjs';
+import {createRefreshBarrier,refreshSections,shareSnapshot} from './refreshSnapshots.mjs';
 import MediaLibrary from './MediaLibrary';
 import Commissioning from './Commissioning';
 import Notifications from './Notifications';
@@ -124,15 +124,15 @@ export default function App(){
    window.addEventListener('liftcontrol-notifications-changed',loadCounts);
    return()=>{abort.abort();clearInterval(timer);document.removeEventListener('visibilitychange',loadCounts);window.removeEventListener('liftcontrol-notifications-changed',loadCounts);};
  },[countScope,countRevision,user?.notification_counts_api]);
- const [staleSections,setStaleSections]=useState([]);const staleNotice=()=>staleSections.some(key=>pollNames.includes(key))&&<p className="notice" role="status">Не удалось обновить: {staleSections.filter(key=>pollNames.includes(key)).map(key=>sectionTitles[key]).join(', ')}.</p>;const [showArchived,setShowArchived]=useState(false);const menuButton=useRef(),sidebar=useRef(),ticketIds=useRef(null),loadedScope=useRef(null),loadSerial=useRef(0);
+ const [staleSections,setStaleSections]=useState([]);const staleNotice=()=>staleSections.some(key=>pollNames.includes(key))&&<p className="notice" role="status">Не удалось обновить: {staleSections.filter(key=>pollNames.includes(key)).map(key=>sectionTitles[key]).join(', ')}.</p>;const [showArchived,setShowArchived]=useState(false);const menuButton=useRef(),sidebar=useRef(),ticketIds=useRef(null),loadedScope=useRef(null),loadSerial=useRef(0),barrier=useMemo(createRefreshBarrier,[]);
  const load=useCallback(async(background=false)=>{
-  const serial=++loadSerial.current;
+  const serial=++loadSerial.current,write=barrier.beginWrite();
   if(!background)setLoading(true);
   try{
    const profile=await api('me/');
    const names=profile.commissioning_only?[]:Object.keys(initialData);
    const result=await loadSections(names);
-   if(serial!==loadSerial.current)return;
+   if(serial!==loadSerial.current||!barrier.canWrite(write))return;
    const scope=profile.id+':'+profile.organization_id;
    const same=scope===loadedScope.current;
    loadedScope.current=scope;
@@ -145,8 +145,8 @@ export default function App(){
    if(profile.commissioning_only)setPage(current=>profile.can_commissioning?(['commissioning-chat','vacations','settings'].includes(current)?current:'commissioning'):'settings');
    setError('');
   }catch(e){if(serial===loadSerial.current)setError(e.message);}
-  finally{if(serial===loadSerial.current)setLoading(false);}
- },[]);
+  finally{barrier.endWrite(write);if(serial===loadSerial.current)setLoading(false);}
+ },[barrier]);
  useEffect(()=>{load();const onError=()=>record('error','browser','runtime');const onReject=()=>record('error','browser','promise');window.addEventListener('error',onError);window.addEventListener('unhandledrejection',onReject);return()=>{window.removeEventListener('error',onError);window.removeEventListener('unhandledrejection',onReject);};},[load]);
  useEffect(()=>{
   document.title=user?.organization||'Рабочая панель';
@@ -192,9 +192,10 @@ export default function App(){
  const pollNames=refreshSections(page,modals,user?.commissioning_only);
  const pollScope=countScope+':'+pollNames.join(',');
  useLiveRefresh(async signal=>{
-   const startingLoad=loadSerial.current;
+   const read=barrier.beginRead();
+   if(read===null)return;
    const result=await loadSections(pollNames,signal);
-   if(signal.aborted||startingLoad!==loadSerial.current)return;
+   if(signal.aborted||!barrier.canRead(read))return;
    setStaleSections(old=>shareSnapshot(old,result.failed));
    const next=result.values;
    const before=ticketIds.current;
@@ -324,7 +325,7 @@ export default function App(){
    location.href='/login/';
  }catch(e){setError(e.message);}};
  const open=(type,item={})=>setModals(old=>[...old,{type,item,viewKey:crypto.randomUUID()}]);
- const refreshAssignments=async()=>{const [technicians,elevators]=await Promise.all([api('technicians/'),api('elevators/')]);setData(current=>({...current,technicians,elevators}));};const q=search.toLocaleLowerCase('ru').trim();const matches=(...texts)=>!q||texts.some(t=>String(t||'').toLocaleLowerCase('ru').includes(q));
+ const refreshAssignments=async()=>{const write=barrier.beginWrite();const scope=loadedScope.current;try{const [technicians,elevators]=await Promise.all([api('technicians/'),api('elevators/')]);if(barrier.canWrite(write)&&loadedScope.current===scope)setData(current=>shareSnapshot(current,{...current,technicians,elevators}));}finally{barrier.endWrite(write);}};const q=search.toLocaleLowerCase('ru').trim();const matches=(...texts)=>!q||texts.some(t=>String(t||'').toLocaleLowerCase('ru').includes(q));
 
  const employee=id=>data.technicians.find(t=>t.id===Number(id))?.full_name||'Не назначен';const elevator=id=>data.elevators.find(e=>e.id===Number(id));
  const heading=page==='parts'&&user?.warehouse_api?'Склад':nav.find(n=>n[0]===page)?.[1]||'Главная';
@@ -412,7 +413,7 @@ export default function App(){
    ? <ObjectTickets scope={modal.item} data={data} user={user} onClose={()=>closeModal(modal.viewKey)} onOpen={item=>open('tickets',item)}/>
    : modal&&modal.type==='lift'
    ? <LiftCard backLabel={index?'Предыдущая карточка':heading} key={modal.item.id+':'+(modal.initialTab||'overview')} initialTab={modal.initialTab} lift={data.elevators.find(row=>row.id===modal.item.id)||modal.item} data={data} user={user} onClose={()=>closeModal(modal.viewKey)} onEdit={open}
-         onInspectionDateChanged={(id,date)=>setData(current=>({...current,elevators:current.elevators.map(row=>row.id===id?{...row,next_inspection_on:date}:row)}))}/>
+         onInspectionDateChanged={(id,date)=>{barrier.invalidate();setData(current=>({...current,elevators:current.elevators.map(row=>row.id===id?{...row,next_inspection_on:date}:row)}));}}/>
    : modal&&modal.type==='tickets'&&!PREVIEW
      ? <TicketWorkflow key={'ticket-'+(modal.item?.id||'new')} item={modal.item} data={data} user={user}
          onClose={()=>closeModal(modal.viewKey)} onSaved={load} onDiscuss={()=>discuss('ticket',modal.item)} onOpenLift={id=>{const lift=elevator(id);if(lift)open('lift',lift);else api('elevators/'+id+'/').then(row=>open('lift',row)).catch(e=>setError(e.message));}}/>
