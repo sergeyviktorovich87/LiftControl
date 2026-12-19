@@ -127,7 +127,7 @@ class WarehouseTests(Fixtures, TestCase):
         receipt = {'kind':'receive','quantity':3,'token':str(uuid4())}
         self.assertEqual(self.request(self.first,'post',self.url+'operations/',receipt).status_code,403)
         self.assertEqual(self.request(self.director,'patch',access,{'can_warehouse_receive':True}).status_code,403)
-        granted = self.request(self.owner,'patch',access,{'can_warehouse_receive':True})
+        granted = self.request(self.owner,'patch',access,{'can_warehouse_receive':True,'expected_can_warehouse_receive':False})
         self.assertEqual(granted.status_code,200,granted.content)
         self.assertEqual(granted.json()['role'],'MECHANIC')
         self.assertTrue(granted.json()['can_warehouse_receive'])
@@ -148,13 +148,35 @@ class WarehouseTests(Fixtures, TestCase):
         movement = self.request(self.first,'get','/api/warehouse/movements/').json()['results'][0]
         self.assertEqual((movement['actor'],movement['quantity'],movement['kind']),('first',3,'receive'))
         self.assertTrue(movement['created_at'])
-        self.assertEqual(self.request(self.owner,'patch',access,{'can_warehouse_receive':False}).status_code,200)
+        self.assertEqual(self.request(self.owner,'patch',access,{'can_warehouse_receive':False,'expected_can_warehouse_receive':True}).status_code,200)
         self.assertEqual(self.request(self.first,'post',self.url+'operations/',receipt).status_code,403)
         self.move(self.first,'receive',403,quantity=1)
         self.assertFalse(self.request(self.first,'get','/api/warehouse/').json()['can_receive'])
         self.assertEqual(WarehouseMovement.objects.filter(item=self.item).count(),1)
         self.item.refresh_from_db()
         self.assertEqual(self.item.on_hand,10)
+
+    def test_routine_member_edit_never_reissues_revoked_warehouse_right(self):
+        second_admin, _ = self.person('second-admin','ADMIN')
+        member = Membership.objects.get(user=self.first,organization=self.org)
+        access = f'/api/organizations/members/{member.pk}/'
+        Membership.objects.filter(pk=member.pk).update(can_warehouse_receive=True)
+        self.assertEqual(self.request(self.owner,'patch',access,{
+            'can_warehouse_receive':False,'expected_can_warehouse_receive':True,
+        }).status_code,200)
+        # A second admin's form was open with the old checked value, but
+        # only another field was changed and is sent.
+        changed = self.request(second_admin,'patch',access,{'can_commissioning':True})
+        self.assertEqual(changed.status_code,200,changed.content)
+        self.assertTrue(changed.json()['can_commissioning'])
+        self.assertFalse(changed.json()['can_warehouse_receive'])
+        stale = self.request(second_admin,'patch',access,{
+            'can_warehouse_receive':True,'expected_can_warehouse_receive':True,
+        })
+        self.assertEqual(stale.status_code,409,stale.content)
+        member.refresh_from_db()
+        self.assertTrue(member.can_commissioning)
+        self.assertFalse(member.can_warehouse_receive)
 
     def test_label_is_one_a4_page_available_only_to_warehouse_admin(self):
         path = self.url+'label.pdf'

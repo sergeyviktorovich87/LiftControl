@@ -16,12 +16,17 @@ from django.conf import settings
 from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_variables
 from rest_framework.decorators import api_view, permission_classes
-from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from .access import MemberAccess, OwnerWrite, audit, membership, memberships, org, role, select_organization
 from .employee_password import issue_setup_link, setup_access_enabled, setup_is_pending
 from .models import Membership, Organization, OrganizationInvite, Technician
+
+
+class WarehouseAccessConflict(APIException):
+    status_code = 409
+    default_detail = 'Право кладовщика уже изменилось. Закройте форму и заново откройте доступ сотрудника.'
 
 
 def available_organizations(user):
@@ -338,8 +343,11 @@ def update_member(request, member_id):
         if role(request.user) != Membership.Role.ADMIN:
             raise PermissionDenied('Право кладовщика изменяет только администратор.')
         receive = request.data['can_warehouse_receive']
-        if type(receive) is not bool:
-            raise ValidationError({'can_warehouse_receive': 'Укажите, разрешён ли приход на склад.'})
+        expected_receive = request.data.get('expected_can_warehouse_receive')
+        if type(receive) is not bool or type(expected_receive) is not bool:
+            raise ValidationError({'can_warehouse_receive': 'Укажите новое и прежнее значения разрешения.'})
+        if target.can_warehouse_receive != expected_receive:
+            raise WarehouseAccessConflict()
         if receive and (new_role != Membership.Role.MECHANIC or not active):
             raise ValidationError({'can_warehouse_receive': 'Право кладовщика доступно только действующему механику.'})
     receive = receive and new_role == Membership.Role.MECHANIC and active

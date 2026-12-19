@@ -153,7 +153,7 @@ function Member({member,user,technicians,busy,save,reissue}){
    </select>
    <label><input type="checkbox" checked={commissioning} onChange={e=>setCommissioning(e.target.checked)}/> {role==='MECHANIC'?'Роль «Наладчик»':'Доступ к наладке'}</label>
    {warehouseControl&&<label><input type="checkbox" checked={warehouseReceive} onChange={e=>setWarehouseReceive(e.target.checked)}/> Кладовщик (только приход на склад)</label>}
-   <button disabled={busy||member.user===user.id} onClick={()=>save({role,technician:role==='ADJUSTER'?null:tech?Number(tech):null,can_commissioning:commissioning,...(warehouseControl?{can_warehouse_receive:warehouseReceive}:{})})}>Сохранить</button>
+   <button disabled={busy||member.user===user.id} onClick={()=>save({role,technician:role==='ADJUSTER'?null:tech?Number(tech):null,can_commissioning:commissioning,...(warehouseControl&&warehouseReceive!==member.can_warehouse_receive?{can_warehouse_receive:warehouseReceive,expected_can_warehouse_receive:member.can_warehouse_receive}:{})})}>Сохранить</button>
    <button disabled={busy||member.user===user.id} onClick={()=>save({active:!member.active})}>{member.active?'Отключить доступ':'Вернуть доступ'}</button>
    {member.password_setup_pending&&member.active&&(member.role!=='ADMIN'||user.role==='ADMIN')&&<button type="button" disabled={busy} onClick={reissue}>Выпустить новую ссылку</button>}
  </div>;
