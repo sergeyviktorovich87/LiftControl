@@ -38,13 +38,17 @@ if mode=='baseline':
     Membership.objects.create(user=mechanic,organization=company,role='MECHANIC',technician=tech)
     owner=users.objects.create_user(username='synthetic-owner')
     Membership.objects.create(user=owner,organization=company,role='ADMIN')
-    WarehouseItem.objects.create(organization=company,name='Synthetic pulley',article='SYNTH-117',on_hand=8)
+    WarehouseItem.objects.create(organization=company,name='Synthetic pulley',article='SYNTH-118',on_hand=8)
+    health=api('synthetic-owner',company).get('/api/health/')
+    assert health.status_code==200 and health.json()['version']=='0.13.118'
 else:
     assert migration in MigrationRecorder.Migration.objects.values_list('app','name')
-    item=WarehouseItem.objects.get(article='SYNTH-117')
+    item=WarehouseItem.objects.get(article='SYNTH-118')
     company=item.organization
     mechanic=api('synthetic-receiver',company)
     owner=api('synthetic-owner',company)
+    health=owner.get('/api/health/')
+    assert health.status_code==200 and health.json()['version']==('0.13.118' if mode=='old' else '0.13.119')
     path=f'/api/warehouse/items/{item.code}/operations/'
     original={'kind':'receive','quantity':3,'token':str(token)}
     if mode=='new':
@@ -66,8 +70,6 @@ else:
         assert item.on_hand==11 and movement.quantity==3 and movement.actor.username=='synthetic-receiver'
         assert mechanic.get('/api/warehouse/').status_code==200
         if mode=='old':
-            health=owner.get('/api/health/')
-            assert health.status_code==200 and health.json()['version']=='0.13.117'
             # Old models omit the additive field. Its DB default must work.
             legacy=users.objects.create_user(username='synthetic-legacy-add')
             Membership.objects.create(user=legacy,organization=company,role='DISPATCHER')

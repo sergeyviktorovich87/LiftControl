@@ -39,11 +39,11 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install -r backend/requirements.txt
-      - name: Migrate from published 0.13.117, save receipt and run old code on forward schema
+      - name: Migrate from published 0.13.118, save receipt and run old code on forward schema
         run: |
           set -euo pipefail
           previous="$(mktemp -d)"
-          git archive 232b1f5d2e81937e7899e2b2257df295cebf6e86 backend | tar -x -C "$previous"
+          git archive 72a296c2302c88a52982b52ea3a2e50693bfff16 backend | tar -x -C "$previous"
           python "$previous/backend/manage.py" migrate --noinput
           WAREHOUSE_BACKEND="$previous/backend" python tests/warehouse_receipt_rollback.py baseline
           python backend/manage.py migrate --noinput
