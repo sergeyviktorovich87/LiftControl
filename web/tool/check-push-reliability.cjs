@@ -16,7 +16,7 @@ const assert=require('node:assert/strict');
    Object.defineProperty(window,'PushManager',{value:class PushManager{},configurable:true});
    Object.defineProperty(Notification,'permission',{get:()=>window.__pushFixture.permission,configurable:true});Notification.requestPermission=async()=>{window.__pushFixture.permissionRequests++;return window.__pushFixture.permission;};
   });
-  page=await context.newPage();let revision=1,signals=0,revisionRequests=0;const subscriptions=[],probes=[],errors=[];let currentUser=1,boundUser=null;page.on('pageerror',e=>errors.push(e.message));
+  page=await context.newPage();let revision=1,signals=0,revisionRequests=0;const subscriptions=[],probes=[],errors=[];let currentUser=1,boundUser=null,ambiguousDelete=false,postHeld=null;page.on('pageerror',e=>errors.push(e.message));
   await context.route('**/api/**',async route=>{
    const req=route.request(),path=new URL(req.url()).pathname.replace('/api/','');let value=[];
    if(path==='me/')value={id:currentUser,name:'Сергей',role:'ADMIN',organization:'Эверест',organization_id:1,organizations:[],timezone:'Asia/Chita',csrf:'test',can_manage:true,can_manage_access:true,can_create_ticket:true,notification_live_api:1,notification_counts_api:1,notification_preferences_api:1};
@@ -26,8 +26,9 @@ const assert=require('node:assert/strict');
    else if(path==='push/subscription/'){
      const data=req.postDataJSON();
      if(data.expected_user!==currentUser)return route.fulfill({status:403,json:{detail:'Учётная запись изменилась.'}});
-     if(req.method()==='POST'){subscriptions.push(data);boundUser=currentUser;}
+     if(req.method()==='POST'){subscriptions.push(data);boundUser=currentUser;if(postHeld){const hold=postHeld;postHeld=null;await hold();}}
      if(req.method()==='DELETE'&&boundUser===currentUser)boundUser=null;
+     if(req.method()==='DELETE'&&ambiguousDelete){ambiguousDelete=false;return route.abort();}
      value={ok:true};
    }
    else if(path==='push/status/')value={devices:1,last_24h:{DISPLAYED:2}};
@@ -91,6 +92,47 @@ const assert=require('node:assert/strict');
   await controls.getByText('Учётная запись изменилась. Откройте настройки заново.',{exact:true}).waitFor();
   assert.equal(boundUser,3,'A stale account must not remove the new account binding');
   assert.equal(await next.evaluate(()=>localStorage.getItem('fixture-shared-push-subscription')),'1');
+  ambiguousDelete=true;
+  const live=next.locator('.setting-row').filter({has:next.getByRole('heading',{name:'Включение уведомлений',exact:true})});
+  await live.getByRole('button',{name:'Отключить уведомления',exact:true}).click();
+  await live.getByText('Выбор сохранён. Сервер ещё не подтвердил отключение, повторите отключение.',{exact:true}).waitFor();
+  assert.equal(await next.evaluate(()=>localStorage.getItem('liftcontrol-push-enabled:3')),'0');
+  await live.getByRole('button',{name:'Повторить отключение',exact:true}).click();
+  await live.getByText('Уведомления отключены на этом устройстве.',{exact:true}).waitFor();
+  assert.equal(boundUser,null);
+  await next.reload();
+  await live.getByRole('button',{name:'Включить уведомления',exact:true}).waitFor();
+  assert.equal(boundUser,null,'Reload must not rebind after ambiguous opt-out and explicit retry');
+
+  const prior=subscriptions.length;
+  const blocked=await next.evaluate(async()=>{
+   const saved=Storage.prototype.setItem;
+   Storage.prototype.setItem=function(){throw new DOMException('Blocked','SecurityError');};
+   try{
+    const mod=await import('/src/pushSubscription.js');
+    return await mod.syncPush({id:3,organization_id:1},{enable:true});
+   }finally{Storage.prototype.setItem=saved;}
+  });
+  assert.equal(blocked,false,'Unavailable storage must fail closed even on explicit activation');
+  assert.equal(subscriptions.length,prior);
+  // No Web Locks: an already sent registration completes after account 3 opts out.
+  let seenPost,finishPost;
+  const postStarted=new Promise(resolve=>{seenPost=resolve;});
+  postHeld=()=>{seenPost();return new Promise(resolve=>{finishPost=resolve;});};
+  const inFlight=next.evaluate(async()=>{
+   const mod=await import('/src/pushSubscription.js');
+   Object.defineProperty(navigator,'locks',{value:undefined,configurable:true});
+   localStorage.removeItem('liftcontrol-push-enabled:3');
+   window.__pushAbort=new AbortController();
+   return mod.syncPush({id:3,organization_id:1},{signal:window.__pushAbort.signal});
+  });
+  await postStarted;
+  await page.evaluate(()=>localStorage.setItem('liftcontrol-push-enabled:3','0'));
+  await next.evaluate(()=>window.__pushAbort.abort());
+  finishPost();
+  assert.equal(await inFlight,false);
+  assert.equal(boundUser,null,'A committed registration is detached after the concurrent opt-out, even if the initiating tab cancels');
+  assert.equal(await next.evaluate(()=>localStorage.getItem('liftcontrol-push-enabled:3')),'0');
   assert.deepEqual(errors,[]);console.log('PASS WebPush: automatic account-bound re-registration, VAPID rotation, scoped server probe and persistent opt-out, prompt live signal');await browser.close();
  }catch(e){if(page&&!page.isClosed())await page.screenshot({path:'/tmp/lift-push-reliability-failed.png',fullPage:true});await browser.close();throw e;}
 })().catch(e=>{console.error(e);process.exit(1);});
