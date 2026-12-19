@@ -132,7 +132,7 @@ jobs:
         run: |
           python - <<'PYCODE'
           import base64,pathlib
-          for name in ('owner-phone-personal-task-form','owner-phone-media-chat','owner-phone-media-library','failed-owner','failed-owner-phone','failed-worker'):
+          for name in ('phone-single-lift-ticket-list','owner-phone-personal-task-form','owner-phone-media-chat','owner-phone-media-library','failed-owner','failed-owner-phone','failed-worker'):
               path=pathlib.Path('browser-test-output')/(name+'.png')
               if not path.is_file() or path.stat().st_size>600000: continue
               data=base64.b64encode(path.read_bytes()).decode()
