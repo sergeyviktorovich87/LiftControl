@@ -70,7 +70,7 @@ async def verify(company,sessions,accepted_time):
                     page.on('request',unexpected_request)
                     alarm=page.locator('.home-alarms')
                     counter=alarm.locator('strong')
-                    await expect(counter).to_have_text(re.compile(r'^\s*[1-9][0-9]*\s*\Z'))
+                    await expect(counter).to_have_text(re.compile(r'^\s*[1-9][0-9]*\s*$'))
                     alarm_count=int(await counter.text_content())
                     await page.get_by_role('button',name='Новая заявка',exact=True).click()
                     draft=page.get_by_role('dialog',name='Новая заявка',exact=True)
