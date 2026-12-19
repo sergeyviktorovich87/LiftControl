@@ -335,8 +335,12 @@ async def verify(company,sessions,accepted_time):
                             await route.fulfill(status=503,json={'detail':'Temporary card failure'})
                             transient_reply.set()
                         else:
-                            if not denial_first:
+                            if denial_first:
+                                await asyncio.wait_for(delayed_request.wait(),5)
+                            else:
                                 await asyncio.wait_for(transient_reply.wait(),5)
+                                # Deliver the transient failure before the authorization response.
+                                await asyncio.sleep(.2)
                             await route.fulfill(status=403,json={'detail':'Card access revoked'})
                     async def fail_collection(route):
                         await route.fulfill(status=list_failure,json={'detail':'List refresh fixture'})
