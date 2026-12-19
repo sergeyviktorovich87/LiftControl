@@ -255,6 +255,11 @@ def main():
                         exercise_home_navigation(browser,base,company.pk,cookies)
                     finally:
                         browser.close()
+                    browser = playwright.webkit.launch()
+                    try:
+                        exercise_home_navigation(browser,base,company.pk,cookies)
+                    finally:
+                        browser.close()
             except Exception:
                 log.seek(0)
                 print(log.read()[-5000:])
