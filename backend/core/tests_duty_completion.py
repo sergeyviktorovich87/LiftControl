@@ -38,6 +38,28 @@ class DutyCompletionTests(fixture.TestCase):
         self.assertEqual(ticket.events.filter(action='completed').count(),1)
         self.assertEqual(self.post(ticket,'complete',{**body,'work_description':'Другой результат'}).status_code,403)
 
+    def test_admin_can_complete_without_taking_assignment(self):
+        Membership.objects.filter(user=self.owner, organization=self.org).update(role='ADMIN')
+        self.login(self.owner)
+        for status in ('NEW','IN_PROGRESS','STOPPED','LONG_REPAIR'):
+            with self.subTest(status=status):
+                ticket=self.ticket(status=status,priority='ENTRAPMENT')
+                self.assertTrue(self.client.get(f'/api/tickets/{ticket.pk}/').data['can_complete'])
+                body={'work_description':'Люди освобождены, двери проверены'}
+                self.assertEqual(self.post(ticket,'complete',body).status_code,400)
+                result=self.post(ticket,'complete',{**body,'people_released':True})
+                self.assertEqual(result.status_code,200,result.data)
+                ticket.refresh_from_db()
+                self.assertEqual((ticket.status,ticket.assigned_to_id),('DONE',self.tech.pk))
+                self.assertEqual(ticket.events.get(action='completed').actor_id,self.owner.pk)
+                self.assertEqual(ticket.comments.get(kind='RESULT').author_id,self.owner.pk)
+                self.assertFalse(ticket.events.filter(action='accepted').exists())
+        canceled=self.ticket(status='CANCELED')
+        self.assertEqual(self.post(canceled,'complete',{'work_description':'Проверка прав'}).status_code,403)
+        foreign_home=Building.objects.create(organization=self.other,address='Другой дом')
+        foreign=Ticket.objects.create(organization=self.other,building=foreign_home,title='Чужая заявка')
+        self.assertEqual(self.post(foreign,'complete',{'work_description':'Проверка границы организации'}).status_code,404)
+
     def test_completion_right_does_not_grant_stop_defer_resume_and_allows_photos(self):
         ticket=self.ticket(status='IN_PROGRESS',priority='NORMAL',accepted_at=timezone.now())
         self.duty();data=self.client.get(f'/api/tickets/{ticket.pk}/').data
