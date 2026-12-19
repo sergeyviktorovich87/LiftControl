@@ -299,3 +299,37 @@ class PushReliabilityTests(TestCase):
         self.assertIsNone(receipt.warn_after)
         self.assertIsNone(receipt.received_at)
         self.assertFalse(NotificationInbox.objects.filter(event_type='ticket_delivery', event_id=reassigned.pk).exists())
+
+    def test_escalation_without_duty_can_be_acknowledged_by_receipt_recipient(self):
+        ticket = self.ticket()
+        self.assertEqual(ticket.responsible_id, self.tech.pk)
+        changed = self.client.post(f'/api/tickets/{ticket.pk}/change-type/', {
+            'priority':'ENTRAPMENT','reason':'Поступило сообщение о людях в кабине',
+        },format='json')
+        self.assertEqual(changed.status_code,200,changed.data)
+        event = ticket.events.get(action='escalated')
+        receipt = TicketDeliveryReceipt.objects.get(event=event)
+        self.assertEqual(receipt.recipient_id,self.worker.pk)
+        delivery = PushDelivery.objects.get(ticket=ticket,kind='escalated',subscription=self.sub)
+        with patch('pywebpush.webpush') as transport:
+            self.assertEqual(deliver_one(delivery,self.config),'SENT')
+            payload=json.loads(transport.call_args.kwargs['data'])
+        self.assertEqual(payload['event_id'],event.pk)
+        self.assertEqual(payload['priority'],'ENTRAPMENT')
+
+        assigned = APIClient()
+        self.assertTrue(assigned.login(username='worker',password='long-test-password'))
+        url = f'/api/push/ticket/{ticket.pk}/'
+        shown = assigned.get(url,{'organization':self.company.pk,'event':event.pk,'recipient':self.worker.pk})
+        self.assertEqual(shown.status_code,200,shown.data)
+        self.assertTrue(shown.data['can_acknowledge_entrapment'],'the actual assigned fallback recipient needs the Confirm action')
+        first = assigned.post(f'/api/tickets/{ticket.pk}/acknowledge-entrapment/',{
+            'push_context':{'recipient':self.worker.pk,'updated_at':shown.data['updated_at']},
+        },format='json',HTTP_X_ORGANIZATION_ID=self.company.pk)
+        self.assertEqual(first.status_code,200,first.data)
+        self.assertEqual(ticket.events.filter(action='entrapment_acknowledged',pk__gt=event.pk).count(),1)
+        incomplete=self.client.post(f'/api/tickets/{ticket.pk}/complete/',{'work_description':'Освободили людей'},format='json')
+        self.assertEqual(incomplete.status_code,400,incomplete.data)
+        completed=self.client.post(f'/api/tickets/{ticket.pk}/complete/',{'work_description':'Освободили людей','people_released':True},format='json')
+        self.assertEqual(completed.status_code,200,completed.data)
+        self.assertEqual(completed.data['status'],'DONE')
