@@ -224,8 +224,14 @@ class PushReliabilityTests(TestCase):
         row = warnings.get(user=dispatcher)
         self.assertTrue(row.is_entrapment)
         self.assertTrue(inbox_push_allowed(row, now))
+        self.client.force_authenticate(dispatcher)
+        content_url = f'/api/push/inbox/{row.pk}/?organization={self.company.pk}'
+        response = self.client.get(content_url)
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertTrue(response.data['urgent'])
         add_event(ticket, self.admin, 'reassigned')
         self.assertFalse(inbox_push_allowed(row, now), 'never send the old dispatch warning')
+        self.assertEqual(self.client.get(content_url).status_code, 404)
 
     def test_reassignment_requires_fresh_entrapment_acknowledgment(self):
         from .models import DutyShift
