@@ -1,3 +1,5 @@
+const {dismissWhatsNew}=require('./dismiss-whats-new.cjs');
+const {version}=require('../package.json');
 const {chromium}=require('playwright');
 const assert=require('node:assert/strict');
 const origin=process.env.SETTINGS_TEST_ORIGIN||'http://127.0.0.1:5173';
@@ -257,8 +259,12 @@ const sectionTitles={profile:'Профиль',notifications:'Уведомлен�
   if(role==='MECHANIC'){
    await page.setViewportSize({width:390,height:844});
    await page.goto(origin+'/#home');
-   await page.evaluate(()=>localStorage.removeItem('liftcontrol:pwa-swipe-hint-seen'));
+   await page.evaluate(current=>{
+    localStorage.removeItem('liftcontrol:pwa-swipe-hint-seen');
+    localStorage.removeItem('liftcontrol-whats-new:'+current);
+   },version);
    await page.reload();
+   await dismissWhatsNew(page);
    const hint=page.locator('.pwa-swipe-hint');
    await hint.waitFor();
    await page.getByRole('button',{name:'Открыть боковое меню'}).waitFor();

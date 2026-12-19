@@ -149,3 +149,7 @@
  justify-content: center;
  min-height: 44px;
 }
+
+@media (max-width:860px) {
+ .topbar .page-back-button { min-width: 44px; min-height: 44px; }
+}
