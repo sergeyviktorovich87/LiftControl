@@ -214,8 +214,9 @@ def exercise_presence(browser, base, company, accounts):
 
     with browser_context(browser, base, accounts[0]) as a, browser_context(browser, base, accounts[1]) as b:
         watcher=a.new_page(); colleague=b.new_page()
-        colleague.add_init_script("""window.__presenceHidden=false;
-            Object.defineProperty(document,'visibilityState',{get:()=>window.__presenceHidden?'hidden':'visible'});""")
+        for client in (watcher,colleague):
+            client.add_init_script("""window.__presenceHidden=false;
+                Object.defineProperty(document,'visibilityState',{get:()=>window.__presenceHidden?'hidden':'visible'});""")
         def pulse(response):
             return response.url.endswith('/api/presence/') and response.request.method=='POST'
         with colleague.expect_response(pulse) as first:
