@@ -65,6 +65,7 @@ from . import commissioning, notification_inbox, message_receipts, notification_
 from . import home_feed
 urlpatterns += [
     path('home/feed/', home_feed.feed),
+    path('home/ticket-pulse/', home_feed.ticket_pulse),
     path('home/settings/', home_feed.settings),
     path('notifications/receipts/', message_receipts.acknowledge),
     path('notifications/receipts/details/', receipt_details.details),
