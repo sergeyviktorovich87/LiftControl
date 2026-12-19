@@ -217,7 +217,13 @@ export default function App(){
    const hash=location.hash;
    const abort=new AbortController();
    const stillHere=()=>!abort.signal.aborted&&location.hash===hash&&new URLSearchParams(location.search).get('ticket')===id;
-   const show=ticket=>{if(stillHere()){openedTicket.current=key;setPage('tickets');setModal({type:'tickets',item:ticket});}};
+   const consume=()=>{
+    const url=new URL(location.href);
+    url.searchParams.delete('ticket');
+    history.replaceState(history.state,'',url);
+    openedTicket.current=key;
+   };
+   const show=ticket=>{if(stillHere()){consume();setPage('tickets');setModal({type:'tickets',item:ticket});}};
    const cached=data.tickets.find(t=>String(t.id)===id);
    if(cached){show(cached);return;}
    let busy=false,attempts=0,timer;
@@ -228,7 +234,7 @@ export default function App(){
     try{show(await api('tickets/'+id+'/',{organization:user.organization_id,signal:abort.signal}));}
     catch(e){
      if(!stillHere())return;
-     if(!shouldRetryTicketOpen(e)){openedTicket.current=key;setNotice(e.message||'Заявка сейчас недоступна.');}
+     if(!shouldRetryTicketOpen(e)){consume();setNotice(e.message||'Заявка сейчас недоступна.');}
      else if(++attempts<4)timer=setTimeout(tryOpen,1000*2**(attempts-1));
      else setNotice('Не удалось открыть заявку из уведомления. Проверьте связь и обновите страницу.');
     }finally{busy=false;}
