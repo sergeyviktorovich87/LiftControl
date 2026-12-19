@@ -61,28 +61,63 @@ async def verify(company,sessions,accepted_time):
                 await expect(first.locator('.badge')).to_have_text('Лифт в ремонте')
                 await expect(page.get_by_role('button',name='Все',exact=True)).to_have_attribute('aria-pressed','true')
                 if width==390:
-                    # An unrelated failed section must not displace urgent
-                    # information or the feed while its visible notice changes.
-                    parts_error=True
-                    async def parts_status(route):
-                        if parts_error:await route.fulfill(status=503,json={'detail':'Temporary failure'})
-                        else:await route.continue_()
-                    await page.route('**/api/parts/',parts_status)
+                    # The background Home refresh must not download unrelated
+                    # sections, replace an open draft or hide an incoming alarm.
+                    inactive_paths=('/api/documents/','/api/parts/','/api/maintenance/')
+                    inactive=[]
+                    def unexpected_request(request):
+                        if any(path in request.url for path in inactive_paths):inactive.append(request.url)
+                    page.on('request',unexpected_request)
+                    await page.get_by_role('button',name='Новая заявка',exact=True).click()
+                    draft=page.get_by_role('dialog',name='Новая заявка',exact=True)
+                    description=draft.get_by_placeholder('Что произошло и что сообщил заявитель')
+                    await description.fill('Черновик сохраняется при фоновом обновлении')
+                    alarm=page.locator('.home-alarms')
+                    alarm_count=int(await alarm.locator('strong').inner_text())
+                    alarm_top=await alarm.evaluate('(el) => el.getBoundingClientRect().top + scrollY')
+                    scroll_before=await page.evaluate('scrollY')
+                    started=asyncio.Event()
+                    release=asyncio.Event()
+                    new_alarm=asyncio.Event()
+                    async def delayed_alarm(route):
+                        response=await route.fetch()
+                        result=await response.json()
+                        started.set()
+                        await release.wait()
+                        result['counts']['alarms']=alarm_count+1
+                        await route.fulfill(response=response,json=result)
+                        new_alarm.set()
+                    feed=re.compile(r'/api/home/feed/\?')
+                    await page.route(feed,delayed_alarm)
                     try:
-                        alarm=page.locator('.home-alarms')
-                        await expect(alarm).to_be_visible()
-                        alarm_top=await alarm.evaluate('(el) => el.getBoundingClientRect().top + scrollY')
-                        notice=page.get_by_text('Не удалось обновить: Запчасти.',exact=True)
                         await page.evaluate("window.dispatchEvent(new Event('focus'))")
-                        await expect(notice).to_have_count(1,timeout=12000)
+                        await asyncio.wait_for(started.wait(),12)
+                        await expect(description).to_have_value('Черновик сохраняется при фоновом обновлении')
+                        assert await page.evaluate('scrollY')==scroll_before
                         assert await alarm.evaluate('(el) => el.getBoundingClientRect().top + scrollY')==alarm_top
-                        assert await notice.evaluate("(el) => Boolean(document.querySelector('.home-daily').compareDocumentPosition(el)&Node.DOCUMENT_POSITION_FOLLOWING)")
-                        parts_error=False
-                        await page.evaluate("window.dispatchEvent(new Event('focus'))")
-                        await expect(notice).to_have_count(0,timeout=12000)
+                        release.set()
+                        await asyncio.wait_for(new_alarm.wait(),12)
+                        await expect(alarm.locator('strong')).to_have_text(str(alarm_count+1))
+                        await expect(description).to_have_value('Черновик сохраняется при фоновом обновлении')
+                        assert not inactive,inactive
+                    finally:
+                        release.set()
+                        await page.unroute(feed,delayed_alarm)
+                        page.remove_listener('request',unexpected_request)
+                    page.once('dialog', lambda prompt:prompt.accept())
+                    await draft.get_by_role('button',name='Закрыть',exact=True).click()
+                    await expect(draft).to_have_count(0)
+                    inactive.clear()
+                    page.on('request',unexpected_request)
+                    try:
+                        async with page.expect_response(lambda r:'/api/home/feed/?' in r.url,timeout=12000):
+                            await page.evaluate("window.dispatchEvent(new Event('focus'))")
+                        assert not inactive,inactive
+                        await expect(page.get_by_text('Не удалось обновить: Запчасти.',exact=True)).to_have_count(0)
+                        await expect(page.get_by_role('button',name='Все',exact=True)).to_have_attribute('aria-pressed','true')
                         assert await alarm.evaluate('(el) => el.getBoundingClientRect().top + scrollY')==alarm_top
                     finally:
-                        await page.unroute('**/api/parts/',parts_status)
+                        page.remove_listener('request',unexpected_request)
                     # Hold the filtered request while real cards and pagination
                     # stay matched. Supersede it with another filter and release
                     # it last: its response must not overwrite newer data.
