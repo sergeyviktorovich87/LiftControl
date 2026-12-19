@@ -266,12 +266,14 @@ const sectionTitles={profile:'Профиль',notifications:'Уведомлен�
   }
   if(role==='MECHANIC'){
    await page.setViewportSize({width:390,height:844});
-   await page.goto(origin+'/#home');
+   // Clear the flags before entering Home: showing notes there can claim the
+   // flag again in the interval before reload and consume the test dialog.
    await page.evaluate(current=>{
     localStorage.removeItem('liftcontrol:pwa-swipe-hint-seen');
     localStorage.removeItem('liftcontrol-whats-new:'+current);
    },version);
-   await page.reload();
+   await page.goto('about:blank');
+   await page.goto(origin+'/#home');
    await dismissWhatsNew(page);
    const hint=page.locator('.pwa-swipe-hint');
    await hint.waitFor();
