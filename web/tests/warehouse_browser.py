@@ -341,8 +341,18 @@ def verify_receiver_permission(browser,base,mechanic_session,admin_session,org):
         owner.add_cookies([{'name':'sessionid','value':admin_session,'url':base}])
         page=worker.new_page()
         admin=owner.new_page()
-        def card():
-            page.goto(f'{base}/?organization={org}#parts')
+        def card(granted=False):
+            url=f'{base}/?organization={org}#parts'
+            # Rights in the catalog are a snapshot. Repeating goto on the
+            # same fragment URL does not reliably load a new document.
+            with page.expect_response(lambda response: response.url.endswith('/api/warehouse/')
+                                      and response.request.method=='GET') as catalog:
+                if page.url==url:
+                    page.reload()
+                else:
+                    page.goto(url)
+            assert catalog.value.ok,catalog.value.text()
+            assert catalog.value.json()['can_receive']==granted
             page.get_by_role('button',name=re.compile('Фотозавеса BLT')).click()
             return page.get_by_role('dialog',name='Карточка запчасти')
         def change_permission(grant):
@@ -359,7 +369,7 @@ def verify_receiver_permission(browser,base,mechanic_session,admin_session,org):
         expect(card().get_by_role('button',name='Приход',exact=True)).to_have_count(0)
         admin.goto(f'{base}/?organization={org}#settings/team')
         change_permission(True)
-        opened=card()
+        opened=card(granted=True)
         for forbidden in ('Сверить остаток','Изменить карточку','Выдать','Резерв'):
             expect(opened.get_by_role('button',name=forbidden,exact=True)).to_have_count(0)
         opened.get_by_role('button',name='Приход',exact=True).click()
