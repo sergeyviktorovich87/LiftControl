@@ -3,8 +3,8 @@ import {api} from './api';
 import {CheckCheck,Settings,RefreshCw} from 'lucide-react';
 import './notifications.css';
 
-export default function Notifications({user, onOpen = () => {}, onRead, initialEntrapment = false}) {
-  const [category, setCategory] = useState(initialEntrapment ? 'entrapment' : 'ordinary');
+export default function Notifications({user, onOpen = () => {}, onRead}) {
+  const [category, setCategory] = useState('all');
   const [items, setItems] = useState([]);
   const [counts, setCounts] = useState({});
   const [nextBefore, setNextBefore] = useState(null);
@@ -28,7 +28,8 @@ export default function Notifications({user, onOpen = () => {}, onRead, initialE
     }
     try {
       const params = new URLSearchParams({limit: '30'});
-      if (user.lift_documents_api || user.commissioning_notification_tabs) params.set('category', user.commissioning_only?'commissioning':category);
+      if (user.commissioning_only) params.set('category', 'commissioning');
+      else if (category !== 'all' && (user.lift_documents_api || user.commissioning_notification_tabs)) params.set('category', category);
       if (user.commissioning_notification_tabs && user.can_commissioning) params.set('group_commissioning','1');
       if (before !== null) params.set('before', before);
       const data = await api('notifications/?' + params, {signal});
@@ -97,15 +98,17 @@ export default function Notifications({user, onOpen = () => {}, onRead, initialE
     }catch(e){setError(e.message);}
     finally{busy.current=false;setOpening(false);setMarkingAll(false);}
   }
-  const hasUnread=Object.values(counts).some(value=>value>0)||items.some(item=>!item.read_at);
+  const unreadTotal=Object.values(counts).reduce((sum,value)=>sum+value,0);
+  const unreadCount=id=>id==='all'?unreadTotal:counts[id]||0;
+  const hasUnread=unreadTotal>0||items.some(item=>!item.read_at);
 
   return <>
     <div className="page-heading notification-center-heading">
       <h1>Уведомления</h1>
       <div className="actions notification-center-actions"><button type="button" className="primary notification-mark-all" disabled={loading||opening||!hasUnread} title="Все доступные уведомления текущей организации, во всех разделах" onClick={markAllRead}><CheckCheck size={17} aria-hidden="true"/>{markingAll?'Отмечаю…':'Отметить всё как прочитанное'}</button><button type="button" className="notification-settings" aria-label="Настройки уведомлений" onClick={()=>{location.hash='settings/notifications';}}><Settings size={17} aria-hidden="true"/><span>Настройки уведомлений</span></button><button type="button" className="notification-refresh" aria-label="Обновить" disabled={loading || opening} onClick={() => load()}><RefreshCw size={17} aria-hidden="true"/><span>Обновить</span></button></div>
     </div>
-    {user.lift_documents_api === 1 && <div className="tabs" aria-label="Тип уведомлений">
-      {[['entrapment', 'Важные'], ['ordinary', 'Обычные'],
+    {!user.commissioning_only && (user.lift_documents_api === 1||user.commissioning_notification_tabs) && <div className="tabs" aria-label="Тип уведомлений">
+      {[['all', 'Все'], ['entrapment', 'Важные'], ['ordinary', 'Обычные'],
         ...(user.commissioning_notification_tabs && user.can_commissioning ? [['commissioning','Пусконаладка']] : [])].map(([id, label]) =>
         <button key={id} type="button" disabled={opening || loading} aria-pressed={category === id}
           className={category === id ? 'selected' : ''} onClick={() => {
@@ -115,7 +118,7 @@ export default function Notifications({user, onOpen = () => {}, onRead, initialE
             setNextBefore(null);
             setCategory(id);
           }}>
-          {label}{counts[id] > 0 && <span className="unread-count" aria-label={counts[id] + ' непрочитанных'}>{counts[id] > 99 ? '99+' : counts[id]}</span>}
+          {label}{unreadCount(id) > 0 && <span className="unread-count" aria-label={unreadCount(id) + ' непрочитанных'}>{unreadCount(id) > 99 ? '99+' : unreadCount(id)}</span>}
         </button>)}
     </div>}
     {info&&<p className="notification-read-info" role="status">{info}</p>}
@@ -129,6 +132,7 @@ export default function Notifications({user, onOpen = () => {}, onRead, initialE
             <b>{item.comment_location.address}</b>
             {item.comment_location.lifts&&<span className="notification-comment-lifts">{item.comment_location.lifts}</span>}
           </span>:<b>{item.title}</b>}
+          {item.category==='entrapment'&&<small>Важное</small>}
           {item.body&&<p className="notification-body">{item.body}</p>}
           <small>{new Date(item.created_at).toLocaleString('ru-RU', {dateStyle: 'short', timeStyle: 'short'})}</small>
         </span>{!item.read_at && <span aria-label="Непрочитанное">●</span>}
