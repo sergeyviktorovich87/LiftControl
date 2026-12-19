@@ -18,9 +18,9 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT/'backend'))
 
 
-def browser_context(browser, base, cookie):
+def browser_context(browser, base, cookie, *, service_workers='allow'):
     context = browser.new_context(viewport={'width':390,'height':844},is_mobile=True,has_touch=True,
-                                  color_scheme='dark',accept_downloads=True)
+                                  color_scheme='dark',accept_downloads=True,service_workers=service_workers)
     context.add_cookies([{'name':'sessionid','value':cookie,'url':base}])
     return context
 
@@ -225,7 +225,10 @@ def exercise_presence(browser, base, company, accounts):
         with ThreadPoolExecutor(max_workers=1) as executor:
             return executor.submit(run).result()
 
-    with browser_context(browser, base, accounts[0]) as a, browser_context(browser, base, accounts[1]) as b:
+    # A worker can take ownership of fetches and bypass page routing. This
+    # fixture controls HTTP ordering; the other chat tests leave SW enabled.
+    with browser_context(browser, base, accounts[0], service_workers='block') as a, \
+         browser_context(browser, base, accounts[1], service_workers='block') as b:
         watcher=a.new_page(); colleague=b.new_page()
         for client in (watcher,colleague):
             client.add_init_script("""window.__presenceHidden=false;
@@ -261,14 +264,14 @@ def exercise_presence(browser, base, company, accounts):
         watcher.route('**/api/presence/',hold_revalidation)
         with watcher.expect_request(request_for('operations'),timeout=5000) as chat_request:
             watcher.evaluate("location.hash='#chat'")
-        watcher.get_by_role('button',name='Сотрудники с доступом к общему чату').click()
-        expect(people).to_be_visible()
-        expect(label).to_have_count(0)
         # Request and route callbacks are independent browser protocol events.
         for _ in range(20):
             if held:break
             watcher.wait_for_timeout(25)
-        assert len(held)==1 and held[0].request.url==chat_request.value.url, 'The returning chat request must be held'
+        assert len(held)==1 and held[0].request.url==chat_request.value.url, 'The returning chat request must be held before sampling the UI'
+        watcher.get_by_role('button',name='Сотрудники с доступом к общему чату').click()
+        expect(people).to_be_visible()
+        expect(label).to_have_count(0)
         with watcher.expect_response(pulse) as failed:
             held[0].fulfill(status=503,json={'detail':'Temporary synthetic failure'})
         assert failed.value.status==503
