@@ -32,11 +32,20 @@ async def verify(company,sessions,accepted_time):
                 if width==390:
                     # Model an app opened from its home-screen icon; keep API
                     # fixtures independent of actual OS PWA installation.
-                    await page.add_init_script("Object.defineProperty(navigator,'standalone',{value:true})")
+                    await page.add_init_script("""Object.defineProperty(navigator,'standalone',{value:true});
+                        localStorage.setItem('liftcontrol-whats-new:0.13.113','1');""")
                     await page.goto(f'{ORIGIN}/?organization={company}#home')
                     changes=page.get_by_role('dialog',name='Что нового',exact=True)
                     await expect(changes).to_be_visible()
                     await expect(changes.locator('li').first).to_be_visible()
+                    await expect(changes.get_by_text('В фоне обновляются данные открытого раздела',exact=False).first).to_be_visible()
+                    second=await context.new_page()
+                    await second.add_init_script("Object.defineProperty(navigator,'standalone',{value:true})")
+                    await second.goto(f'{ORIGIN}/?organization={company}#home')
+                    await expect(second.get_by_role('heading',name='Заявки за сегодня',exact=True)).to_be_visible()
+                    await expect(second.get_by_role('dialog',name='Что нового',exact=True)).to_have_count(0)
+                    await second.close()
+                    await page.bring_to_front()
                     await changes.get_by_role('button',name='Понятно',exact=True).click()
                     await expect(changes).to_have_count(0)
                     assert await page.evaluate("Object.keys(localStorage).some(key=>key.startsWith('liftcontrol-whats-new:'))")
