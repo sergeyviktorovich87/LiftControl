@@ -186,7 +186,9 @@ def create_ticket(user, validated, *, offline_at=None):
             assignee = eligible_assignee(user, lift.assigned_technician_id)
         except ValidationError:
             pass
-    if duty_shift is None and selected and routing and assignee and assignee.pk == routing.technician_id:
+    # A manual assignee during regular lift routing is not a duty assignment.
+    if (duty_shift is None and selected and routing and assignee and assignee.pk == routing.technician_id
+            and (route != 'lift' or priority == Ticket.Priority.ENTRAPMENT)):
         duty_shift = routing
     ticket = Ticket.objects.create(
         organization=org(user), created_by=user, status=Ticket.Status.NEW,
