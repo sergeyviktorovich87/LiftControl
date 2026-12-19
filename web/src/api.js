@@ -33,6 +33,7 @@ export async function api(path, options = {}) {
   }
   const headers = {'Accept':'application/json'};
   const organization=options.organization ?? selectedOrganization;
+  if(options.idempotencyKey) headers['Idempotency-Key']=options.idempotencyKey;
   if(organization) headers['X-Organization-ID']=String(organization);
   let body=options.body;
   if(body && !(body instanceof FormData)) {headers['Content-Type']='application/json';body=JSON.stringify(body);}
