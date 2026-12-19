@@ -81,10 +81,30 @@ async def verify(company, sessions, linked):
         await expect(button).to_be_visible(timeout=12000)
         detail_path=f'/api/tickets/{linked}/'
         failure=503
+        pending_detail=asyncio.Event()
+        release_detail=asyncio.Event()
+        delay_reply=True
         async def hold_detail(route):
-            if failure:await route.fulfill(status=failure,json={'detail':'Synthetic denial or transient failure'})
+            if delay_reply:
+                pending_detail.set()
+                await asyncio.wait_for(release_detail.wait(),10)
+                try:await route.continue_()
+                except Exception:pass  # navigation aborts the obsolete request
+            elif failure:await route.fulfill(status=failure,json={'detail':'Synthetic denial or transient failure'})
             else:await route.continue_()
         await page.route('**'+detail_path,hold_detail)
+        phase='route-cancellation'
+        await button.click()
+        await asyncio.wait_for(pending_detail.wait(),8)
+        await page.evaluate("location.hash='#home'")
+        await expect(page.get_by_role('heading',name='Заявки за сегодня',exact=True)).to_be_visible(timeout=12000)
+        release_detail.set()
+        await page.wait_for_timeout(350)
+        await expect(ticket).to_have_count(0)
+        delay_reply=False
+        await page.evaluate("location.hash='#chat'")
+        await expect(button).to_be_visible(timeout=12000)
+        phase='chat-reference'
         for status in (503,403,401):
             failure=status
             async with page.expect_response(lambda r:r.url.endswith(detail_path) and r.status==status):
