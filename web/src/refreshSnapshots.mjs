@@ -20,7 +20,7 @@ const sections={
  parts:['parts','buildings','elevators','technicians'],tasks:['tasks','technicians'],
  documents:['documents','buildings','elevators'], 'lift-documents':['documents','buildings','elevators'],
  settings:['technicians'], reports:['tickets','elevators','technicians','maintenance','parts'],
- chat:['tickets','parts'],
+ chat:['parts'],
 };
 export function refreshSections(page,modals,commissioningOnly){
  if(commissioningOnly)return [];

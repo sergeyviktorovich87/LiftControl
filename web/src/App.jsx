@@ -155,7 +155,7 @@ export default function App(){
    const profile=knownProfile||await api('me/',{signal:abort.signal});
    if(!current())return;
    const same=applyProfile(profile);
-   const names=profile.commissioning_only?[]:Object.keys(initialData);
+   const names=profile.commissioning_only?[]:Object.keys(initialData).filter(name=>name!=='tickets'||pageFromHash()!=='chat');
    const result=await loadSections(names,abort.signal);
    if(!current())return;
    if(result.values.tickets&&(!same||!ticketIds.current))ticketIds.current=new Set(result.values.tickets.map(t=>t.id));
@@ -339,14 +339,30 @@ export default function App(){
    : {kind,id:row.id,title:kind==='ticket'?row.title:row.part};
   changeChatQuote(reference);go('chat');
  };
- const openReference=ref=>{
+ const referenceRequest=useRef(null);
+ useEffect(()=>()=>{referenceRequest.current?.abort();},[countScope,page]);
+ const openReference=async ref=>{
   if(ref?.kind==='warehouse'&&user.warehouse_api){
    setWarehouseTarget({scope:countScope,code:ref.code});go('parts');return;
   }
   const kind=ref?.kind;
-  const row=(kind==='ticket'?data.tickets:data.parts).find(v=>v.id===ref?.id);
+  if(kind==='ticket'){
+   const id=Number(ref.id);
+   if(!Number.isSafeInteger(id)||id<1)return;
+   referenceRequest.current?.abort();
+   const abort=new AbortController(), hash=location.hash, scope=loadedScope.current;
+   referenceRequest.current=abort;
+   const current=()=>!abort.signal.aborted&&location.hash===hash&&loadedScope.current===scope;
+   try{
+    const row=await api('tickets/'+id+'/',{organization:user.organization_id,signal:abort.signal});
+    if(current()&&row?.id===id)open('tickets',row);
+   }catch(e){if(current())setNotice('Карточка сейчас недоступна. Проверьте связь или доступ к заявке.');}
+   finally{if(referenceRequest.current===abort)referenceRequest.current=null;}
+   return;
+  }
+  const row=data.parts.find(v=>v.id===ref?.id);
   if(!row){setNotice('Карточка сейчас недоступна.');return;}
-  open(kind==='ticket'?'tickets':'parts',row);
+  open('parts',row);
  };
  const logoutNow=async()=>{try{
    let sub=null;
