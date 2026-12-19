@@ -29,7 +29,7 @@ import Commissioning from './Commissioning';
 import Notifications from './Notifications';
 import LiftDocuments from './LiftDocuments';
 import React,{useCallback,useEffect,useMemo,useRef,useState} from 'react';
-import {ArrowLeft,ArrowUp,House,LayoutDashboard,CalendarDays,Building2,Users,ClipboardList,Wrench,BookOpen,Package,MessageSquare,BarChart3,Bell,Settings,Menu,Search,Plus,RefreshCw,Download,Send,LogOut,ShieldCheck,Copy} from 'lucide-react';
+import {ArrowLeft,ArrowUp,LayoutDashboard,CalendarDays,Building2,Users,ClipboardList,Wrench,BookOpen,Package,MessageSquare,BarChart3,Bell,Settings,Menu,Search,Plus,RefreshCw,Download,Send,LogOut,ShieldCheck,Copy} from 'lucide-react';
 import {api,PREVIEW,diagnosticEvents,record,download,csv} from './api';
 import {previewRole} from './demo';
 import {Badge,Dialog,Editor,Field} from './components';
@@ -38,6 +38,7 @@ import TicketWorkflow from './TicketWorkflow';
 import DutyStatus from './DutyStatus';
 import ArchiveDialog from './ArchiveDialog';
 import Tasks from './Tasks';
+import HomeNavigationButton from './HomeNavigationButton';
 import ChatWorkspace from './PrivateChat';
 import useChatOutbox from './useChatOutbox';
 import WhatsNew from './WhatsNew';
@@ -399,7 +400,7 @@ export default function App(){
  </Sidebar>
  <div className={fullPageChat?'shell chat-shell':page==='home'?'shell home-shell':'shell'} inert={menu&&innerWidth<=860?true:undefined}>
  {!fullPageChat&&<header className={'topbar'+(swipeMenu?' topbar-swipe':'')}>
-  {page!==landing&&<button type="button" className="page-back-button topbar-home" onClick={goHome} aria-label="Домой" title="Домой"><House size={20} aria-hidden="true"/></button>}
+  {page!==landing&&<HomeNavigationButton onHome={goHome}/>}
   {page!=='home'&&<button type="button" className="page-back-button" onClick={pageBack} aria-label="Назад к предыдущему разделу"><ArrowLeft size={21}/><span>Назад</span></button>}
   {(!swipeMenu||page==='home')&&<button ref={menuButton} className="icon-button hamburger" aria-label="Открыть боковое меню" aria-expanded={menu} onClick={()=>setMenu(true)}><Menu size={23}/></button>}
   <span className="topbar-organization" title={user.organization}>{user.organization}</span>
@@ -421,12 +422,12 @@ export default function App(){
       initialCode={warehouseTarget?.scope===countScope?warehouseTarget.code:null} onInitialOpen={clearWarehouseTarget}
       onShareToChat={item=>discuss('warehouse',item)} requests={<PartsList user={user} data={data} embedded onCreate={()=>open('parts')} onOpen={part=>open('parts',part)} onRefresh={load} refreshing={loading}/>}/>
    : <PartsList key={countScope} user={user} data={data} onCreate={()=>open('parts')} onOpen={part=>open('parts',part)} onRefresh={load} refreshing={loading}/>)}
- {page==='chat'&&!user.commissioning_only&&<ChatWorkspace key={countScope} user={user} onBack={pageBack} openPrivate={id=>go('chat',id===false?'chat':'chat/private'+(id?'/'+id:''))} onOpenMenu={swipeMenu?undefined:()=>setMenu(true)} menuButton={menuButton} drafts={chatDrafts.current} outbox={outbox} onRead={countsChanged} data={data} initialMessage={notificationTarget?.type==='chat'?notificationTarget.id:null} onMessageOpened={()=>setNotificationTarget(null)} initialReference={chatQuote?.scope===countScope?chatQuote.reference:null} onReferenceChange={changeChatQuote} onOpenReference={openReference}/>}
+ {page==='chat'&&!user.commissioning_only&&<ChatWorkspace key={countScope} user={user} onBack={pageBack} openPrivate={id=>go('chat',id===false?'chat':'chat/private'+(id?'/'+id:''))} onHome={goHome} onOpenMenu={swipeMenu?undefined:()=>setMenu(true)} menuButton={menuButton} drafts={chatDrafts.current} outbox={outbox} onRead={countsChanged} data={data} initialMessage={notificationTarget?.type==='chat'?notificationTarget.id:null} onMessageOpened={()=>setNotificationTarget(null)} initialReference={chatQuote?.scope===countScope?chatQuote.reference:null} onReferenceChange={changeChatQuote} onOpenReference={openReference}/>}
  {page==='tasks'&&<Tasks data={data} user={user} initialTask={notificationTarget?.type==='task'?notificationTarget.id:null} onTaskOpened={()=>setNotificationTarget(null)} onChanged={load} createRequested={taskCreateRequested} onCreateHandled={()=>setTaskCreateRequested(false)}/>}
  {page==='technicians'&&user.mechanics_api===1&&<Mechanics key={user.organization_id} user={user} data={data} onAdd={()=>{go('settings');location.hash='settings/team/add';}} onEdit={t=>open('technicians',t)} onArchive={t=>open('archive-technicians',t)} onOpenLift={lift=>open('lift',lift)} onChanged={refreshAssignments}/>}
  {page==='technicians'&&user.mechanics_api!==1&&<><Heading kicker="КОМАНДА" title="Сотрудники" description="Команда организации и роли"><label><input type="checkbox" checked={showArchived} onChange={e=>setShowArchived(e.target.checked)}/>Показывать архив</label>{user.can_manage_access&&<button onClick={()=>{go('settings');location.hash='settings/team/add';}}><Plus size={17}/>Добавить сотрудника</button>}</Heading><StaffDirectory technicians={data.technicians.filter(t=>(showArchived||t.active)&&matches(t.full_name))} elevators={data.elevators} canManage={user.can_manage_access} onEdit={t=>open('technicians',t)} onArchive={t=>open('archive-technicians',t)}/></>}
  {page==='commissioning'&&user.can_commissioning&&<Commissioning key={user.organization_id} user={user} onOpenChat={user.notification_counts_api===1?()=>go('commissioning-chat'):null} chatCount={counts.commissioning_chat} initialProject={notificationTarget?.type==='commissioning'?notificationTarget.id:null} onProjectOpened={()=>setNotificationTarget(null)}/>}
- {page==='commissioning-chat'&&user.can_commissioning&&<ChatWorkspace key={'commissioning-'+countScope} user={user} commissioning openPrivate={id=>go('commissioning-chat',id===false?'commissioning-chat':'commissioning-chat/private'+(id?'/'+id:''))} onOpenMenu={swipeMenu?undefined:()=>setMenu(true)} menuButton={menuButton} drafts={chatDrafts.current} outbox={commissioningOutbox} onRead={countsChanged} onBack={pageBack} initialMessage={notificationTarget?.type==='commissioning_chat'?notificationTarget.id:null} onMessageOpened={()=>setNotificationTarget(null)}/>}
+ {page==='commissioning-chat'&&user.can_commissioning&&<ChatWorkspace key={'commissioning-'+countScope} user={user} commissioning openPrivate={id=>go('commissioning-chat',id===false?'commissioning-chat':'commissioning-chat/private'+(id?'/'+id:''))} onHome={goHome} onOpenMenu={swipeMenu?undefined:()=>setMenu(true)} menuButton={menuButton} drafts={chatDrafts.current} outbox={commissioningOutbox} onRead={countsChanged} onBack={pageBack} initialMessage={notificationTarget?.type==='commissioning_chat'?notificationTarget.id:null} onMessageOpened={()=>setNotificationTarget(null)}/>}
   {page==='notifications'&&<Notifications key={user.organization_id} user={user} onRead={countsChanged} onOpen={async(type,id)=>{
    if(type==='ticket'||type==='ticket_delivery'){
      go('tickets');setModal({type:'tickets',item:data.tickets.find(t=>t.id===id)||{id}});

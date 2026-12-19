@@ -1,6 +1,7 @@
 import {nextReceiptPage} from './liveRecovery.mjs';
 import React,{useCallback,useEffect,useLayoutEffect,useRef,useState,useSyncExternalStore} from 'react';
 import {ArrowLeft,Camera,ChevronRight,FileText,LockKeyhole,Paperclip,Plus,Search,Send,X} from 'lucide-react';
+import HomeNavigationButton from './HomeNavigationButton';
 import ChatMedia from './ChatMedia';
 import Avatar from './Avatar';
 import {Dialog} from './components';
@@ -32,7 +33,7 @@ function People({title,people,error,loading,close,onPick,userId,isGroup=false}){
  </Dialog>;
 }
 
-export default function ChatWorkspace({user,commissioning=false,onBack,openPrivate,onRead,...group}){
+export default function ChatWorkspace({user,commissioning=false,onBack,onHome,openPrivate,onRead,...group}){
  const enabled=user.private_chat_api===1;
  const route=commissioning?'commissioning/chat-private/':'chat-private/';
  const section=commissioning?'Пусконаладка':'Эксплуатация';
@@ -77,16 +78,16 @@ export default function ChatWorkspace({user,commissioning=false,onBack,openPriva
   finally{if(alive.current)setCreateBusy(false);}
  };
  const notifyRead=useCallback(()=>{refresh();onRead?.();},[refresh,onRead]);
- if(!match)return <><ChatMedia {...group} user={user} commissioning={commissioning} onBack={onBack} onRead={onRead}
+ if(!match)return <><ChatMedia {...group} user={user} commissioning={commissioning} onBack={onBack} onHome={onHome} onRead={onRead}
   onOpenPrivate={enabled?()=>openPrivate():null} onParticipants={enabled?()=>showPeople('group'):null} privateUnread={listing.unread} memberTotal={memberTotal}/>
   {modal==='group'&&<People isGroup title="Сотрудники с доступом" people={people} userId={user.id} loading={peopleLoading} error={peopleError} close={()=>setModal(null)}/>}</>;
  if(!enabled)return <section className="messenger" aria-label="Личный чат недоступен"><header className="messenger-header">
-  <button type="button" className="icon-button messenger-back" onClick={()=>openPrivate(false)} aria-label="В общий чат"><ArrowLeft/></button>
+  <button type="button" className="icon-button messenger-back" onClick={()=>openPrivate(false)} aria-label="В общий чат"><ArrowLeft/></button>{onHome&&<HomeNavigationButton compact onHome={onHome}/>}
   <div className="messenger-title"><h1>Личный чат недоступен</h1></div></header></section>;
- if(id)return <PrivateDialog key={id} request={request} id={id} user={user} section={section} onBack={()=>openPrivate()} onRead={notifyRead}/>;
+ if(id)return <PrivateDialog key={id} request={request} id={id} user={user} section={section} onBack={()=>openPrivate()} onHome={onHome} onRead={notifyRead}/>;
  return <section className="messenger" aria-label="Личные чаты">
   <header className="messenger-header">
-   <button type="button" className="icon-button messenger-back" onClick={()=>openPrivate(false)} aria-label="В общий чат"><ArrowLeft/></button>
+   <button type="button" className="icon-button messenger-back" onClick={()=>openPrivate(false)} aria-label="В общий чат"><ArrowLeft/></button>{onHome&&<HomeNavigationButton compact onHome={onHome}/>}
    <span className="messenger-avatar"><LockKeyhole size={21}/></span>
    <div className="messenger-title"><h1>Личные чаты</h1><small title={user.organization+' · '+section}>{user.organization} · {section}</small></div>
    <button className="messenger-private-launch" type="button" onClick={()=>showPeople('new')}><Plus size={19}/>Написать</button>
@@ -103,7 +104,7 @@ export default function ChatWorkspace({user,commissioning=false,onBack,openPriva
  </section>;
 }
 
-function PrivateDialog({request,id,user,section,onBack,onRead}){
+function PrivateDialog({request,id,user,section,onBack,onHome,onRead}){
  const endpoint=id+'/';
  const [dialog,setDialog]=useState(null),[people,setPeople]=useState([]),[showPeople,setShowPeople]=useState(false);
  const [rows,setRows]=useState([]),[before,setBefore]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
@@ -247,7 +248,7 @@ function PrivateDialog({request,id,user,section,onBack,onRead}){
  };
  const showing=query.trim()?found:rows;
  return <section className="messenger private-chat" aria-label="Личный диалог">
-  <header className="messenger-header"><button type="button" className="icon-button messenger-back" aria-label="К личным чатам" onClick={onBack}><ArrowLeft/></button>
+  <header className="messenger-header"><button type="button" className="icon-button messenger-back" aria-label="К личным чатам" onClick={onBack}><ArrowLeft/></button>{onHome&&<HomeNavigationButton compact disabled={busy} onHome={()=>{if((!text.trim()&&!files.length)||window.confirm('Несохранённое сообщение будет потеряно. Перейти домой?'))onHome();}}/>}
    {dialog?<Avatar className="messenger-avatar" name={dialog.participant.name} url={dialog.participant.avatar_url}/>:<span className="messenger-avatar"><LockKeyhole size={22}/></span>}
    <div className="messenger-title"><h1 title={dialog?.participant.name}>{dialog?.participant.name||'Личный диалог'}</h1>
     {dialog&&<button type="button" className="messenger-subtitle" title={user.organization+' · '+section} aria-label="Участники личного диалога" onClick={()=>setShowPeople(true)}><span>Личный · {user.organization} · {section} · 2 уч.</span><ChevronRight size={13}/></button>}
