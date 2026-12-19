@@ -71,6 +71,6 @@ export default function TicketCreate({item={},data,user,onClose,onSaved}){
     })}</ul>}
   </fieldset>
   {error&&<p className="error" role="alert">{error}</p>}{stage&&<p role="status">{stage}</p>}
-  <footer className="ticket-create-footer">{selected.length>1&&<p className="ticket-lift-summary">Одна заявка · {formatLiftCount(selected.length)}</p>}<small>* Обязательные поля</small><button type="button" disabled={busy} onClick={()=>backNavigation.back()}>{created.current?'Закрыть':'Отмена'}</button><button className="primary" disabled={busy||(!user.can_create_ticket&&!created.current)}>{busy?'Сохранение…':created.current?(files.some(file=>!uploads.current.get(file)?.done)?'Загрузить оставшиеся файлы':'Готово'):locked?'Повторить сохранение':'Создать заявку'}</button></footer>
+  <footer className="ticket-create-footer">{selected.length>1&&<p className="ticket-lift-summary">Одна заявка · {formatLiftCount(selected.length)}</p>}<small>* Обязательные поля</small><button type="button" disabled={busy} onClick={()=>backNavigation.back()}>{created.current?'Закрыть':'Отмена'}</button><button className="primary" disabled={busy||(!user.can_create_ticket&&!created.current)}>{busy?'Сохранение…':created.current?(files.some(file=>!uploads.current.get(file)?.done)?'Повторить сохранение':'Готово'):locked?'Повторить сохранение':'Создать заявку'}</button></footer>
  </form></Dialog></div>;
 }
