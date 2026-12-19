@@ -10,7 +10,9 @@ function ticketURL(data){
 }
 function safeURL(raw){
  if(typeof raw!=='string'||!raw.startsWith('/?organization='))return false;
- try{const u=new URL(raw,self.location.origin);return u.origin===self.location.origin&&/^[1-9][0-9]*$/.test(u.searchParams.get('organization')||'')&&[...u.searchParams].every(([key,value])=>['organization','ticket','task'].includes(key)&&/^[1-9][0-9]*$/.test(value))&&/^#(?:tickets|tasks|notifications|parts|chat|commissioning-chat|commissioning\/project\/[1-9][0-9]*|vacations\/request\/[1-9][0-9]*|duty)$/.test(u.hash);}catch{return false;}
+ try{const u=new URL(raw,self.location.origin);
+  if(/^#(?:chat|commissioning-chat)\/private\/[1-9][0-9]*$/.test(u.hash))return u.origin===self.location.origin&&u.pathname==='/'&&[...u.searchParams].length===1&&/^[1-9][0-9]*$/.test(u.searchParams.get('organization')||'');
+  return u.origin===self.location.origin&&/^[1-9][0-9]*$/.test(u.searchParams.get('organization')||'')&&[...u.searchParams].every(([key,value])=>['organization','ticket','task'].includes(key)&&/^[1-9][0-9]*$/.test(value))&&/^#(?:tickets|tasks|notifications|parts|chat|commissioning-chat|commissioning\/project\/[1-9][0-9]*|vacations\/request\/[1-9][0-9]*|duty)$/.test(u.hash);}catch{return false;}
 }
 function cursor(key,value){return new Promise(resolve=>{
  const fallback=()=>{if(value!==undefined)memoryCursors.set(key,Math.max(memoryCursors.get(key)||0,value));resolve(memoryCursors.get(key)||0);};
@@ -33,7 +35,7 @@ function notificationActions(url,commands){
  const route=new URL(url,self.location.origin);
  const labels={'#chat':'Открыть чат','#commissioning-chat':'Открыть чат','#tickets':'Открыть заявку','#tasks':'К заданию','#duty':'К графику','#parts':'К запчастям'};
  const actions=commands.map(command=>({action:command.name,title:command.label}));
- if(actions.length<2)actions.push({action:'open',title:labels[route.hash]||'Открыть'});
+ if(actions.length<2)actions.push({action:'open',title:/^#(?:chat|commissioning-chat)\/private\//.test(route.hash)?'Открыть чат':labels[route.hash]||'Открыть'});
  return actions;
 }
 function queueDisplay(tag,show){
@@ -46,6 +48,10 @@ function display(tag,id,data,title,body,url,critical,{commands=[],confirm=true,f
  return queueDisplay(tag,async()=>{
   const shown=await cursor(tag);
   if(shown>=id){if(shown===id)await receipt(data);return;}
+  // A newer temporary preview has no receipt cursor; check the visible OS item too.
+  // Use strict greater-than so a retry can enrich the same notification.
+  const visible=await self.registration.getNotifications({tag}).catch(()=>[]);
+  if(visible.some(item=>Number(item.data?.event_id)>id))return;
   const active=await foreground(Number(data.organization_id));
   await self.registration.showNotification(title.slice(0,120),{body:fullBody?body:body.slice(0,1000),actions:notificationActions(url,commands),icon:PUSH_ICON,tag,silent:active,renotify:critical,requireInteraction:critical,...(active?{}:{vibrate:critical?[600,120,600,120,600]:[250,100,250]}),data:{url,event_id:id,commands}});
   // Leave temporary previews unconfirmed so the delivery worker can retry them.

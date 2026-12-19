@@ -253,3 +253,26 @@ test('ticket notifications carry a self-contained PNG icon',async()=>{
  assert.equal(icon.split(',')[0],'data:image/png;base64');
  assert.equal(Buffer.from(icon.split(',')[1],'base64').subarray(0,8).toString('hex'),'89504e470d0a1a0a');
 });
+
+test('older event cannot replace a visible temporarily generic alarm',async()=>{
+ const p=pushWorker(async()=>new Response('{}',{status:403}));
+ await p.push({...pushData,event_id:14,kind:'escalated',priority:'ENTRAPMENT'});
+ await p.push(pushData);
+ assert.equal(p.shown.length,1);
+ assert.equal(p.shown[0].data.event_id,14);
+ assert.equal(p.shown[0].requireInteraction,true);
+ assert.equal(p.receipts.length,0);
+});
+test('private chat pushes display and route narrowly to both types of dialogue',async()=>{
+ const valid=['#chat/private/111','#commissioning-chat/private/111'];
+ for(const [suffix,accepted] of [...valid.map(x=>[x,true]),['#chat/private/0',false],['#chat/private/111/archive',false]]) {
+  const url='/?organization=1'+suffix;
+  const p=pushWorker(async()=>Response.json({id:28,title:'Новое сообщение',body:'Текст',url}));
+  await p.push({organization_id:1,target:'inbox',event_id:28,inbox_id:28,receipt_token:'fake'});
+  assert.equal(p.shown.length,Number(accepted));
+  if(!accepted)continue;
+  const notice=p.shown[0];assert.equal(notice.actions[0].title,'Открыть чат');
+  let done;p.handlers.notificationclick({notification:{...notice,close:()=>{}},action:'open',waitUntil:x=>done=x});await done;
+  assert.deepEqual(p.opened,[url]);
+ }
+});
