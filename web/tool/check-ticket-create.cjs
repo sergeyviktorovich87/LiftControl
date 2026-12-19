@@ -88,7 +88,11 @@ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42
   const unresolved=commands.at(-1), beforeReopen=tickets.length;
   assert.equal(unresolved.body.priority,'ENTRAPMENT');
   assert.equal(beforeReopen,2,'first accepted send reached the synthetic server');
+  const discardPrompt=new Promise(resolve=>{
+   page.once('dialog',async dialog=>{try{assert.match(dialog.message(),/несохранённые изменения/);await dialog.accept();resolve();}catch(e){await dialog.dismiss();throw e;}});
+  });
   await form.getByRole('button',{name:'Отмена',exact:true}).click();
+  await discardPrompt;
   await form.waitFor({state:'hidden'});
   await prepareSyntheticEntrapment();
   await form.getByRole('button',{name:'Создать заявку',exact:true}).click();
