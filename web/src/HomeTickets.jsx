@@ -32,7 +32,7 @@ function DailyHome({user,data,onOpen,onCreate,onAll,onLift}){
    const value=await api('home/feed/?'+params,{signal});
    if(current()){setFeed(old=>shareSnapshot(old,{...value,requestKey,criteria:{view,filter,mine}}));setError('');}
   }catch(e){
-   if(current()){setError(e.message);record('error','home/feed',e.status||'network');}
+   if(current()){if([401,403].includes(e.status))setFeed(null);setError(e.message);record('error','home/feed',e.status||'network');}
   }finally{if(current())setBusy(false);}
  };
  const loadCondition=async signal=>{
@@ -41,7 +41,7 @@ function DailyHome({user,data,onOpen,onCreate,onAll,onLift}){
   try{
    const value=await api('home/condition/',{signal});
    if(current()){setCondition(old=>shareSnapshot(old,value));setConditionError('');}
-  }catch{if(current())setConditionError('Не удалось обновить состояние лифтов.');}
+  }catch(e){if(current()){if([401,403].includes(e.status))setCondition(null);setConditionError('Не удалось обновить состояние лифтов.');}}
  };
  useEffect(()=>{const abort=new AbortController();loadCondition(abort.signal);return()=>abort.abort();},[scope]);
  useEffect(()=>{const abort=new AbortController();load(abort.signal);return()=>abort.abort();},[requestKey]);
