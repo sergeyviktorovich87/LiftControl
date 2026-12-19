@@ -259,7 +259,12 @@ export default function App(){
   }
   setPage(p);setMenu(false);setSearch('');setModal(null);window.scrollTo({top:0});};
  const landing=user?.commissioning_only?'commissioning':'home';
- const goHome=()=>{if(backNavigation.hasLayers()){backNavigation.back();return;}go(landing);};
+ const goHome=()=>{
+  if(backNavigation.hasLayers()){backNavigation.back();return;}
+  const url=new URL(location.href);
+  if(url.searchParams.has('ticket')){url.searchParams.delete('ticket');history.replaceState(history.state,'',url);}
+  go(landing);
+ };
  const pageBack=()=>{
   if(backNavigation.back())return;
   if(history.state?.lcPage||history.state?.commissioning||history.state?.mechanicsAssign)history.back();
