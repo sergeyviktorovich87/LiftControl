@@ -55,13 +55,16 @@ function TicketDetail({item,data,user,onClose,onSaved,onOpenLift,onDiscuss}){
  },[request,item.id]);
  const refresh=useCallback(async signal=>{
   const id=++sequence.current;
-  let row,log;
-  try {
-   [row,log]=await Promise.all([request(`tickets/${item.id}/`,{signal}),request(`tickets/${item.id}/history/`,{signal})]);
-  }catch(error){
-   if(mounted.current&&!signal?.aborted&&id===sequence.current&&[401,403].includes(error.status))onDenied.current();
+  let denied=false;
+  // Observe each endpoint independently: an earlier transient error must
+  // not hide access denial, and denial must not wait on a stalled sibling.
+  const check=path=>request(path,{signal}).catch(error=>{
+   if(!denied&&mounted.current&&!signal?.aborted&&id===sequence.current&&[401,403].includes(error.status)){
+    denied=true;onDenied.current();
+   }
    throw error;
-  }
+  });
+  const [row,log]=await Promise.all([check(`tickets/${item.id}/`),check(`tickets/${item.id}/history/`)]);
   if(!mounted.current||signal?.aborted||id!==sequence.current)return;
   setTicket(old=>shareSnapshot(old,row));setHistory(old=>shareSnapshot(old,{events:log.events||[],comments:log.comments||[]}));
   if(user.message_receipts_api){request('notifications/receipts/',{method:'POST',signal,body:{target:'ticket',ids:[item.id]}}).catch(()=>{});if(log.comments?.length)request('notifications/receipts/',{method:'POST',signal,body:{target:'ticket_comment',ids:log.comments.slice(-200).map(c=>c.id)}}).catch(()=>{});}
