@@ -42,6 +42,8 @@ def allowed(item,now):
     if item.target_type in ('private_chat','commissioning_private_chat'):
         from .notification_preferences import allows
         return allows(item.user_id,item.organization_id,'updates',personal=True,now=now)
+    if is_delivery_alarm(item):
+        return inbox_push_allowed(item, now)
     if item.target_type=='ticket_delivery':
         from .models import TicketEvent
         from .notification_preferences import allows

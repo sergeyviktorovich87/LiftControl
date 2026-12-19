@@ -42,7 +42,7 @@ def track_dispatch(event, recipients):
     pending = responsible_users - {event.actor_id} if responsible_users else {None}
     # A sole actor gets no self-push, but an active entrapment still needs
     # an explicit acknowledgment or a timeout for dispatch control.
-    if not pending and ticket.priority == Ticket.Priority.ENTRAPMENT:
+    if not pending and event.action != 'created' and ticket.priority == Ticket.Priority.ENTRAPMENT:
         pending = {None}
     TicketDeliveryReceipt.objects.bulk_create([
         TicketDeliveryReceipt(ticket=ticket, event=event, recipient_id=user_id,
