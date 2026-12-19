@@ -299,3 +299,24 @@ for(const unavailable of [401,503])test(`urgent inbox push keeps urgency and wai
  // Transport receipt can be re-posted if the prior attempt did not reach the server.
  assert.equal(p.receipts.length,2);
 });
+
+for(const unavailable of [401,503])test(`personal task falls back without acknowledging delivery after HTTP ${unavailable}`,async()=>{
+ let status=unavailable;
+ const p=pushWorker(async()=>new Response(JSON.stringify(status===200?{status:'NEW',title:'Проверить акт',can_accept:true,updated_at:'stamp'}:{}),{status}));
+ const data={...pushData,target:'task',task_id:9,recipient_id:6};
+ await p.push(data);
+ assert.equal(p.shown.length,1);
+ assert.equal(p.shown[0].title,'Рабочая панель');
+ assert.doesNotMatch(p.shown[0].body,/Закрытое описание/);
+ assert.equal(p.shown[0].actions[0].title,'К заданию');
+ assert.equal(p.receipts.length,0);
+ status=200;
+ await p.push(data);
+ assert.equal(p.shown.length,2);
+ assert.equal(p.shown[1].tag,p.shown[0].tag);
+ assert.match(p.shown[1].body,/Проверить акт/);
+ assert.equal(p.shown[1].actions[0].title,'Принять задание');
+ assert.equal(p.receipts.length,1);
+ await p.push(data);
+ assert.equal(p.shown.length,2);
+});
