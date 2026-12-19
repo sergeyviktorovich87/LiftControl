@@ -276,3 +276,26 @@ test('private chat pushes display and route narrowly to both types of dialogue',
   assert.deepEqual(p.opened,[url]);
  }
 });
+
+for(const unavailable of [401,503])test(`urgent inbox push keeps urgency and waits for details after HTTP ${unavailable}`,async()=>{
+ let status=unavailable;
+ const p=pushWorker(async()=>new Response(JSON.stringify(status===200?{id:28,read:false,title:'Срочно',body:'Детали с защищённого API',url:'/?organization=1&ticket=4#tickets',urgent:true}:{}),{status}));
+ const data={target:'inbox',organization_id:1,event_id:28,inbox_id:28,urgent:true,receipt_token:'signed'};
+ await p.push(data);
+ assert.equal(p.shown.length,1);
+ assert.equal(p.shown[0].requireInteraction,true);
+ assert.equal(p.shown[0].title,'Рабочая панель');
+ assert.equal(p.shown[0].data.url,'/?organization=1#notifications');
+ assert.equal(p.receipts.length,0);
+ status=200;
+ await p.push(data);
+ assert.equal(p.shown.length,2);
+ assert.equal(p.shown[1].tag,p.shown[0].tag,'replace the generic preview');
+ assert.equal(p.shown[1].data.url,'/?organization=1&ticket=4#tickets');
+ assert.match(p.shown[1].body,/Детали с защищённого API/);
+ assert.equal(p.receipts.length,1);
+ await p.push(data);
+ assert.equal(p.shown.length,2,'no redisplay after successful authenticated notification');
+ // Transport receipt can be re-posted if the prior attempt did not reach the server.
+ assert.equal(p.receipts.length,2);
+});

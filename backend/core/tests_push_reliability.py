@@ -237,6 +237,29 @@ class PushReliabilityTests(TestCase):
         self.assertFalse(with_category(NotificationInbox.objects.filter(pk=ordinary.pk)).get().important)
         self.assertEqual(response.status_code, 200, response.data)
         self.assertTrue(response.data['urgent'])
+        from .planning_push import deliver
+        sub = PushSubscription.objects.create(
+            organization=self.company, user=dispatcher,
+            endpoint='https://fcm.googleapis.com/fcm/send/dispatcher-fixture',
+            p256dh='test-key', auth='test-auth',
+        )
+        delivery = PlanningPushDelivery.objects.create(notification=row, subscription=sub)
+        with patch('core.planning_push.send', return_value='SENT') as send:
+            self.assertEqual(deliver(delivery, self.config), 'SENT')
+        payload = send.call_args.args[1]
+        self.assertIs(payload['urgent'], True)
+        self.assertEqual(set(payload), {'target', 'organization_id', 'inbox_id', 'event_id', 'urgent', 'receipt_token'})
+        self.client.force_authenticate(None)
+        first = self.client.post('/api/push/received/', {'token': payload['receipt_token']}, format='json')
+        self.assertEqual(first.status_code, 200)
+        row.refresh_from_db()
+        delivered_at = row.delivered_at
+        self.assertIsNotNone(delivered_at)
+        retry = self.client.post('/api/push/received/', {'token': payload['receipt_token']}, format='json')
+        self.assertEqual(retry.status_code, 200)
+        row.refresh_from_db()
+        self.assertEqual(row.delivered_at, delivered_at)
+        self.client.force_authenticate(dispatcher)
         add_event(ticket, self.admin, 'reassigned')
         self.assertFalse(inbox_push_allowed(row, now), 'never send the old dispatch warning')
         self.assertEqual(self.client.get(content_url).status_code, 404)

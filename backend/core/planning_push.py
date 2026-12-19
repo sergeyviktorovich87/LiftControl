@@ -75,12 +75,16 @@ def inbox_content(request,pk):
         raise Http404
     return Response({'id':item.pk,'title':item.title,'body':inbox_text(item),'organization_name':item.organization.name,'url':target(item),'read':bool(item.read_at),'urgent':handover_alarm or is_delivery_alarm(item)},headers={'Cache-Control':'private, no-store'})
 
+def delivery_urgent(item):
+    return (item.event_type == 'ticket' and item.kind == 'duty_handover_blocked' and item.is_entrapment) or is_delivery_alarm(item)
+
+
 def deliver(row,config):
     item=row.notification;sub=row.subscription;user=sub.user;user._organization_id=item.organization_id;now=timezone.now()
     if (not user.is_active or sub.user_id!=item.user_id or not valid_endpoint(sub.endpoint) or item.created_at<now-timedelta(hours=24) or not _visible_inbox(user,item.organization).filter(pk=item.pk,read_at__isnull=True).exists() or not allowed(item,now)):
         return 'DISABLED'
     from .webpush_health import receipt_token
-    payload={'target':'planning' if item.target_type in ('vacation','duty') else 'inbox','organization_id':item.organization_id,'inbox_id':item.pk,'event_id':item.pk,'title':item.title,'body':inbox_text(item),'receipt_token':receipt_token('inbox',row)}
+    payload={'target':'planning' if item.target_type in ('vacation','duty') else 'inbox','organization_id':item.organization_id,'inbox_id':item.pk,'event_id':item.pk,'urgent':delivery_urgent(item),'receipt_token':receipt_token('inbox',row)}
     return send(sub,payload,config,ttl=86400-(now-item.created_at).total_seconds(),urgent=item.is_entrapment)
 
 def process_batch(limit=20, *, parallel=False):
