@@ -43,5 +43,7 @@ jobs:
           python "$previous/backend/manage.py" check
           python backend/manage.py migrate --noinput
           python backend/manage.py test core.tests_presence -v 2
+          python backend/manage.py shell -c "from django.contrib.auth import get_user_model; from django.utils import timezone; from core.models import MemberPresence,Membership,Organization; org=Organization.objects.create(name='Presence schema check'); user=get_user_model().objects.create_user('presence-rollback-fixture'); member=Membership.objects.create(user=user,organization=org,role='DISPATCHER'); MemberPresence.objects.create(member=member,last_seen=timezone.now())"
           python "$previous/backend/manage.py" check
-          python "$previous/backend/manage.py" shell -c "from django.test import Client; from core.models import Membership; assert Client().get('/api/health/').json()['version']=='0.13.119'; assert Membership.objects.exists() or Membership.objects.count()==0"
+          python "$previous/backend/manage.py" shell -c "from django.test import Client; from core.models import Membership; assert Client().get('/api/health/').json()['version']=='0.13.119'; member=Membership.objects.get(user__username='presence-rollback-fixture'); assert member.role=='DISPATCHER'; member.can_commissioning=True; member.save(update_fields=['can_commissioning'])"
+          python backend/manage.py shell -c "from core.models import MemberPresence; row=MemberPresence.objects.get(member__user__username='presence-rollback-fixture'); assert row.last_seen and row.member.can_commissioning; print('PASS .119 code on forward schema preserves existing presence')"
