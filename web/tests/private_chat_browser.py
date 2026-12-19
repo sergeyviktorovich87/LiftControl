@@ -216,7 +216,10 @@ def exercise_presence(browser, base, company, accounts):
         watcher=a.new_page(); colleague=b.new_page()
         for client in (watcher,colleague):
             client.add_init_script("""window.__presenceHidden=false;
-                Object.defineProperty(document,'visibilityState',{get:()=>window.__presenceHidden?'hidden':'visible'});""")
+                Object.defineProperty(document,'visibilityState',{get:()=>window.__presenceHidden?'hidden':'visible'});
+                window.__presenceClockOffset=0;
+                const actualPerformanceNow=performance.now.bind(performance);
+                Object.defineProperty(performance,'now',{value:()=>actualPerformanceNow()+window.__presenceClockOffset});""")
         def pulse(response):
             return response.url.endswith('/api/presence/') and response.request.method=='POST'
         with colleague.expect_response(pulse) as first:
@@ -229,6 +232,12 @@ def exercise_presence(browser, base, company, accounts):
         people=watcher.get_by_role('dialog',name='Сотрудники с доступом')
         label=people.get_by_text('Тестовый диспетчер с очень длинным именем').locator('..').locator('.presence-mark')
         expect(label).to_have_text('● В сети')
+        local_requests=[]
+        watcher.on('request',lambda r: local_requests.append(r.url) if r.url.endswith('/api/presence/') else None)
+        watcher.evaluate("window.__presenceClockOffset=125000")
+        expect(label).to_have_text('Был 2 мин назад',timeout=12000)
+        assert not local_requests,local_requests
+        watcher.evaluate("window.__presenceClockOffset=0")
         received=[]
         colleague.on('request',lambda r: received.append(r.url) if r.url.endswith('/api/presence/') else None)
         colleague.evaluate("""window.__presenceHidden=true;
