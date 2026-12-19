@@ -156,3 +156,10 @@ urlpatterns += [
     path("warehouse/items/<uuid:code>/label.pdf", warehouse.print_label),
     path("warehouse/items/<uuid:code>/operations/", warehouse.operate),
 ]
+
+from . import product_feedback
+urlpatterns += [
+    path('feedback/', product_feedback.collection),
+    path('feedback/<uuid:feedback_id>/', product_feedback.detail),
+    path('feedback/<uuid:feedback_id>/photo/', product_feedback.photo, name='product-feedback-photo'),
+]
