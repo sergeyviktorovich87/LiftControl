@@ -170,7 +170,8 @@ def installed_migrations():
                           capture_output=True).stdout)
 
 
-def update(allow_migrations=False, retry=False, check_only=False, expected_target=None):
+def update(allow_migrations=False, retry=False, check_only=False, expected_target=None,
+           migration_challenge=None, required_candidate=None):
     installed = health()
     print('INSTALLED', installed, flush=True)
     with tempfile.TemporaryDirectory(prefix='download-', dir=STATE) as temp:
@@ -212,7 +213,14 @@ def update(allow_migrations=False, retry=False, check_only=False, expected_targe
         candidate = migration_map(package / 'payload/core/migrations')
         if not candidate:
             raise ValueError('MIGRATIONS_MISSING')
-        if not allow_migrations and candidate != installed_migrations():
+        installed_map = installed_migrations()
+        identity = {'target':target, 'commit':commit, 'digest':digest, 'installed':installed,
+                    'installed_migrations':hashlib.sha256(json.dumps(installed_map,sort_keys=True).encode()).hexdigest()}
+        if required_candidate is not None and (identity != required_candidate or candidate == installed_map):
+            return ('changed', target)
+        if not allow_migrations and required_candidate is None and candidate != installed_map:
+            if migration_challenge is not None:
+                migration_challenge(identity)
             print('REQUIRES_MANUAL_MIGRATION_APPROVAL', target,
                   'run updater --allow-migrations after reviewing release', flush=True)
             return ('migration_approval', target)
