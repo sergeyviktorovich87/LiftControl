@@ -101,6 +101,17 @@ class WarehouseTests(Fixtures, TestCase):
         self.assertEqual(self.request(self.first,'patch',self.url,{'name':'Другое'}).status_code,403)
         self.assertEqual(self.request(self.owner,'post','/api/warehouse/',{'name':'Дубль','article':'kn-1'}).status_code,400)
 
+    def test_forward_schema_accepts_legacy_membership_insert_without_permission_column(self):
+        # Emulate old code writing after an app rollback (no reverse migration).
+        from django.db import connection
+        user = get_user_model().objects.create_user('legacy-membership')
+        table = connection.ops.quote_name(Membership._meta.db_table)
+        with connection.cursor() as cursor:
+            cursor.execute(f'INSERT INTO {table} (user_id, organization_id, role, active, can_commissioning) '
+                           'VALUES (%s, %s, %s, %s, %s)',
+                           [user.pk,self.org.pk,Membership.Role.DISPATCHER,True,False])
+        self.assertFalse(Membership.objects.get(user=user,organization=self.org).can_warehouse_receive)
+
     def test_receipt_authority_never_falls_back_to_another_organization(self):
         from .warehouse import can_receive
         # The same mechanic has a warehouse right only in the second company.
