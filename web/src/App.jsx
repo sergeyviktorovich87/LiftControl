@@ -40,6 +40,7 @@ import Tasks from './Tasks';
 import ChatWorkspace from './PrivateChat';
 import useChatOutbox from './useChatOutbox';
 import WhatsNew from './WhatsNew';
+import {shouldRetryTicketOpen} from './liveRecovery.mjs';
 const navGroups=[
  [
   ['home','Главная',LayoutDashboard],
@@ -207,21 +208,36 @@ export default function App(){
      document.removeEventListener('visibilitychange',updateDuty);
    };
  },[user?.id,user?.organization_id,user?.commissioning_only,user?.duty_shift?.end,user?.next_duty_shift?.start]);
- const openedTicket=useRef(null);
+ const openedTicket=useRef(null),initialPushPage=useRef(page);
  useEffect(()=>{
    const query=new URLSearchParams(location.search),id=query.get('ticket');
-   if(!/^[1-9][0-9]*$/.test(id||'')||loading||!user||String(user.organization_id)!==query.get('organization'))return;
+   if(!/^[1-9][0-9]*$/.test(id||'')||loading||!user||String(user.organization_id)!==query.get('organization')||page!==initialPushPage.current||modal||menu)return;
    const key=user.organization_id+':'+id;
    if(openedTicket.current===key)return;
-   const show=ticket=>{openedTicket.current=key;setPage('tickets');setModal({type:'tickets',item:ticket});};
+   const hash=location.hash;
+   const abort=new AbortController();
+   const stillHere=()=>!abort.signal.aborted&&location.hash===hash&&new URLSearchParams(location.search).get('ticket')===id;
+   const show=ticket=>{if(stillHere()){openedTicket.current=key;setPage('tickets');setModal({type:'tickets',item:ticket});}};
    const cached=data.tickets.find(t=>String(t.id)===id);
    if(cached){show(cached);return;}
-   const abort=new AbortController();
-   api('tickets/'+id+'/',{organization:user.organization_id,signal:abort.signal})
-    .then(row=>{if(!abort.signal.aborted)show(row);})
-    .catch(e=>{if(!abort.signal.aborted){openedTicket.current=key;setNotice(e.message||'Заявка сейчас недоступна.');}});
-   return()=>abort.abort();
- },[data.tickets,loading,user?.organization_id]);
+   let busy=false,attempts=0,timer;
+   const tryOpen=async()=>{
+    if(!stillHere()||busy||openedTicket.current===key)return;
+    clearTimeout(timer);
+    busy=true;
+    try{show(await api('tickets/'+id+'/',{organization:user.organization_id,signal:abort.signal}));}
+    catch(e){
+     if(!stillHere())return;
+     if(!shouldRetryTicketOpen(e)){openedTicket.current=key;setNotice(e.message||'Заявка сейчас недоступна.');}
+     else if(++attempts<4)timer=setTimeout(tryOpen,1000*2**(attempts-1));
+     else setNotice('Не удалось открыть заявку из уведомления. Проверьте связь и обновите страницу.');
+    }finally{busy=false;}
+   };
+   const online=()=>{attempts=0;tryOpen();};
+   window.addEventListener('online',online);
+   tryOpen();
+   return()=>{abort.abort();clearTimeout(timer);window.removeEventListener('online',online);};
+ },[data.tickets,loading,user?.organization_id,page,modal,menu]);
  useEffect(()=>{
    const url=new URL(location.href),result=url.searchParams.get('pushResult');
    if(!result)return;
