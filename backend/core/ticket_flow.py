@@ -231,9 +231,16 @@ def entrapment_acknowledged(ticket):
 
 
 def can_acknowledge_entrapment(user, ticket):
-    return (ticket.priority == Ticket.Priority.ENTRAPMENT
-            and ticket.status not in (Ticket.Status.DONE, Ticket.Status.CANCELED)
-            and is_on_duty(user))
+    if (ticket.priority != Ticket.Priority.ENTRAPMENT
+            or ticket.status in (Ticket.Status.DONE, Ticket.Status.CANCELED)
+            or role(user) != 'MECHANIC'):
+        return False
+    if ticket.assigned_to_id:
+        from .ticket_delivery import DISPATCH
+        latest = ticket.events.filter(action__in=DISPATCH).order_by('-pk').values_list('action', flat=True).first()
+        if latest == 'reassigned':
+            return technician_id(user) == ticket.assigned_to_id
+    return is_on_duty(user)
 
 
 @transaction.atomic
@@ -241,7 +248,7 @@ def acknowledge_entrapment(user, ticket_id, *, push_context=None):
     ticket = Ticket.objects.select_for_update().get(pk=ticket_id, organization=org(user))
     check_push_context(user, ticket, push_context)
     if not can_acknowledge_entrapment(user, ticket):
-        raise PermissionDenied('Активное застревание подтверждает текущий дежурный.')
+        raise PermissionDenied('Активное застревание подтверждает назначенный механик или дежурный, если вызов не переназначен.')
     if not entrapment_acknowledged(ticket):
         add_event(ticket, user, 'entrapment_acknowledged', before=ticket.status, after=ticket.status)
     return ticket

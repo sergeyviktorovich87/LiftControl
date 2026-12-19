@@ -28,7 +28,7 @@ import Commissioning from './Commissioning';
 import Notifications from './Notifications';
 import LiftDocuments from './LiftDocuments';
 import React,{useCallback,useEffect,useMemo,useRef,useState} from 'react';
-import {ArrowLeft,ArrowUp,LayoutDashboard,CalendarDays,Building2,Users,ClipboardList,Wrench,BookOpen,Package,MessageSquare,BarChart3,Bell,Settings,Menu,Search,Plus,RefreshCw,Download,Send,LogOut,ShieldCheck,Copy} from 'lucide-react';
+import {ArrowLeft,ArrowUp,House,LayoutDashboard,CalendarDays,Building2,Users,ClipboardList,Wrench,BookOpen,Package,MessageSquare,BarChart3,Bell,Settings,Menu,Search,Plus,RefreshCw,Download,Send,LogOut,ShieldCheck,Copy} from 'lucide-react';
 import {api,PREVIEW,diagnosticEvents,record,download,csv} from './api';
 import {previewRole} from './demo';
 import {Badge,Dialog,Editor,Field} from './components';
@@ -208,7 +208,8 @@ export default function App(){
      document.removeEventListener('visibilitychange',updateDuty);
    };
  },[user?.id,user?.organization_id,user?.commissioning_only,user?.duty_shift?.end,user?.next_duty_shift?.start]);
- const openedTicket=useRef(null),initialPushPage=useRef(page);
+ const openedTicket=useRef(null),initialPushPage=useRef(page),latestTickets=useRef(data.tickets);
+ latestTickets.current=data.tickets;
  useEffect(()=>{
    const query=new URLSearchParams(location.search),id=query.get('ticket');
    if(!/^[1-9][0-9]*$/.test(id||'')||loading||!user||String(user.organization_id)!==query.get('organization')||page!==initialPushPage.current||modal||menu)return;
@@ -224,7 +225,7 @@ export default function App(){
     openedTicket.current=key;
    };
    const show=ticket=>{if(stillHere()){consume();setPage('tickets');setModal({type:'tickets',item:ticket});}};
-   const cached=data.tickets.find(t=>String(t.id)===id);
+   const cached=latestTickets.current.find(t=>String(t.id)===id);
    if(cached){show(cached);return;}
    let busy=false,attempts=0,timer;
    const tryOpen=async()=>{
@@ -243,7 +244,7 @@ export default function App(){
    window.addEventListener('online',online);
    tryOpen();
    return()=>{abort.abort();clearTimeout(timer);window.removeEventListener('online',online);};
- },[data.tickets,loading,user?.organization_id,page,modal,menu]);
+ },[loading,user?.organization_id,page,modal,menu]);
  useEffect(()=>{
    const url=new URL(location.href),result=url.searchParams.get('pushResult');
    if(!result)return;
@@ -257,6 +258,8 @@ export default function App(){
     if(target!==p||leavingPrivate)window.dispatchEvent(new HashChangeEvent('hashchange'));
   }
   setPage(p);setMenu(false);setSearch('');setModal(null);window.scrollTo({top:0});};
+ const landing=user?.commissioning_only?'commissioning':'home';
+ const goHome=()=>{if(backNavigation.hasLayers()){backNavigation.back();return;}go(landing);};
  const pageBack=()=>{
   if(backNavigation.back())return;
   if(history.state?.lcPage||history.state?.commissioning||history.state?.mechanicsAssign)history.back();
@@ -314,6 +317,7 @@ export default function App(){
  </Sidebar>
  <div className={fullPageChat?'shell chat-shell':page==='home'?'shell home-shell':'shell'} inert={menu&&innerWidth<=860?true:undefined}>
  {!fullPageChat&&<header className={'topbar'+(swipeMenu?' topbar-swipe':'')}>
+  {page!==landing&&<button type="button" className="page-back-button topbar-home" onClick={goHome} aria-label="Домой" title="Домой"><House size={20} aria-hidden="true"/></button>}
   {page!=='home'&&<button type="button" className="page-back-button" onClick={pageBack} aria-label="Назад к предыдущему разделу"><ArrowLeft size={21}/><span>Назад</span></button>}
   {(!swipeMenu||page==='home')&&<button ref={menuButton} className="icon-button hamburger" aria-label="Открыть боковое меню" aria-expanded={menu} onClick={()=>setMenu(true)}><Menu size={23}/></button>}
   <span className="topbar-organization" title={user.organization}>{user.organization}</span>
