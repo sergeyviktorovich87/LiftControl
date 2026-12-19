@@ -207,6 +207,49 @@ def exercise_home_navigation(browser, base, company, accounts):
                 expect(page.locator('.home-workspace')).to_be_visible()
 
 
+def exercise_presence(browser, base, company, accounts):
+    from datetime import timedelta
+    from django.utils import timezone
+    from core.models import MemberPresence
+
+    with browser_context(browser, base, accounts[0]) as a, browser_context(browser, base, accounts[1]) as b:
+        watcher=a.new_page(); colleague=b.new_page()
+        colleague.add_init_script("""window.__presenceHidden=false;
+            Object.defineProperty(document,'visibilityState',{get:()=>window.__presenceHidden?'hidden':'visible'});""")
+        def pulse(response):
+            return response.url.endswith('/api/presence/') and response.request.method=='POST'
+        with colleague.expect_response(pulse) as first:
+            colleague.goto(f'{base}/?organization={company}#home')
+        assert first.value.ok
+        with watcher.expect_response(pulse) as directory:
+            watcher.goto(f'{base}/?organization={company}#chat')
+        assert directory.value.ok
+        watcher.get_by_role('button',name='Сотрудники с доступом к общему чату').click()
+        people=watcher.get_by_role('dialog',name='Сотрудники с доступом')
+        label=people.get_by_text('Тестовый диспетчер с очень длинным именем').locator('..').locator('.presence-mark')
+        expect(label).to_have_text('● В сети')
+        received=[]
+        colleague.on('request',lambda r: received.append(r.url) if r.url.endswith('/api/presence/') else None)
+        colleague.evaluate("""window.__presenceHidden=true;
+            document.dispatchEvent(new Event('visibilitychange'));window.dispatchEvent(new Event('online'));""")
+        colleague.wait_for_timeout(350)
+        assert not received
+        now=timezone.now()
+        MemberPresence.objects.filter(member__user__username='private-browser-1').update(last_seen=now-timedelta(seconds=100))
+        with watcher.expect_response(pulse) as aged:
+            watcher.evaluate("window.dispatchEvent(new Event('online'))")
+        assert aged.value.ok
+        expect(label).to_contain_text('Не в сети')
+        with colleague.expect_response(pulse) as returned:
+            colleague.evaluate("window.__presenceHidden=false;document.dispatchEvent(new Event('visibilitychange'));")
+        assert returned.value.ok
+        with watcher.expect_response(pulse) as fresh:
+            watcher.evaluate("window.dispatchEvent(new Event('online'))")
+        assert fresh.value.ok
+        expect(label).to_have_text('● В сети')
+        print('PWA presence: two sessions, real respondent, no background heartbeat, expired and restored')
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix='lc-private-chat-browser-') as name:
         temp = Path(name)
@@ -253,11 +296,13 @@ def main():
                         exercise(browser,base,company.pk,cookies)
                         exercise_catch_up(browser,base,company.pk,cookies)
                         exercise_home_navigation(browser,base,company.pk,cookies)
+                        exercise_presence(browser,base,company.pk,cookies)
                     finally:
                         browser.close()
                     browser = playwright.webkit.launch()
                     try:
                         exercise_home_navigation(browser,base,company.pk,cookies)
+                        exercise_presence(browser,base,company.pk,cookies)
                     finally:
                         browser.close()
             except Exception:

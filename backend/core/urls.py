@@ -2,7 +2,7 @@ from django.urls import include,path
 from rest_framework.routers import DefaultRouter
 from . import views, organizations, mobile_auth, native_push, updates, system_updates
 from . import notification_preferences, mobile_sync, self_push, ticket_delivery, duty_analytics, roster, vacations, duty_planning, planning_push
-from . import avatars, mechanics, webpush_health, duty_routing, inspection_exchange, system_backups, warehouse
+from . import presence, avatars, mechanics, webpush_health, duty_routing, inspection_exchange, system_backups, warehouse
 from .work_orders import TaskViewSet
 router = DefaultRouter()
 router.register('tasks',TaskViewSet)
@@ -10,6 +10,7 @@ mobile_urls = [
     path('mobile/sync/', mobile_sync.synchronize),
     path('mobile/ticket-delivery/', ticket_delivery.acknowledge),
     path('mobile/ticket-delivery/push/', ticket_delivery.acknowledge_push),
+    path('presence/', presence.heartbeat),
     path('staff/', mechanics.staff),
     path('staff/<int:user_id>/avatar/', avatars.staff_avatar, name='staff-avatar'),
     path('me/avatar/', avatars.own_avatar, name='own-avatar'),

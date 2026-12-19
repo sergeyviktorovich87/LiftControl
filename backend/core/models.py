@@ -269,6 +269,12 @@ def private_path(instance, filename):
     return f'{instance.organization_id}/{uuid.uuid4().hex}{suffix}'
 
 
+class MemberPresence(models.Model):
+    member = models.OneToOneField(Membership, on_delete=models.CASCADE, primary_key=True)
+    last_seen = models.DateTimeField()
+
+
+
 class TicketPhoto(models.Model):
     asset = models.ForeignKey('MediaAsset', null=True, blank=True, on_delete=models.PROTECT, related_name='legacy_photos')
     organization = models.ForeignKey(Organization, on_delete=models.PROTECT)
