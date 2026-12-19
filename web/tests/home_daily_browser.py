@@ -61,28 +61,67 @@ async def verify(company,sessions,accepted_time):
                 await expect(first.locator('.badge')).to_have_text('Лифт в ремонте')
                 await expect(page.get_by_role('button',name='Все',exact=True)).to_have_attribute('aria-pressed','true')
                 if width==390:
-                    # An unrelated failed section must not displace urgent
-                    # information or the feed while its visible notice changes.
-                    parts_error=True
-                    async def parts_status(route):
-                        if parts_error:await route.fulfill(status=503,json={'detail':'Temporary failure'})
-                        else:await route.continue_()
-                    await page.route('**/api/parts/',parts_status)
+                    # The background Home refresh must not download unrelated
+                    # sections, replace an open draft or hide an incoming alarm.
+                    inactive_paths=('/api/documents/','/api/parts/','/api/maintenance/')
+                    inactive=[]
+                    def unexpected_request(request):
+                        if any(path in request.url for path in inactive_paths):inactive.append(request.url)
+                    page.on('request',unexpected_request)
+                    alarm=page.locator('.home-alarms')
+                    counter=alarm.locator('strong')
+                    await expect(counter).to_have_text(re.compile(r'^\s*[1-9][0-9]*\s*$'))
+                    alarm_count=int(await counter.text_content())
+                    await page.get_by_role('button',name='Новая заявка',exact=True).click()
+                    draft=page.get_by_role('dialog',name='Новая заявка',exact=True)
+                    description=draft.get_by_placeholder('Что произошло и что сообщил заявитель')
+                    await description.fill('Черновик сохраняется при фоновом обновлении')
+                    alarm_top=await alarm.evaluate('(el) => el.getBoundingClientRect().top + scrollY')
+                    scroll_before=await page.evaluate('scrollY')
+                    started=asyncio.Event()
+                    release=asyncio.Event()
+                    new_alarm=asyncio.Event()
+                    async def delayed_alarm(route):
+                        response=await route.fetch()
+                        result=await response.json()
+                        started.set()
+                        await release.wait()
+                        result['counts']['alarms']=alarm_count+1
+                        await route.fulfill(response=response,json=result)
+                        new_alarm.set()
+                    feed=re.compile(r'/api/home/feed/\?')
+                    await page.route(feed,delayed_alarm)
                     try:
-                        alarm=page.locator('.home-alarms')
-                        await expect(alarm).to_be_visible()
-                        alarm_top=await alarm.evaluate('(el) => el.getBoundingClientRect().top + scrollY')
-                        notice=page.get_by_text('Не удалось обновить: Запчасти.',exact=True)
                         await page.evaluate("window.dispatchEvent(new Event('focus'))")
-                        await expect(notice).to_have_count(1,timeout=12000)
+                        await asyncio.wait_for(started.wait(),12)
+                        await expect(description).to_have_value('Черновик сохраняется при фоновом обновлении')
+                        assert await page.evaluate('scrollY')==scroll_before
                         assert await alarm.evaluate('(el) => el.getBoundingClientRect().top + scrollY')==alarm_top
-                        assert await notice.evaluate("(el) => Boolean(document.querySelector('.home-daily').compareDocumentPosition(el)&Node.DOCUMENT_POSITION_FOLLOWING)")
-                        parts_error=False
-                        await page.evaluate("window.dispatchEvent(new Event('focus'))")
-                        await expect(notice).to_have_count(0,timeout=12000)
-                        assert await alarm.evaluate('(el) => el.getBoundingClientRect().top + scrollY')==alarm_top
+                        release.set()
+                        await asyncio.wait_for(new_alarm.wait(),12)
+                        await expect(alarm.locator('strong')).to_have_text(str(alarm_count+1))
+                        await expect(description).to_have_value('Черновик сохраняется при фоновом обновлении')
+                        assert not inactive,inactive
                     finally:
-                        await page.unroute('**/api/parts/',parts_status)
+                        release.set()
+                        await page.unroute(feed,delayed_alarm)
+                        page.remove_listener('request',unexpected_request)
+                    page.once('dialog', lambda prompt:prompt.accept())
+                    await draft.get_by_role('button',name='Закрыть',exact=True).click()
+                    await expect(draft).to_have_count(0)
+                    after_close_top=await alarm.evaluate('(el) => el.getBoundingClientRect().top + scrollY')
+                    inactive.clear()
+                    page.on('request',unexpected_request)
+                    try:
+                        async with page.expect_response(lambda r:'/api/home/feed/?' in r.url,timeout=12000):
+                            await page.evaluate("window.dispatchEvent(new Event('focus'))")
+                        await expect(counter).to_have_text(str(alarm_count))
+                        assert not inactive,inactive
+                        await expect(page.get_by_text('Не удалось обновить: Запчасти.',exact=True)).to_have_count(0)
+                        await expect(page.get_by_role('button',name='Все',exact=True)).to_have_attribute('aria-pressed','true')
+                        assert await alarm.evaluate('(el) => el.getBoundingClientRect().top + scrollY')==after_close_top
+                    finally:
+                        page.remove_listener('request',unexpected_request)
                     # Hold the filtered request while real cards and pagination
                     # stay matched. Supersede it with another filter and release
                     # it last: its response must not overwrite newer data.
@@ -152,7 +191,10 @@ async def verify(company,sessions,accepted_time):
                         footer_top=await page.locator('.home-list-footer').evaluate('(el) => el.getBoundingClientRect().top + scrollY')
                         await page.evaluate("window.dispatchEvent(new Event('focus'))")
                         await asyncio.wait_for(empty_started.wait(),5)
-                        await expect(page.locator('.daily-list')).to_have_attribute('aria-busy','true')
+                        # A refresh of the current selection must stay quiet.
+                        # Switching filters above still shows a loading state.
+                        await expect(page.locator('.daily-list')).to_have_attribute('aria-busy','false')
+                        await expect(page.get_by_text('Загрузка нового списка…')).to_have_count(0)
                         await expect(empty).to_be_visible()
                         assert await page.locator('.home-list-footer').evaluate('(el) => el.getBoundingClientRect().top + scrollY')==footer_top
                         await expect(page.locator('.home-alarms')).to_be_visible()
@@ -262,6 +304,135 @@ async def verify(company,sessions,accepted_time):
             await expect(page).to_have_url(f'{ORIGIN}/?organization={company}#home')
             await expect(page.get_by_role('button',name='Домой',exact=True)).to_have_count(0)
             await context.close()
+            # Changing which endpoint loses access must work regardless of
+            # arrival order, while a genuine transient 503 keeps the card.
+            for denial_first in (False,True):
+                revoked=await browser.new_context(viewport={'width':390,'height':920},service_workers='block')
+                try:
+                    await revoked.add_cookies([{'name':'sessionid','value':sessions[0],'url':ORIGIN}])
+                    tab=await revoked.new_page()
+                    await tab.goto(f'{ORIGIN}/?organization={company}#tickets')
+                    row=tab.locator('.home-ticket').filter(has=tab.locator('.home-ticket-id b').filter(has_text=re.compile(r'^№1$'))).first
+                    await expect(row).to_be_visible()
+                    await row.click()
+                    detail=tab.get_by_role('dialog',name='Заявка #1',exact=True)
+                    await expect(detail).to_be_visible()
+                    tested_denial=False
+                    list_failure=503
+                    transient_reply=asyncio.Event()
+                    release_delayed=asyncio.Event()
+                    delayed_request=asyncio.Event()
+                    async def fail_card(route):
+                        # Capture the mode before any synthetic wait.
+                        denied=tested_denial
+                        is_history=route.request.url.endswith('/history/')
+                        if not denied:
+                            await route.fulfill(status=503,json={'detail':'Temporary card failure'})
+                        elif is_history==denial_first:
+                            if denial_first:
+                                delayed_request.set()
+                                await asyncio.wait_for(release_delayed.wait(),18)
+                            await route.fulfill(status=503,json={'detail':'Temporary card failure'})
+                            transient_reply.set()
+                        else:
+                            if denial_first:
+                                await asyncio.wait_for(delayed_request.wait(),5)
+                            else:
+                                await asyncio.wait_for(transient_reply.wait(),5)
+                                # Deliver the transient failure before the authorization response.
+                                await asyncio.sleep(.2)
+                            await route.fulfill(status=403,json={'detail':'Card access revoked'})
+                    async def fail_collection(route):
+                        await route.fulfill(status=list_failure,json={'detail':'List refresh fixture'})
+                    await tab.route('**/api/tickets/1/',fail_card)
+                    await tab.route('**/api/tickets/1/history/',fail_card)
+                    await tab.route('**/api/tickets/',fail_collection)
+                    await tab.route(re.compile(r'/api/home/feed/\?.*\bview=history\b'),fail_collection)
+                    await tab.wait_for_event('response',predicate=lambda r:r.url.endswith('/api/tickets/1/') and r.status==503,timeout=14000)
+                    await expect(detail).to_be_visible()
+                    await expect(row).to_have_count(1)
+                    tested_denial=True
+                    await tab.wait_for_event('response',predicate=lambda r:r.url.endswith('/api/tickets/1/' if denial_first else '/api/tickets/1/history/') and r.status==403,timeout=14000)
+                    await expect(detail).to_have_count(0)
+                    if denial_first:
+                        await asyncio.wait_for(delayed_request.wait(),5)
+                        assert not transient_reply.is_set(), 'Access denial must close without waiting for the history response'
+                        release_delayed.set()
+                    notice=tab.get_by_text('Не удалось обновить: Заявки.',exact=True)
+                    await expect(notice).to_be_visible(timeout=12000)
+                    await expect(row).to_be_visible()
+                    list_failure=403
+                    # This server advertises the paged history API. Its rows
+                    # must react to that endpoint's refusal, not merely the
+                    # independent legacy collection's refusal.
+                    async with tab.expect_response(lambda r:r.url.endswith('/api/tickets/') and r.status==403,timeout=14000):
+                        async with tab.expect_response(lambda r:'/api/home/feed/?' in r.url and 'view=history' in r.url and r.status==403,timeout=14000):
+                            await tab.evaluate("window.dispatchEvent(new Event('liftcontrol-data-refreshed'));window.dispatchEvent(new Event('focus'))")
+                    await expect(row).to_have_count(0)
+                finally:
+                    await revoked.close()
+            changed=await browser.new_context(viewport={'width':390,'height':920},service_workers='block')
+            await changed.add_cookies([{'name':'sessionid','value':sessions[0],'url':ORIGIN}])
+            tab=await changed.new_page()
+            await tab.goto(f'{ORIGIN}/?organization={company}#tickets')
+            row=tab.locator('.home-ticket').first
+            await expect(row).to_be_visible()
+            await row.click()
+            await expect(tab.get_by_role('dialog',name=re.compile('^Заявка #'))).to_be_visible()
+            response_code=503
+            async def profile_state(route):
+                if response_code!=200:
+                    await route.fulfill(status=response_code,json={'detail':'Profile fixture'})
+                else:
+                    response=await route.fetch()
+                    profile=await response.json()
+                    profile.update(role='ADJUSTER',commissioning_only=True,can_commissioning=False)
+                    await route.fulfill(response=response,json=profile)
+            await tab.route('**/api/me/',profile_state)
+            async def focus_profile(code):
+                async with tab.expect_response(lambda r:r.url.endswith('/api/me/') and r.status==code,timeout=20000):
+                    await tab.evaluate("window.dispatchEvent(new Event('focus'))")
+            await focus_profile(503)
+            await expect(tab.get_by_role('dialog',name=re.compile('^Заявка #'))).to_be_visible()
+            response_code=200
+            await focus_profile(200)
+            await expect(tab.get_by_role('dialog',name=re.compile('^Заявка #'))).to_have_count(0)
+            await expect(row).to_have_count(0)
+            response_code=401
+            await focus_profile(401)
+            await expect(tab.locator('.topbar')).to_have_count(0)
+            await changed.close()
+            for installed in (True,False):
+                controls=await browser.new_context(viewport={'width':320,'height':920},service_workers='block',has_touch=True)
+                await controls.add_cookies([{'name':'sessionid','value':sessions[0],'url':ORIGIN}])
+                tab=await controls.new_page()
+                if installed:await tab.add_init_script("Object.defineProperty(navigator,'standalone',{value:true})")
+                for width in (320,390):
+                    await tab.set_viewport_size({'width':width,'height':920})
+                    # A clean navigation avoids a same-document pop from a prior iteration.
+                    section=f'{ORIGIN}/?organization={company}#technicians'
+                    await tab.goto('about:blank')
+                    await tab.goto(section)
+                    home=tab.get_by_role('button',name='Домой',exact=True)
+                    back=tab.get_by_role('button',name='Назад к предыдущему разделу',exact=True)
+                    await expect(home).to_be_visible()
+                    a,b,title,bar=await asyncio.gather(home.bounding_box(),back.bounding_box(),tab.locator('.topbar-organization').bounding_box(),tab.locator('.topbar').bounding_box())
+                    assert a and b and title and bar
+                    assert a['width']>=43 and a['height']>=43 and b['height']>=43 and b['width']>=43
+                    assert a['x']+a['width']<=b['x'] and b['x']+b['width']<=title['x']
+                    assert ('topbar-swipe' in (await tab.locator('.topbar').get_attribute('class'))) == installed
+                    if installed:
+                        assert abs(title['x']+title['width']/2-(bar['x']+bar['width']/2))<=1
+                        for tool in await tab.locator('.topbar .quick-chat').all():
+                            hit=await tool.bounding_box()
+                            assert hit and title['x']+title['width']<=hit['x']
+                    await back.click()
+                    await expect(tab).to_have_url(f'{ORIGIN}/?organization={company}#home')
+                    await tab.goto('about:blank')
+                    await tab.goto(section)
+                    await home.click()
+                    await expect(tab).to_have_url(f'{ORIGIN}/?organization={company}#home')
+                await controls.close()
             for index,role in enumerate(('ADMIN','MECHANIC','DIRECTOR')):
                 context=await browser.new_context(viewport={'width':390,'height':920})
                 await context.add_cookies([{'name':'sessionid','value':sessions[index],'url':ORIGIN}])
