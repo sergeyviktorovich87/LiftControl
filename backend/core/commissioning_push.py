@@ -24,7 +24,7 @@ def is_delivery_alarm(item):
 
 def inbox_push_allowed(item, now):
     if is_delivery_alarm(item):
-        from .models import Membership, Ticket, TicketEvent
+        from .models import Membership, Ticket, TicketDeliveryReceipt, TicketEvent
         from .ticket_delivery import DISPATCH
         from .ticket_flow import PRIVILEGED
         return bool(Membership.objects.filter(
@@ -35,6 +35,7 @@ def inbox_push_allowed(item, now):
         ).exclude(status__in=(Ticket.Status.DONE, Ticket.Status.CANCELED)).exists()
             and not TicketEvent.objects.filter(ticket_id=item.target_id, pk__gt=item.event_id,
                 action__in=(*DISPATCH, 'entrapment_acknowledged')).exists()
+            and not TicketDeliveryReceipt.objects.filter(event_id=item.event_id, received_at__isnull=False).exists()
             and allows(item.user_id, item.organization_id, 'entrapment', now=now, duty_alarm=True))
     if item.kind == 'duty_handover_blocked' and item.event_type == 'ticket':
         from .duty_handover import OPEN_STATES

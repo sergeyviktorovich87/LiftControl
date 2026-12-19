@@ -69,7 +69,7 @@ def content(request,pk):
 def inbox_content(request,pk):
     item=get_object_or_404(_visible_inbox(request.user,org(request.user)),pk=pk)
     handover_alarm = item.event_type == 'ticket' and item.kind == 'duty_handover_blocked' and item.is_entrapment
-    if handover_alarm and not allowed(item, timezone.now()):
+    if (handover_alarm or is_delivery_alarm(item)) and not allowed(item, timezone.now()):
         raise Http404
     return Response({'id':item.pk,'title':item.title,'body':inbox_text(item),'organization_name':item.organization.name,'url':target(item),'read':bool(item.read_at),'urgent':handover_alarm or is_delivery_alarm(item)},headers={'Cache-Control':'private, no-store'})
 
