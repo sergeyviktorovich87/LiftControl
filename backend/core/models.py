@@ -1154,3 +1154,30 @@ class WarehouseMovement(models.Model):
         ordering = ['-pk']
         constraints = [models.UniqueConstraint(fields=['item', 'token'], name='warehouse_movement_once')]
         indexes = [models.Index(fields=['ticket_number', 'id'], name='warehouse_ticket_idx')]
+
+
+class ProductFeedback(models.Model):
+    class State(models.TextChoices):
+        NEW = 'NEW', 'Новое'
+        WORKING = 'WORKING', 'В работе'
+        REVIEW = 'REVIEW', 'На проверке'
+
+    class Kind(models.TextChoices):
+        BUG = 'BUG', 'Ошибка'
+        IDEA = 'IDEA', 'Предложение'
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    organization = models.ForeignKey(Organization, on_delete=models.CASCADE)
+    author = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    kind = models.CharField(max_length=8, choices=Kind.choices)
+    description = models.CharField(max_length=2000)
+    screen = models.CharField(max_length=32, blank=True)
+    client_version = models.CharField(max_length=32, blank=True)
+    state = models.CharField(max_length=8, choices=State.choices, default=State.NEW)
+    photo = models.BinaryField(null=True, editable=False)
+    photo_size = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        indexes = [models.Index(fields=['organization', '-created_at'], name='core_feedback_org_date')]

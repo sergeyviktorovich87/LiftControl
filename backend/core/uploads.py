@@ -9,6 +9,7 @@ from rest_framework.parsers import MultiPartParser
 MAX_FILE_MB = 100
 MAX_FILE_BYTES = MAX_FILE_MB * 1024**2
 MAX_MULTIPART_FILES = 5
+MAX_FEEDBACK_PHOTO_BYTES = 3 * 1024**2
 
 
 def limit_non_multipart_api_body(get_response):
@@ -34,12 +35,13 @@ class BoundedUploadHandler(FileUploadHandler):
             r'/api/commissioning/\d+/(?:messages|lifts/\d+/progress)', path) or re.fullmatch(
             r'/api/(?:commissioning/)?chat-private/\d+/messages', path)
         self.max_files = MAX_MULTIPART_FILES if multiple else 1
+        self.max_file_bytes = MAX_FEEDBACK_PHOTO_BYTES if path == '/api/feedback' else MAX_FILE_BYTES
         self.too_large = bool(content_length and
-                              content_length > self.max_files * MAX_FILE_BYTES + 1024**2)
+                              content_length > self.max_files * self.max_file_bytes + 1024**2)
 
     def reject(self):
         self.request.upload_error = (
-            f'Допускается до {self.max_files} вложений размером до {MAX_FILE_MB} МБ каждое.'
+            f'Допускается до {self.max_files} вложений размером до {self.max_file_bytes // (1024**2)} МБ каждое.'
         )
         raise StopUpload(connection_reset=True)
 
@@ -50,7 +52,7 @@ class BoundedUploadHandler(FileUploadHandler):
             self.reject()
 
     def receive_data_chunk(self, raw_data, start):
-        if start + len(raw_data) > MAX_FILE_BYTES:
+        if start + len(raw_data) > self.max_file_bytes:
             self.reject()
         return raw_data
 
