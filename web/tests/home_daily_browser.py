@@ -304,39 +304,64 @@ async def verify(company,sessions,accepted_time):
             await expect(page).to_have_url(f'{ORIGIN}/?organization={company}#home')
             await expect(page.get_by_role('button',name='Домой',exact=True)).to_have_count(0)
             await context.close()
-            # Keep rows and the selected ticket during temporary failure, but
-            # scrub them after the server denies the resource in the same tab.
-            revoked=await browser.new_context(viewport={'width':390,'height':920},service_workers='block')
-            await revoked.add_cookies([{'name':'sessionid','value':sessions[0],'url':ORIGIN}])
-            tab=await revoked.new_page()
-            await tab.goto(f'{ORIGIN}/?organization={company}#tickets')
-            row=tab.locator('.home-ticket').filter(has=tab.locator('.home-ticket-id b').filter(has_text=re.compile(r'^№1$'))).first
-            await expect(row).to_be_visible()
-            await row.click()
-            detail=tab.get_by_role('dialog',name='Заявка #1',exact=True)
-            await expect(detail).to_be_visible()
-            detail_failure=503
-            list_failure=503
-            async def fail_detail(route):
-                await route.fulfill(status=detail_failure,json={'detail':'Card refresh fixture'})
-            async def fail_collection(route):
-                await route.fulfill(status=list_failure,json={'detail':'List refresh fixture'})
-            await tab.route('**/api/tickets/1/',fail_detail)
-            await tab.route('**/api/tickets/',fail_collection)
-            await tab.wait_for_event('response',predicate=lambda r:r.url.endswith('/api/tickets/1/') and r.status==503,timeout=14000)
-            await expect(detail).to_be_visible()
-            await expect(row).to_have_count(1)
-            detail_failure=403
-            await tab.wait_for_event('response',predicate=lambda r:r.url.endswith('/api/tickets/1/') and r.status==403,timeout=14000)
-            await expect(detail).to_have_count(0)
-            notice=tab.get_by_text('Не удалось обновить: Заявки.',exact=True)
-            await expect(notice).to_be_visible(timeout=12000)
-            await expect(row).to_be_visible()
-            list_failure=403
-            async with tab.expect_response(lambda r:r.url.endswith('/api/tickets/') and r.status==403,timeout=14000):
-                await tab.evaluate("window.dispatchEvent(new Event('focus'))")
-            await expect(row).to_have_count(0)
-            await revoked.close()
+            # Changing which endpoint loses access must work regardless of
+            # arrival order, while a genuine transient 503 keeps the card.
+            for denial_first in (False,True):
+                revoked=await browser.new_context(viewport={'width':390,'height':920},service_workers='block')
+                try:
+                    await revoked.add_cookies([{'name':'sessionid','value':sessions[0],'url':ORIGIN}])
+                    tab=await revoked.new_page()
+                    await tab.goto(f'{ORIGIN}/?organization={company}#tickets')
+                    row=tab.locator('.home-ticket').filter(has=tab.locator('.home-ticket-id b').filter(has_text=re.compile(r'^№1$'))).first
+                    await expect(row).to_be_visible()
+                    await row.click()
+                    detail=tab.get_by_role('dialog',name='Заявка #1',exact=True)
+                    await expect(detail).to_be_visible()
+                    tested_denial=False
+                    list_failure=503
+                    transient_reply=asyncio.Event()
+                    release_delayed=asyncio.Event()
+                    delayed_request=asyncio.Event()
+                    async def fail_card(route):
+                        # Capture the mode before any synthetic wait.
+                        denied=tested_denial
+                        is_history=route.request.url.endswith('/history/')
+                        if not denied:
+                            await route.fulfill(status=503,json={'detail':'Temporary card failure'})
+                        elif is_history==denial_first:
+                            if denial_first:
+                                delayed_request.set()
+                                await asyncio.wait_for(release_delayed.wait(),18)
+                            await route.fulfill(status=503,json={'detail':'Temporary card failure'})
+                            transient_reply.set()
+                        else:
+                            if not denial_first:
+                                await asyncio.wait_for(transient_reply.wait(),5)
+                            await route.fulfill(status=403,json={'detail':'Card access revoked'})
+                    async def fail_collection(route):
+                        await route.fulfill(status=list_failure,json={'detail':'List refresh fixture'})
+                    await tab.route('**/api/tickets/1/',fail_card)
+                    await tab.route('**/api/tickets/1/history/',fail_card)
+                    await tab.route('**/api/tickets/',fail_collection)
+                    await tab.wait_for_event('response',predicate=lambda r:r.url.endswith('/api/tickets/1/') and r.status==503,timeout=14000)
+                    await expect(detail).to_be_visible()
+                    await expect(row).to_have_count(1)
+                    tested_denial=True
+                    await tab.wait_for_event('response',predicate=lambda r:r.url.endswith('/api/tickets/1/' if denial_first else '/api/tickets/1/history/') and r.status==403,timeout=14000)
+                    await expect(detail).to_have_count(0)
+                    if denial_first:
+                        await asyncio.wait_for(delayed_request.wait(),5)
+                        assert not transient_reply.is_set(), 'Access denial must close without waiting for the history response'
+                        release_delayed.set()
+                    notice=tab.get_by_text('Не удалось обновить: Заявки.',exact=True)
+                    await expect(notice).to_be_visible(timeout=12000)
+                    await expect(row).to_be_visible()
+                    list_failure=403
+                    async with tab.expect_response(lambda r:r.url.endswith('/api/tickets/') and r.status==403,timeout=14000):
+                        await tab.evaluate("window.dispatchEvent(new Event('focus'))")
+                    await expect(row).to_have_count(0)
+                finally:
+                    await revoked.close()
             changed=await browser.new_context(viewport={'width':390,'height':920},service_workers='block')
             await changed.add_cookies([{'name':'sessionid','value':sessions[0],'url':ORIGIN}])
             tab=await changed.new_page()
