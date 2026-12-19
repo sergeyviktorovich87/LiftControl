@@ -232,6 +232,29 @@ def exercise_presence(browser, base, company, accounts):
         people=watcher.get_by_role('dialog',name='Сотрудники с доступом')
         label=people.get_by_text('Тестовый диспетчер с очень длинным именем').locator('..').locator('.presence-mark')
         expect(label).to_have_text('● В сети')
+        people.get_by_role('button',name='Закрыть',exact=True).click()
+        expect(people).to_have_count(0)
+        watcher.evaluate("location.hash='#home'")
+        expect(watcher.get_by_role('heading',name='Заявки за сегодня',exact=True)).to_be_visible()
+        held=[]
+        def hold_revalidation(route):
+            if route.request.post_data_json.get('scope')=='operations':held.append(route)
+            else:route.continue_()
+        watcher.route('**/api/presence/',hold_revalidation)
+        watcher.evaluate("location.hash='#chat'")
+        watcher.get_by_role('button',name='Сотрудники с доступом к общему чату').click()
+        expect(people).to_be_visible()
+        expect(label).to_have_count(0)
+        assert held,'The new visit must revalidate instead of restoring the old snapshot'
+        with watcher.expect_response(pulse) as failed:
+            held[0].fulfill(status=503,json={'detail':'Temporary synthetic failure'})
+        assert failed.value.status==503
+        expect(label).to_have_count(0)
+        watcher.unroute('**/api/presence/',hold_revalidation)
+        with watcher.expect_response(pulse) as revalidated:
+            watcher.evaluate("window.dispatchEvent(new Event('online'))")
+        assert revalidated.value.ok
+        expect(label).to_have_text('● В сети')
         local_requests=[]
         watcher.on('request',lambda r: local_requests.append(r.url) if r.url.endswith('/api/presence/') else None)
         watcher.evaluate("window.__presenceClockOffset=125000")

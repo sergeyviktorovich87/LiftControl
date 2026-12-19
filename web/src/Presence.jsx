@@ -1,13 +1,16 @@
-import React,{createContext,useContext,useEffect,useState} from 'react';
+import React,{createContext,useContext,useEffect,useMemo,useState} from 'react';
 import {api} from './api';
 
 const EMPTY={rows:{}};
 export const PresenceContext=createContext(EMPTY);
-export function usePresence(user,page,account){
+function usePresence(user,page,account){
  const [snapshot,setSnapshot]=useState(null),[failure,setFailure]=useState(null),[tick,clock]=useState(0);
  const scope=page==='chat'?'operations':page==='commissioning-chat'?'commissioning':
   page==='technicians'&&['ADMIN','DISPATCHER'].includes(user?.role)?'staff':'self';
  const key=user?.presence_api===1?account+':'+scope:null;
+ // A matching string from a previously visited route is not permission to
+ // display an old snapshot while this visit is still being validated.
+ const visit=useMemo(()=>({key}),[key]);
  const company=user?.organization_id;
  useEffect(()=>{
   if(!key)return;
@@ -15,17 +18,17 @@ export function usePresence(user,page,account){
   const refresh=async()=>{
    if(!active||document.visibilityState!=='visible'||navigator.onLine===false||request)return;
    const abort=new AbortController();request=abort;
-   const timeout=setTimeout(()=>abort.abort(),8000);
+   const timeout=setTimeout(()=>{if(active&&request===abort)setFailure(visit);abort.abort();},8000);
    try{
     const reply=await api('presence/',{organization:company,method:'POST',body:{scope},signal:abort.signal});
     if(active&&!abort.signal.aborted&&document.visibilityState==='visible'){
      setFailure(null);
-     setSnapshot({key,server:Date.parse(reply.server_time),received:performance.now(),
+     setSnapshot({visit,server:Date.parse(reply.server_time),received:performance.now(),
                   onlineFor:reply.online_for,rows:Object.fromEntries(reply.rows.map(row=>[row.id,row]))});
     }
    }catch(e){if(active&&!abort.signal.aborted){
     if([401,403].includes(e.status)){setSnapshot(null);setFailure(null);}
-    else setFailure(key);
+    else setFailure(visit);
    }}
    finally{clearTimeout(timeout);if(request===abort)request=null;}
   };
@@ -42,10 +45,15 @@ export function usePresence(user,page,account){
    document.removeEventListener('visibilitychange',visibility);
    window.removeEventListener('online',refresh);
   };
- },[key,company,scope]);
+ },[key,company,scope,visit]);
  if(!key)return EMPTY;
- if(snapshot?.key!==key)return scope==='staff'&&failure===key?{...EMPTY,staffUnavailable:true}:EMPTY;
+ if(snapshot?.visit!==visit)return scope==='staff'&&failure===visit?{...EMPTY,staffUnavailable:true}:EMPTY;
  return {...snapshot,tick,zone:user.timezone,staffReady:scope==='staff'};
+}
+
+export function PresenceProvider({user,page,account,children}){
+ const status=usePresence(user,page,account);
+ return <PresenceContext.Provider value={status}>{children}</PresenceContext.Provider>;
 }
 
 export function PresenceMark({id,showMissing=false}){
