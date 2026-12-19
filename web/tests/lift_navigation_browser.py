@@ -3,6 +3,7 @@ import asyncio
 import hashlib
 import io
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -14,7 +15,7 @@ ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/'backend'))
 ORIGIN='http://127.0.0.1:18091'
 
-async def verify(company, sessions, ticket):
+async def verify(company, sessions, ticket, entrapment):
     from playwright.async_api import async_playwright, expect
     async with async_playwright() as playwright:
         engines=[('chromium',playwright.chromium,({'executable_path':os.environ['LIFTCONTROL_CHROMIUM_PATH']} if os.environ.get('LIFTCONTROL_CHROMIUM_PATH') else {}),[320,390,1440])]
@@ -25,6 +26,7 @@ async def verify(company, sessions, ticket):
                 context=await browser.new_context(viewport={'width':width,'height':920})
                 await context.add_cookies([{'name':'sessionid','value':sessions[0],'url':ORIGIN,'httpOnly':True}])
                 page=await context.new_page()
+                if width<=390: await page.add_init_script("Object.defineProperty(navigator,'standalone',{value:true})")
                 errors=[]
                 page.on('pageerror',lambda error:errors.append(str(error)))
                 await page.goto(f'{ORIGIN}/?organization={company}#objects')
@@ -77,6 +79,24 @@ async def verify(company, sessions, ticket):
                 # Nested ticket and its elevator preserve both parent screens.
                 await card.get_by_role('button',name='Заявки',exact=False).click()
                 tickets=page.get_by_role('dialog',name='Заявки',exact=True)
+                ordinary=tickets.locator('.lift-ticket').filter(has_text='Проверка NAV')
+                historical=tickets.locator('.lift-ticket').filter(has_text=f'#{entrapment} ·')
+                await expect(ordinary.locator('.lift-ticket-description')).to_have_count(0)
+                await expect(historical.locator('.lift-ticket-description')).to_be_visible()
+                await expect(historical.locator('.lift-ticket-event')).to_have_text('Застревание')
+                await expect(historical.locator('.lift-ticket-state .badge')).to_have_class(re.compile(r'\bDONE\b'))
+                for row in (ordinary,historical):
+                    await expect(row.locator('time')).to_be_visible()
+                arrows=[await row.locator('.lift-ticket-arrow').bounding_box() for row in (ordinary,historical)]
+                assert all(arrows) and abs(arrows[0]['x']-arrows[1]['x'])<=1, arrows
+                for row,arrow in zip((ordinary,historical),arrows):
+                    card_box=await row.bounding_box()
+                    assert abs(arrow['y']+arrow['height']/2-card_box['y']-card_box['height']/2)<=1.5
+                    assert await row.evaluate('(e) => e.scrollWidth <= e.clientWidth+1')
+                if engine_name=='chromium' and width==390:
+                    output=ROOT/'browser-test-output'
+                    output.mkdir(exist_ok=True)
+                    await tickets.screenshot(path=str(output/'phone-single-lift-ticket-list.png'),animations='disabled')
                 await tickets.get_by_role('button',name=f'#{ticket} · Проверка NAV',exact=False).click()
                 detail=page.get_by_role('dialog',name=f'Заявка #{ticket}',exact=True)
                 await expect(detail.get_by_role('heading',name='Учебная улица, 10')).to_be_visible()
@@ -176,7 +196,8 @@ def main():
             PersonalTask.objects.create(organization=company,created_by=manager,assigned_to=person,title='Задание NAV '+engine)
         building=Building.objects.create(organization=company,address='Учебная улица, 10')
         lift=Elevator.objects.create(organization=company,building=building,entrance='2',inventory_number='NAV-LIFT',assigned_technician=person)
-        ticket=Ticket.objects.create(organization=company,building=building,elevator=lift,title='Проверка NAV',assigned_to=person)
+        ticket=Ticket.objects.create(organization=company,building=building,elevator=lift,title='Проверка NAV',description=' проверка  NAV ',assigned_to=person)
+        entrapment=Ticket.objects.create(organization=company,building=building,elevator=lift,title='Застревание — длинная причина без сдвига стрелки',description='Подробности события с длинной строкой '+('Данные'*24),assigned_to=person,priority='ENTRAPMENT',status='DONE',repair='Пассажиры освобождены')
         root=DocumentFolder.objects.create(organization=company,name='Схемы NAV',elevator=lift)
         folder=DocumentFolder.objects.create(organization=company,name='Привод NAV',parent=root)
         stream=io.BytesIO();canvas=Canvas(stream);canvas.drawString(30,750,'NAV fixture');canvas.save()
@@ -195,7 +216,7 @@ def main():
                     try:urlopen(ORIGIN+'/api/health/',timeout=1).close();break
                     except OSError:time.sleep(.2)
                 else:raise RuntimeError('Server timeout')
-                asyncio.run(verify(company.pk,sessions,ticket.pk))
+                asyncio.run(verify(company.pk,sessions,ticket.pk,entrapment.pk))
             except Exception:
                 log.seek(0);print(log.read(),file=sys.stderr);raise
             finally:process.terminate();process.wait(timeout=10)
