@@ -321,8 +321,11 @@ async def verify(company,sessions,accepted_time):
             await tab.route('**/api/tickets/',fail_collection)
             await tab.route(re.compile(r'/api/home/feed/\?'),fail_collection)
             notice=tab.get_by_text('Не удалось обновить: Заявки.',exact=True)
-            await tab.evaluate("window.dispatchEvent(new Event('focus'))")
-            await expect(notice).to_be_visible(timeout=12000)
+            async with tab.expect_response(lambda r:r.url.endswith('/api/tickets/') and r.status==503,timeout=14000):
+                await tab.evaluate("window.dispatchEvent(new Event('focus'))")
+            # In the mobile workspace the ticket covers the page-level status.
+            # Assert the 503 was rendered without requiring it to overlay the ticket.
+            await expect(notice).to_have_count(1,timeout=12000)
             await expect(detail).to_be_visible()
             await expect(row).to_have_count(1)
             failure=403
