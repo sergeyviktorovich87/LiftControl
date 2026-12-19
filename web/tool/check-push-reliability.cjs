@@ -6,22 +6,22 @@ const assert=require('node:assert/strict');
   const context=await browser.newContext({viewport:{width:412,height:915}});
   await context.addInitScript(()=>{
    const key=new Uint8Array(65);key[0]=4;const publicKey=btoa(String.fromCharCode(...key)).replace(/=/g,'').replace(/\+/g,'-').replace(/\//g,'_');
-   window.__pushFixture={publicKey,renewed:0,unsubscribed:0,current:null};
+   window.__pushFixture={publicKey,renewed:0,unsubscribed:0,permissionRequests:0,permission:'granted',current:null};
    const make=applicationServerKey=>({endpoint:'https://fcm.googleapis.com/fcm/send/browser-fixture',expirationTime:null,options:{applicationServerKey},toJSON(){return {endpoint:this.endpoint,keys:{p256dh:'abcdefghijklmnop',auth:'abcdefghijklmnop'}};},async unsubscribe(){window.__pushFixture.unsubscribed++;window.__pushFixture.current=null;return true;}});
    window.__pushFixture.current=make(key.buffer);
    const registration={active:{},addEventListener(){},removeEventListener(){},async update(){},async showNotification(){},pushManager:{async getSubscription(){return window.__pushFixture.current;},async subscribe(options){window.__pushFixture.renewed++;return window.__pushFixture.current=make(options.applicationServerKey.buffer||options.applicationServerKey);}}};
    Object.defineProperty(navigator,'serviceWorker',{configurable:true,value:{controller:null,ready:Promise.resolve(registration),async register(){return registration;},async getRegistration(){return registration;},addEventListener(){},removeEventListener(){}}});
    Object.defineProperty(window,'PushManager',{value:class PushManager{},configurable:true});
-   Object.defineProperty(Notification,'permission',{get:()=> 'granted',configurable:true});Notification.requestPermission=async()=> 'granted';
+   Object.defineProperty(Notification,'permission',{get:()=>window.__pushFixture.permission,configurable:true});Notification.requestPermission=async()=>{window.__pushFixture.permissionRequests++;return window.__pushFixture.permission;};
   });
-  page=await context.newPage();let revision=1,signals=0,revisionRequests=0;const subscriptions=[],probes=[],errors=[];page.on('pageerror',e=>errors.push(e.message));
-  await page.route('**/api/**',async route=>{
+  page=await context.newPage();let revision=1,signals=0,revisionRequests=0;const subscriptions=[],probes=[],errors=[];let currentUser=1;page.on('pageerror',e=>errors.push(e.message));
+  await context.route('**/api/**',async route=>{
    const req=route.request(),path=new URL(req.url()).pathname.replace('/api/','');let value=[];
-   if(path==='me/')value={id:1,name:'Сергей',role:'ADMIN',organization:'Эверест',organization_id:1,organizations:[],timezone:'Asia/Chita',csrf:'test',can_manage:true,can_manage_access:true,can_create_ticket:true,notification_live_api:1,notification_counts_api:1,notification_preferences_api:1};
+   if(path==='me/')value={id:currentUser,name:'Сергей',role:'ADMIN',organization:'Эверест',organization_id:1,organizations:[],timezone:'Asia/Chita',csrf:'test',can_manage:true,can_manage_access:true,can_create_ticket:true,notification_live_api:1,notification_counts_api:1,notification_preferences_api:1};
    else if(path==='notifications/revision/'){revisionRequests++;value={revision:String(revision)};}
    else if(path==='notifications/counts/')value={unread:0,sections:{}};
    else if(path==='push/public-key/')value={enabled:true,public_key:await page.evaluate(()=>window.__pushFixture.publicKey)};
-   else if(path==='push/subscription/'){if(req.method()==='POST'){subscriptions.push(req.postDataJSON());assert.equal(subscriptions.at(-1).expected_user,1);}value={ok:true};}
+   else if(path==='push/subscription/'){if(req.method()==='POST'){subscriptions.push(req.postDataJSON());assert.equal(subscriptions.at(-1).expected_user,currentUser);}value={ok:true};}
    else if(path==='push/status/')value={devices:1,last_24h:{DISPLAYED:2}};
    else if(path==='push/test/'){probes.push(req.postDataJSON());value={id:7};}
    else if(path==='push/test/7/')value={states:['DISPLAYED']};
@@ -38,6 +38,34 @@ const assert=require('node:assert/strict');
   const controls=page.locator('.setting-row').filter({has:page.getByRole('heading',{name:'Включение уведомлений',exact:true})});await controls.getByRole('button',{name:'Проверить доставку с сервера',exact:true}).click();await controls.getByText('Браузер подтвердил показ уведомления, отправленного сервером.',{exact:true}).waitFor();assert.equal(probes.length,1);assert(probes[0].endpoint.includes('browser-fixture'));
   await controls.getByRole('button',{name:'Отключить уведомления',exact:true}).click();await controls.getByText('Уведомления отключены на этом устройстве.',{exact:true}).waitFor();const before=subscriptions.length;
   const disabled=await page.evaluate(async()=>{window.dispatchEvent(new Event('online'));const mod=await import('/src/pushSubscription.js');return mod.syncPush({id:1,organization_id:1});});assert.equal(disabled,false);assert.equal(subscriptions.length,before,'Reconnect must respect a deliberate opt-out');
+  await controls.getByRole('button',{name:'Проверить доставку с сервера',exact:true}).click();
+  await controls.getByText('Включите уведомления на этом устройстве, затем повторите проверку доставки.',{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>localStorage.getItem('liftcontrol-push-enabled:1')),'0');
+  assert.equal(probes.length,1,'Testing must not send a probe when disabled');
+  assert.equal(subscriptions.length,before,'Testing must not register the disabled subscription');
+  assert.equal(await page.evaluate(()=>window.__pushFixture.permissionRequests),0,'Server probe never requests a permission');
+
+  const tab=await context.newPage();
+  await tab.goto((process.env.PUSH_ORIGIN||'http://127.0.0.1:5173')+'/#settings/notifications');
+  await tab.getByRole('button',{name:'Включить уведомления',exact:true}).waitFor();
+  assert.equal(subscriptions.length,before,'Another tab must honor the shared profile opt-out');
+  await tab.close();
+
+  currentUser=2;
+  await page.addInitScript(()=>{window.__pushFixture.current=null;});
+  await page.reload();
+  await page.waitForFunction(()=>window.__pushFixture.renewed===1);
+  await controls.getByText('Подключено на этом устройстве.',{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>window.__pushFixture.permissionRequests),0,'Recovery with permission already granted never prompts');
+  assert.equal(await page.evaluate(()=>localStorage.getItem('liftcontrol-push-enabled:1')),'0','Switching accounts must preserve the first preference');
+  assert.equal(subscriptions.at(-1).expected_user,2,'Recovered browser endpoint must be bound to the current account');
+
+  await controls.getByRole('button',{name:'Отключить уведомления',exact:true}).click();
+  await controls.getByText('Уведомления отключены на этом устройстве.',{exact:true}).waitFor();
+  await controls.getByRole('button',{name:'Включить уведомления',exact:true}).click();
+  await controls.getByText('Системные уведомления подключены.',{exact:false}).waitFor();
+  assert.equal(await page.evaluate(()=>localStorage.getItem('liftcontrol-push-enabled:2')),'1','Only an explicit enable overrides opt-out');
+  assert.equal(await page.evaluate(()=>window.__pushFixture.permissionRequests),1);
   assert.deepEqual(errors,[]);console.log('PASS WebPush: automatic account-bound re-registration, VAPID rotation, scoped server probe and persistent opt-out, prompt live signal');await browser.close();
  }catch(e){if(page&&!page.isClosed())await page.screenshot({path:'/tmp/lift-push-reliability-failed.png',fullPage:true});await browser.close();throw e;}
 })().catch(e=>{console.error(e);process.exit(1);});

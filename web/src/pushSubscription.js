@@ -3,18 +3,30 @@ import {api,PREVIEW,record} from './api';
 export function decodeVapidKey(value){const raw=atob((value+'='.repeat((4-value.length%4)%4)).replace(/-/g,'+').replace(/_/g,'/'));return Uint8Array.from(raw,c=>c.charCodeAt(0));}
 const pref=user=>'liftcontrol-push-enabled:'+user.id;
 export function preferPush(user,enabled){try{localStorage.setItem(pref(user),enabled?'1':'0');}catch{}}
-export async function syncPush(user,{signal,force=false}={}){
+export function pushPreference(user){try{return localStorage.getItem(pref(user));}catch{return null;}}
+let deviceLock=Promise.resolve();
+export function withPushDeviceLock(action){
+ if(navigator.locks?.request)return navigator.locks.request('liftcontrol-push-device',action);
+ const next=deviceLock.then(action,action);
+ deviceLock=next.catch(()=>{});
+ return next;
+}
+export async function syncPush(user,{signal,enable=false}={}){
  if(!user||PREVIEW||!window.isSecureContext||!('serviceWorker'in navigator)||!('PushManager'in window)||!('Notification'in window)||Notification.permission!=='granted')return false;
- let preference;try{preference=localStorage.getItem(pref(user));}catch{}
- if(preference==='0'&&!force)return false;
- const config=await api('push/public-key/',{signal,organization:user.organization_id});if(!config.enabled||!config.public_key)return false;
- const registration=await navigator.serviceWorker.getRegistration('/');if(!registration)return false;
- let sub=await registration.pushManager.getSubscription();const expected=decodeVapidKey(config.public_key);
- if(sub){const key=sub.options?.applicationServerKey;const mismatched=key&&String(new Uint8Array(key))!==String(expected);if(mismatched||sub.expirationTime&&sub.expirationTime<=Date.now()){await sub.unsubscribe();sub=null;force=true;}}
- // Never re-enable a deliberate opt-out or ask for permission in background.
- if(!sub&&(force||preference==='1'))sub=await registration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:expected});
- if(!sub||signal?.aborted)return false;
- await api('push/subscription/',{method:'POST',signal,organization:user.organization_id,body:{...sub.toJSON(),expected_user:user.id}});preferPush(user,true);record('push','subscription','synced');return true;
+ return withPushDeviceLock(async()=>{
+  const shouldStop=()=>signal?.aborted||(!enable&&pushPreference(user)==='0');
+  if(shouldStop())return false;
+  const config=await api('push/public-key/',{signal,organization:user.organization_id});if(!config.enabled||!config.public_key||shouldStop())return false;
+  const registration=await navigator.serviceWorker.getRegistration('/');if(!registration||shouldStop())return false;
+  let sub=await registration.pushManager.getSubscription();const expected=decodeVapidKey(config.public_key);
+  if(shouldStop())return false;
+  if(sub){const key=sub.options?.applicationServerKey;const mismatched=key&&String(new Uint8Array(key))!==String(expected);if(mismatched||sub.expirationTime&&sub.expirationTime<=Date.now()){await sub.unsubscribe();sub=null;}}
+  if(!sub&&!shouldStop())sub=await registration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:expected});
+  if(!sub||shouldStop())return false;
+  await api('push/subscription/',{method:'POST',signal,organization:user.organization_id,body:{...sub.toJSON(),expected_user:user.id}});
+  if(shouldStop())return false;
+  preferPush(user,true);record('push','subscription','synced');return true;
+ });
 }
 export function usePushSubscription(user){
  useEffect(()=>{
