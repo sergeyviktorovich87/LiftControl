@@ -331,6 +331,37 @@ async def verify(company,sessions,accepted_time):
             await expect(detail).to_have_count(0)
             await expect(row).to_have_count(0)
             await revoked.close()
+            changed=await browser.new_context(viewport={'width':390,'height':920},service_workers='block')
+            await changed.add_cookies([{'name':'sessionid','value':sessions[0],'url':ORIGIN}])
+            tab=await changed.new_page()
+            await tab.goto(f'{ORIGIN}/?organization={company}#tickets')
+            row=tab.locator('.home-ticket').first
+            await expect(row).to_be_visible()
+            await row.click()
+            await expect(tab.get_by_role('dialog',name=re.compile('^Заявка #'))).to_be_visible()
+            response_code=503
+            async def profile_state(route):
+                if response_code!=200:
+                    await route.fulfill(status=response_code,json={'detail':'Profile fixture'})
+                else:
+                    response=await route.fetch()
+                    profile=await response.json()
+                    profile.update(role='ADJUSTER',commissioning_only=True,can_commissioning=False)
+                    await route.fulfill(response=response,json=profile)
+            await tab.route('**/api/me/',profile_state)
+            async def focus_profile(code):
+                async with tab.expect_response(lambda r:r.url.endswith('/api/me/') and r.status==code,timeout=20000):
+                    await tab.evaluate("window.dispatchEvent(new Event('focus'))")
+            await focus_profile(503)
+            await expect(tab.get_by_role('dialog',name=re.compile('^Заявка #'))).to_be_visible()
+            response_code=200
+            await focus_profile(200)
+            await expect(tab.get_by_role('dialog',name=re.compile('^Заявка #'))).to_have_count(0)
+            await expect(row).to_have_count(0)
+            response_code=401
+            await focus_profile(401)
+            await expect(tab.locator('.topbar')).to_have_count(0)
+            await changed.close()
             for installed in (True,False):
                 controls=await browser.new_context(viewport={'width':320,'height':920},service_workers='block',has_touch=True)
                 await controls.add_cookies([{'name':'sessionid','value':sessions[0],'url':ORIGIN}])

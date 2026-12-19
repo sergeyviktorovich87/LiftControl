@@ -76,6 +76,7 @@ function permittedModals(rows,denied){
    ||type.replace(/^archive-/,'')
  ));
 }
+const profileScope=profile=>profile?[profile.id,profile.organization_id,profile.role,!!profile.commissioning_only,!!profile.can_commissioning,!!profile.can_manage_lift_documents].join(':'):null;
 async function loadSections(names,signal){
  const results=await Promise.allSettled(names.map(async name=>[name,await api(name+'/',{signal})]));
  return {values:Object.fromEntries(results.filter(r=>r.status==='fulfilled').map(r=>r.value)),
@@ -108,7 +109,7 @@ export default function App(){
  const [countState,setCountState]=useState(null),[countRevision,setCountRevision]=useState(0);
  const countsChanged=useCallback(()=>setCountRevision(n=>n+1),[]);
  useNotificationSounds(user);
- const countScope=user?.id+':'+user?.organization_id;
+ const countScope=profileScope(user);
  const counts=countState?.scope===countScope?countState.value:{};
  const sectionCount=id=>counts.sections?.[id==='objects'?'elevators':id];
  const inCommissioning=user?.commissioning_only||commissioningPages.includes(page);
@@ -132,35 +133,42 @@ export default function App(){
    return()=>{abort.abort();clearInterval(timer);document.removeEventListener('visibilitychange',loadCounts);window.removeEventListener('liftcontrol-notifications-changed',loadCounts);};
  },[countScope,countRevision,user?.notification_counts_api]);
  const [staleSections,setStaleSections]=useState([]);const staleNotice=()=>staleSections.some(key=>pollNames.includes(key))&&<p className="notice" role="status">Не удалось обновить: {staleSections.filter(key=>pollNames.includes(key)).map(key=>sectionTitles[key]).join(', ')}.</p>;const [showArchived,setShowArchived]=useState(false);const menuButton=useRef(),sidebar=useRef(),ticketIds=useRef(null),loadedScope=useRef(null),loadSerial=useRef(0),barrier=useMemo(createRefreshBarrier,[]);
- const load=useCallback(async(background=false)=>{
+ const applyProfile=useCallback(profile=>{
+  const scope=profileScope(profile),same=scope===loadedScope.current;
+  loadedScope.current=scope;
+  if(!same||!profile){
+   ticketIds.current=null;
+   setData(initialData);setModals([]);setNotice('');setStaleSections([]);setMenu(false);
+  }
+  setUser(current=>same?shareSnapshot(current,profile):profile);
+  if(profile?.commissioning_only)setPage(current=>profile.can_commissioning?(['commissioning-chat','vacations','settings'].includes(current)?current:'commissioning'):'settings');
+  return same;
+ },[]);
+ const load=useCallback(async(background=false,knownProfile=null)=>{
   const serial=++loadSerial.current,write=barrier.beginWrite();
+  const current=()=>serial===loadSerial.current&&barrier.canWrite(write);
   if(!background)setLoading(true);
   try{
-   const profile=await api('me/');
+   const profile=knownProfile||await api('me/');
+   if(!current())return;
+   const same=applyProfile(profile);
    const names=profile.commissioning_only?[]:Object.keys(initialData);
    const result=await loadSections(names);
-   if(serial!==loadSerial.current||!barrier.canWrite(write))return;
-   const scope=[profile.id,profile.organization_id,profile.role,!!profile.commissioning_only,!!profile.can_commissioning].join(':');
-   const same=scope===loadedScope.current;
-   loadedScope.current=scope;
+   if(!current())return;
    if(result.values.tickets&&(!same||!ticketIds.current))ticketIds.current=new Set(result.values.tickets.map(t=>t.id));
-   else if(!same)ticketIds.current=null;
-   if(!same){setModals([]);setNotice('');}
-   else if(result.denied.length){setModals(old=>permittedModals(old,result.denied));if(result.denied.includes('tickets'))setNotice('');}
+   if(result.denied.length){setModals(old=>permittedModals(old,result.denied));if(result.denied.includes('tickets'))setNotice('');}
    const denied=Object.fromEntries(result.denied.map(name=>[name,[]]));
    if(result.denied.includes('tickets'))ticketIds.current=null;
-   setUser(current=>same?shareSnapshot(current,profile):profile);
-   setData(current=>same?shareSnapshot(current,{...current,...result.values,...denied}):{...initialData,...result.values});
+   setData(old=>shareSnapshot(old,{...old,...result.values,...denied}));
    setStaleSections(old=>shareSnapshot(old,result.failed));
    if(!background)window.dispatchEvent(new Event('liftcontrol-data-refreshed'));
-   if(profile.commissioning_only)setPage(current=>profile.can_commissioning?(['commissioning-chat','vacations','settings'].includes(current)?current:'commissioning'):'settings');
    setError('');
-  }catch(e){if(serial===loadSerial.current){
-   if([401,403].includes(e.status)){loadedScope.current=null;ticketIds.current=null;setUser(null);setData(initialData);setModals([]);setNotice('');setStaleSections([]);}
+  }catch(e){if(current()){
+   if([401,403].includes(e.status))applyProfile(null);
    setError(e.message);
   }}
   finally{barrier.endWrite(write);if(serial===loadSerial.current)setLoading(false);}
- },[barrier]);
+ },[applyProfile,barrier]);
  useEffect(()=>{load();const onError=()=>record('error','browser','runtime');const onReject=()=>record('error','browser','promise');window.addEventListener('error',onError);window.addEventListener('unhandledrejection',onReject);return()=>{window.removeEventListener('error',onError);window.removeEventListener('unhandledrejection',onReject);};},[load]);
  useEffect(()=>{
   document.title=user?.organization||'Рабочая панель';
@@ -223,16 +231,25 @@ export default function App(){
    setData(current=>shareSnapshot(current,{...current,...next}));
  },pollScope,!!user&&!loading&&!PREVIEW&&pollNames.length>0,undefined,true);
  useEffect(()=>{
-   if(!user||PREVIEW||user.commissioning_only)return;
+   if(!user||PREVIEW)return;
    const abort=new AbortController();
    let pending=false;
    const updateDuty=async()=>{
      if(pending||document.hidden)return;
+     const read=barrier.beginRead();
+     if(read===null)return;
      pending=true;
+     const current=()=>!abort.signal.aborted&&barrier.canRead(read);
      try{
        const profile=await api('me/',{signal:abort.signal});
-       if(!abort.signal.aborted)setUser(current=>current?.organization_id===profile.organization_id?profile:current);
-     }catch{/* API diagnostics retain poll failures. */}
+       if(!current())return;
+       if(profileScope(profile)!==loadedScope.current)await load(true,profile);
+       else applyProfile(profile);
+     }catch(error){
+       if(current()&&[401,403].includes(error.status)){
+         barrier.invalidate();applyProfile(null);setError(error.message);
+       }
+     }
      finally{pending=false;}
    };
    const period=setInterval(updateDuty,15000);
@@ -248,7 +265,7 @@ export default function App(){
      window.removeEventListener('focus',updateDuty);
      document.removeEventListener('visibilitychange',updateDuty);
    };
- },[user?.id,user?.organization_id,user?.commissioning_only,user?.duty_shift?.end,user?.next_duty_shift?.start]);
+ },[countScope,applyProfile,barrier,load,user?.duty_shift?.end,user?.next_duty_shift?.start]);
  const openedTicket=useRef(null),initialPushPage=useRef(page),latestTickets=useRef(data.tickets);
  latestTickets.current=data.tickets;
  useEffect(()=>{
@@ -370,7 +387,7 @@ export default function App(){
   {page==='home'&&!user.commissioning_only?<TopbarDuty user={user} onOpen={()=>go('duty')}/>:<span className="topbar-spacer"/>}
   {!PREVIEW&&<button className="icon-button quick-chat unread-shortcut" aria-label="Центр уведомлений" title="Центр уведомлений" onClick={()=>go('notifications')}><Bell size={23}/><UnreadBadge count={counts.unread}/></button>}
   {(!inCommissioning||user.can_commissioning&&user.notification_counts_api===1)&&<button className="icon-button quick-chat unread-shortcut" aria-label={inCommissioning?'Открыть чат наладчиков':'Открыть чат'} title={inCommissioning?'Чат наладчиков':'Чат'} onClick={()=>go(inCommissioning?'commissioning-chat':'chat')}><MessageSquare size={23}/><UnreadBadge count={inCommissioning?counts.commissioning_chat:sectionCount('chat')}/></button>}
- </header>}<main>{page!=='home'&&!fullPageChat&&staleNotice()}
+ </header>}<main key={countScope}>{page!=='home'&&!fullPageChat&&staleNotice()}
  {error&&<div className="error" role="alert">{error} <button onClick={load}>Повторить</button> <a href="/login/">Войти</a></div>}
  {!PREVIEW&&page==='home'&&<DutyStatus key={"duty-status:"+user.organization_id} user={user} data={data} onChanged={load} compact allowSwapRequest={false}/>}
  {page==='home'&&<HomeTickets key={countScope+':'+user.role} user={{...user,can_create_ticket:PREVIEW||user.can_create_ticket}} data={data} onOpen={t=>open('tickets',t)} onCreate={()=>open('tickets')} onRefresh={load} refreshing={loading} onAll={()=>go('tickets')} onLift={id=>{const lift=elevator(id);if(lift)open('lift',lift);}}/>}
