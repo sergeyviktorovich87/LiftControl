@@ -227,6 +227,14 @@ class PushReliabilityTests(TestCase):
         self.client.force_authenticate(dispatcher)
         content_url = f'/api/push/inbox/{row.pk}/?organization={self.company.pk}'
         response = self.client.get(content_url)
+        from .notification_inbox import with_category
+        self.assertTrue(with_category(NotificationInbox.objects.filter(pk=row.pk)).get().important)
+        ordinary = NotificationInbox.objects.create(
+            organization=self.company, user=dispatcher, event_type='ticket_delivery',
+            event_id=escalation.pk + 10000, target_id=ticket.pk, target_type='ticket_delivery',
+            kind='unconfirmed', title='Обычное предупреждение', is_entrapment=False,
+        )
+        self.assertFalse(with_category(NotificationInbox.objects.filter(pk=ordinary.pk)).get().important)
         self.assertEqual(response.status_code, 200, response.data)
         self.assertTrue(response.data['urgent'])
         add_event(ticket, self.admin, 'reassigned')
@@ -246,10 +254,19 @@ class PushReliabilityTests(TestCase):
         self.worker._organization_id = self.company.pk
         acknowledge_entrapment(self.worker, ticket.pk)
         self.assertTrue(entrapment_acknowledged(ticket))
+        from rest_framework.exceptions import PermissionDenied
+        new_tech = Technician.objects.create(full_name='Назначенный механик')
+        new_worker = self.user('new-worker', 'MECHANIC', new_tech)
+        new_worker._organization_id = self.company.pk
+        ticket.assigned_to = new_tech
+        ticket.save(update_fields=['assigned_to'])
         reassigned = add_event(ticket, self.admin, 'reassigned')
         self.assertFalse(entrapment_acknowledged(ticket))
-        for _ in range(2):
+        with self.assertRaises(PermissionDenied):
             acknowledge_entrapment(self.worker, ticket.pk)
+        self.assertFalse(entrapment_acknowledged(ticket))
+        for _ in range(2):
+            acknowledge_entrapment(new_worker, ticket.pk)
         self.assertTrue(entrapment_acknowledged(ticket))
         self.assertEqual(ticket.events.filter(action='entrapment_acknowledged', pk__gt=reassigned.pk).count(), 1)
         receipt = TicketDeliveryReceipt.objects.get(event=reassigned)
