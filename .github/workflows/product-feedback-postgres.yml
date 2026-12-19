@@ -1,0 +1,72 @@
+name: Product feedback PostgreSQL backup and rollback
+on:
+  pull_request:
+    paths: ['backend/core/product_feedback.py', 'backend/core/models.py', 'backend/core/migrations/0051_product_feedback.py', 'backend/core/migrations/0052_product_feedback_idempotency.py', 'tests/product_feedback_postgres.py', '.github/workflows/product-feedback-postgres.yml']
+permissions:
+  contents: read
+jobs:
+  feedback-postgres:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_DB: feedback_source
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-only-feedback-admin
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      DB_ENGINE: postgresql
+      DB_HOST: 127.0.0.1
+      DB_NAME: feedback_source
+      DB_PORT: '5432'
+      DB_USER: feedback_app
+      DB_PASSWORD: ci-only-feedback-app
+      DJANGO_DEBUG: 'True'
+      DJANGO_ALLOWED_HOSTS: testserver,localhost
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r backend/requirements.txt
+      - name: Migrate synthetic legacy database and save photo with non-admin role
+        run: |
+          python - <<'PY'
+          import psycopg
+          with psycopg.connect("host=127.0.0.1 user=postgres password=ci-only-feedback-admin dbname=feedback_source") as db:
+              db.execute("CREATE ROLE feedback_app LOGIN PASSWORD 'ci-only-feedback-app'")
+              db.execute("CREATE SCHEMA app AUTHORIZATION postgres")
+              db.execute("GRANT USAGE ON SCHEMA app TO feedback_app")
+              db.execute("ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA app GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO feedback_app")
+              db.execute("ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA app GRANT USAGE, SELECT ON SEQUENCES TO feedback_app")
+          PY
+          DB_USER=postgres DB_PASSWORD=ci-only-feedback-admin python backend/manage.py migrate core 0050 --noinput
+          DB_USER=postgres DB_PASSWORD=ci-only-feedback-admin python backend/manage.py migrate sessions --noinput
+          python tests/product_feedback_postgres.py baseline "$RUNNER_TEMP/feedback.json"
+          DB_USER=postgres DB_PASSWORD=ci-only-feedback-admin python backend/manage.py migrate --noinput
+          python tests/product_feedback_postgres.py seed "$RUNNER_TEMP/feedback.json"
+      - name: Restore fresh DB and smoke old application code without reverse migration
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          umask 077
+          docker exec "$POSTGRES_CONTAINER" pg_dump -U postgres -Fc feedback_source > "$RUNNER_TEMP/feedback.dump"
+          docker exec "$POSTGRES_CONTAINER" createdb -U postgres -T template0 feedback_restore
+          docker exec -i "$POSTGRES_CONTAINER" pg_restore -U postgres --exit-on-error -d feedback_restore < "$RUNNER_TEMP/feedback.dump"
+          DB_NAME=feedback_restore python tests/product_feedback_postgres.py restore "$RUNNER_TEMP/feedback.json"
+          old_dir="$(mktemp -d)"
+          git archive d5a95703ee3c35262fd3961ca9af085c30ae0844 backend | tar -x -C "$old_dir"
+          DB_NAME=feedback_restore FEEDBACK_BACKEND_ROOT="$old_dir/backend" python tests/product_feedback_postgres.py old "$RUNNER_TEMP/feedback.json"
+          DB_NAME=feedback_restore python tests/product_feedback_postgres.py restore "$RUNNER_TEMP/feedback.json"
+          rm -f "$RUNNER_TEMP/feedback.dump" "$RUNNER_TEMP/feedback.json"
