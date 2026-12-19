@@ -107,6 +107,14 @@ async def verify(company,sessions,accepted_time):
                     page.once('dialog', lambda prompt:prompt.accept())
                     await draft.get_by_role('button',name='Закрыть',exact=True).click()
                     await expect(draft).to_have_count(0)
+                    inactive.clear()
+                    page.on('request',unexpected_request)
+                    try:
+                        async with page.expect_response(lambda r:'/api/home/feed/?' in r.url,timeout=12000):
+                            await page.evaluate("window.dispatchEvent(new Event('focus'))")
+                        assert not inactive,inactive
+                    finally:
+                        page.remove_listener('request',unexpected_request)
                     # Hold the filtered request while real cards and pagination
                     # stay matched. Supersede it with another filter and release
                     # it last: its response must not overwrite newer data.
