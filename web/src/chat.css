@@ -155,3 +155,6 @@
 .chat-shell .chat-warehouse-reference{grid-template-columns:20px minmax(0,1fr) 17px;max-width:100%;white-space:normal}
 .chat-warehouse-reference strong{font-size:.875rem}
 .chat-warehouse-reference span{overflow-wrap:anywhere}
+
+.chat-shell .messenger-header>.messenger-home{position:static;flex:0 0 42px;width:42px;min-width:42px;height:44px;margin:0;padding:0;place-items:center;display:grid;}
+@media(max-width:440px){.chat-shell .messenger-header>.messenger-home{flex-basis:40px;width:40px;min-width:40px;}}
