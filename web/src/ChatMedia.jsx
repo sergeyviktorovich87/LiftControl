@@ -1,6 +1,7 @@
 import MessageReceipt from './MessageReceipt';
 import HomeNavigationButton from './HomeNavigationButton';
 import Avatar from './Avatar';
+import {PresenceMark} from './Presence';
 import {MAX_FILE_BYTES,MAX_MULTIPART_FILES} from './uploadLimits.js';
 import MediaLibrary from './MediaLibrary';
 import React,{useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
@@ -206,7 +207,7 @@ export default function ChatMedia({user,data,initialReference,onReferenceChange,
      {!own&&(showAuthor?<Avatar className="messenger-initial" name={m.author_name||'?'} url={m.author_avatar_url}/>:<span className="messenger-initial-space" aria-hidden="true"/>)}
      <MessageReceipt user={user} target={commissioning?'commissioning_chat':'chat'} id={m.id} own={own} receipt={m.receipt}>
       <article id={'chat-message-'+m.id} className="messenger-bubble" aria-label={!own&&!showAuthor?m.author_name:undefined}>
-    {showAuthor&&<b className="messenger-author">{m.author_name}</b>}{m.reply&&<button type="button" className="messenger-quote" onClick={()=>openMessage(m.reply.id)}><b>{m.reply.author_name}</b><span>{m.reply.body}</span></button>}
+    {showAuthor&&<b className="messenger-author">{m.author_name} <PresenceMark id={m.author}/></b>}{m.reply&&<button type="button" className="messenger-quote" onClick={()=>openMessage(m.reply.id)}><b>{m.reply.author_name}</b><span>{m.reply.body}</span></button>}
 <div className="chat-attachments">{(m.attachments||[]).map(a=>a.content_type?.startsWith('video/')?<video key={a.id} src={a.url} controls playsInline preload="metadata" poster={a.preview_url||undefined}/>:a.content_type&&!a.content_type.startsWith('image/')?<a className="messenger-file" key={a.id} href={a.url} target="_blank" rel="noreferrer"><FileText/>{a.name||'Скачать файл'}</a>:<a href={a.url} key={a.id} target="_blank" rel="noreferrer"><img src={a.preview_url||a.url} alt="Фото в чате" loading="lazy"/></a>)}</div>
     {m.body&&<p>{m.body}</p>}
     {m.reference?.kind==='warehouse'?<button className="chat-reference chat-warehouse-reference" type="button" onClick={()=>onOpenReference?.(m.reference)}>

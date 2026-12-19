@@ -1,0 +1,49 @@
+name: Presence PostgreSQL and old-code compatibility
+on: [pull_request]
+permissions: {contents: read}
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_DB: presence_synthetic
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: presence-ci-only
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      DB_ENGINE: postgresql
+      DB_HOST: 127.0.0.1
+      DB_NAME: presence_synthetic
+      DB_PORT: '5432'
+      DB_USER: postgres
+      DB_PASSWORD: presence-ci-only
+      DJANGO_DEBUG: 'True'
+      DJANGO_ALLOWED_HOSTS: testserver,localhost
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: python -m pip install -r backend/requirements.txt
+      - name: Apply exact .119 then migrate and launch old code on forward schema
+        run: |
+          set -euo pipefail
+          previous="$(mktemp -d)"
+          git archive 3ffaae4a673db9534e5e3854791d15f9abc4db93 backend | tar -x -C "$previous"
+          python "$previous/backend/manage.py" migrate --noinput
+          python "$previous/backend/manage.py" check
+          python backend/manage.py migrate --noinput
+          python backend/manage.py test core.tests_presence -v 2
+          python backend/manage.py shell -c "from django.contrib.auth import get_user_model; from django.utils import timezone; from core.models import MemberPresence,Membership,Organization; org=Organization.objects.create(name='Presence schema check'); user=get_user_model().objects.create_user('presence-rollback-fixture'); member=Membership.objects.create(user=user,organization=org,role='DISPATCHER'); MemberPresence.objects.create(member=member,last_seen=timezone.now())"
+          python "$previous/backend/manage.py" check
+          python "$previous/backend/manage.py" shell -c "from django.test import Client; from core.models import Membership; assert Client().get('/api/health/').json()['version']=='0.13.119'; member=Membership.objects.get(user__username='presence-rollback-fixture'); assert member.role=='DISPATCHER'; member.can_commissioning=True; member.save(update_fields=['can_commissioning'])"
+          python backend/manage.py shell -c "from core.models import MemberPresence; row=MemberPresence.objects.get(member__user__username='presence-rollback-fixture'); assert row.last_seen and row.member.can_commissioning; print('PASS .119 code on forward schema preserves existing presence')"

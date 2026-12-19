@@ -18,9 +18,9 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT/'backend'))
 
 
-def browser_context(browser, base, cookie):
+def browser_context(browser, base, cookie, *, service_workers='allow'):
     context = browser.new_context(viewport={'width':390,'height':844},is_mobile=True,has_touch=True,
-                                  color_scheme='dark',accept_downloads=True)
+                                  color_scheme='dark',accept_downloads=True,service_workers=service_workers)
     context.add_cookies([{'name':'sessionid','value':cookie,'url':base}])
     return context
 
@@ -207,6 +207,122 @@ def exercise_home_navigation(browser, base, company, accounts):
                 expect(page.locator('.home-workspace')).to_be_visible()
 
 
+def exercise_presence(browser, base, company, accounts):
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import timedelta
+    from django.contrib.auth import get_user_model
+    from django.db import connections
+    from django.utils import timezone
+    from core.models import MemberPresence, Membership
+
+    def db_fixture(operation):
+        # Playwright's sync API owns a running event loop on this thread.
+        def run():
+            try:
+                return operation()
+            finally:
+                connections.close_all()
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            return executor.submit(run).result()
+
+    # A worker can take ownership of fetches and bypass page routing. This
+    # fixture controls HTTP ordering; the other chat tests leave SW enabled.
+    with browser_context(browser, base, accounts[0], service_workers='block') as a, \
+         browser_context(browser, base, accounts[1], service_workers='block') as b:
+        watcher=a.new_page(); colleague=b.new_page()
+        for client in (watcher,colleague):
+            client.add_init_script("""window.__presenceHidden=false;
+                Object.defineProperty(document,'visibilityState',{get:()=>window.__presenceHidden?'hidden':'visible'});
+                window.__presenceClockOffset=0;
+                const actualPerformanceNow=performance.now.bind(performance);
+                Object.defineProperty(performance,'now',{value:()=>actualPerformanceNow()+window.__presenceClockOffset});""")
+        def pulse(response):
+            return response.url.endswith('/api/presence/') and response.request.method=='POST'
+        with colleague.expect_response(pulse) as first:
+            colleague.goto(f'{base}/?organization={company}#home')
+        assert first.value.ok
+        with watcher.expect_response(pulse) as directory:
+            watcher.goto(f'{base}/?organization={company}#chat')
+        assert directory.value.ok
+        watcher.get_by_role('button',name='Сотрудники с доступом к общему чату').click()
+        people=watcher.get_by_role('dialog',name='Сотрудники с доступом')
+        label=people.get_by_text('Тестовый диспетчер с очень длинным именем').locator('..').locator('.presence-mark')
+        expect(label).to_have_text('● В сети')
+        people.get_by_role('button',name='Закрыть',exact=True).click()
+        expect(people).to_have_count(0)
+        def request_for(scope):
+            return lambda req: (req.url.endswith('/api/presence/') and req.method=='POST'
+                                and req.post_data_json.get('scope')==scope)
+        with watcher.expect_response(lambda res: request_for('self')(res.request)) as home_pulse:
+            watcher.evaluate("location.hash='#home'")
+        assert home_pulse.value.ok
+        expect(watcher.get_by_role('heading',name='Заявки за сегодня',exact=True)).to_be_visible()
+        held=[]
+        def hold_revalidation(route):
+            if request_for('operations')(route.request):held.append(route)
+            else:route.continue_()
+        watcher.route('**/api/presence/',hold_revalidation)
+        with watcher.expect_request(request_for('operations'),timeout=5000) as chat_request:
+            watcher.evaluate("location.hash='#chat'")
+        # Request and route callbacks are independent browser protocol events.
+        for _ in range(20):
+            if held:break
+            watcher.wait_for_timeout(25)
+        assert len(held)==1 and held[0].request.url==chat_request.value.url, 'The returning chat request must be held before sampling the UI'
+        watcher.get_by_role('button',name='Сотрудники с доступом к общему чату').click()
+        expect(people).to_be_visible()
+        expect(label).to_have_count(0)
+        with watcher.expect_response(pulse) as failed:
+            held[0].fulfill(status=503,json={'detail':'Temporary synthetic failure'})
+        assert failed.value.status==503
+        expect(label).to_have_count(0)
+        watcher.unroute('**/api/presence/',hold_revalidation)
+        with watcher.expect_response(pulse) as revalidated:
+            watcher.evaluate("window.dispatchEvent(new Event('online'))")
+        assert revalidated.value.ok
+        expect(label).to_have_text('● В сети')
+        local_requests=[]
+        watcher.on('request',lambda r: local_requests.append(r.url) if r.url.endswith('/api/presence/') else None)
+        watcher.evaluate("window.__presenceClockOffset=125000")
+        expect(label).to_have_text('Был 2 мин назад',timeout=12000)
+        assert not local_requests,local_requests
+        watcher.evaluate("window.__presenceClockOffset=0")
+        received=[]
+        colleague.on('request',lambda r: received.append(r.url) if r.url.endswith('/api/presence/') else None)
+        colleague.evaluate("""window.__presenceHidden=true;
+            document.dispatchEvent(new Event('visibilitychange'));window.dispatchEvent(new Event('online'));""")
+        colleague.wait_for_timeout(350)
+        assert not received
+        updated=db_fixture(lambda: MemberPresence.objects.filter(member__user__username='private-browser-1').update(
+            last_seen=timezone.now()-timedelta(seconds=125)))
+        assert updated==1
+        with watcher.expect_response(pulse) as aged:
+            watcher.evaluate("window.dispatchEvent(new Event('online'))")
+        assert aged.value.ok
+        expect(label).to_have_text('Был 2 мин назад')
+        with colleague.expect_response(pulse) as returned:
+            colleague.evaluate("window.__presenceHidden=false;document.dispatchEvent(new Event('visibilitychange'));")
+        assert returned.value.ok
+        with watcher.expect_response(pulse) as fresh:
+            watcher.evaluate("window.dispatchEvent(new Event('online'))")
+        assert fresh.value.ok
+        expect(label).to_have_text('● В сети')
+        def create_unseen_staff():
+            never=get_user_model().objects.create_user('never-present-'+uuid4().hex,first_name='Сотрудник без сигнала')
+            Membership.objects.create(user=never,organization_id=company,role='DISPATCHER')
+            return never.pk
+        never_id=db_fixture(create_unseen_staff)
+        try:
+            with watcher.expect_response(pulse) as staff:
+                watcher.goto(f'{base}/?organization={company}#technicians')
+            assert staff.value.ok
+            row=watcher.locator('.mech-person').filter(has_text='Сотрудник без сигнала')
+            expect(row.locator('.presence-mark')).to_have_text('Нет данных')
+        finally:
+            db_fixture(lambda: get_user_model().objects.filter(pk=never_id).delete())
+        print('PWA presence: two sessions, real respondent, no background heartbeat, expired, restored and unknown staff')
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix='lc-private-chat-browser-') as name:
         temp = Path(name)
@@ -253,11 +369,13 @@ def main():
                         exercise(browser,base,company.pk,cookies)
                         exercise_catch_up(browser,base,company.pk,cookies)
                         exercise_home_navigation(browser,base,company.pk,cookies)
+                        exercise_presence(browser,base,company.pk,cookies)
                     finally:
                         browser.close()
                     browser = playwright.webkit.launch()
                     try:
                         exercise_home_navigation(browser,base,company.pk,cookies)
+                        exercise_presence(browser,base,company.pk,cookies)
                     finally:
                         browser.close()
             except Exception:

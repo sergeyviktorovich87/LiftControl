@@ -4,6 +4,7 @@ import {ArrowLeft,Camera,ChevronRight,FileText,LockKeyhole,Paperclip,Plus,Search
 import HomeNavigationButton from './HomeNavigationButton';
 import ChatMedia from './ChatMedia';
 import Avatar from './Avatar';
+import {PresenceMark} from './Presence';
 import {Dialog} from './components';
 import {api} from './api';
 import {prepareImages} from './imageCompression';
@@ -25,7 +26,7 @@ function People({title,people,error,loading,close,onPick,userId,isGroup=false}){
   {onPick&&<input className="private-person-search" aria-label="Найти сотрудника" placeholder="Имя сотрудника" value={query} onChange={e=>setQuery(e.target.value)}/>}
   {error&&<p className="error" role="alert">{error}</p>}
   <div className="private-people" aria-busy={loading}>
-   {matching.map(p=>{const content=<><Avatar className="messenger-initial" name={p.name} url={p.avatar_url}/><span><b>{p.name}{p.id===userId&&' (вы)'}</b><small>{roleLabel[p.role]||''}</small></span></>;
+   {matching.map(p=>{const content=<><Avatar className="messenger-initial" name={p.name} url={p.avatar_url}/><span><b>{p.name}{p.id===userId&&' (вы)'} <PresenceMark id={p.id}/></b><small>{roleLabel[p.role]||''}</small></span></>;
     return onPick?<button className="private-person" key={p.id} onClick={()=>onPick(p)}>{content}<ChevronRight size={17}/></button>:<div className="private-person" key={p.id}>{content}</div>;
    })}
    {!loading&&!error&&!matching.length&&<p className="muted">{query?'Никого не найдено':'Нет доступных сотрудников'}</p>}
@@ -96,7 +97,7 @@ export default function ChatWorkspace({user,commissioning=false,onBack,onHome,op
    {listingError&&<p className="error" role="alert">{listingError}</p>}
    {!listing.dialogs.length&&listingReady&&!listingError&&<p className="empty">Личных диалогов пока нет</p>}
    {listing.dialogs.map(d=><button type="button" className="private-person private-dialog-row" key={d.id} onClick={()=>openPrivate(d.id)}>
-    <Avatar className="messenger-initial" name={d.participant.name} url={d.participant.avatar_url}/><span><b>{d.participant.name}</b><small>{d.last_message?(d.last_message.has_attachments?'Сообщение с вложением':'Сообщение'):'Нет сообщений'}</small></span>
+    <Avatar className="messenger-initial" name={d.participant.name} url={d.participant.avatar_url}/><span><b>{d.participant.name} <PresenceMark id={d.participant.id}/></b><small>{d.last_message?(d.last_message.has_attachments?'Сообщение с вложением':'Сообщение'):'Нет сообщений'}</small></span>
     {d.last_message&&<time>{date(user,d.last_message.created_at)}</time>}{d.unread>0&&<b className="private-count" aria-label={'Непрочитанных: '+d.unread}>{badge(d.unread)}</b>}
    </button>)}
   </div></div></div>
@@ -250,7 +251,7 @@ function PrivateDialog({request,id,user,section,onBack,onHome,onRead}){
  return <section className="messenger private-chat" aria-label="Личный диалог">
   <header className="messenger-header"><button type="button" className="icon-button messenger-back" aria-label="К личным чатам" onClick={onBack}><ArrowLeft/></button>{onHome&&<HomeNavigationButton compact disabled={busy} onHome={()=>{if((!text.trim()&&!files.length)||window.confirm('Несохранённое сообщение будет потеряно. Перейти домой?'))onHome();}}/>}
    {dialog?<Avatar className="messenger-avatar" name={dialog.participant.name} url={dialog.participant.avatar_url}/>:<span className="messenger-avatar"><LockKeyhole size={22}/></span>}
-   <div className="messenger-title"><h1 title={dialog?.participant.name}>{dialog?.participant.name||'Личный диалог'}</h1>
+   <div className="messenger-title"><h1 title={dialog?.participant.name}>{dialog?.participant.name||'Личный диалог'}</h1><PresenceMark id={dialog?.participant.id}/>
     {dialog&&<button type="button" className="messenger-subtitle" title={user.organization+' · '+section} aria-label="Участники личного диалога" onClick={()=>setShowPeople(true)}><span>Личный · {user.organization} · {section} · 2 уч.</span><ChevronRight size={13}/></button>}
    </div>
    <button type="button" className="icon-button" aria-label="Поиск по личному диалогу" aria-expanded={search} disabled={!dialog} onClick={()=>{setSearch(v=>!v);setQuery('');}}><Search/></button>
