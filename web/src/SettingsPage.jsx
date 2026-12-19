@@ -1,4 +1,4 @@
-import React,{useEffect,useRef,useState} from 'react';
+import React,{useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {UserRound,Bell,Palette,Building2,Users,Smartphone,Activity,ChevronRight,ArrowLeft,Download,Copy,LogOut,ShieldCheck,House,CalendarDays,Database} from 'lucide-react';
 import {PREVIEW,diagnosticEvents,download,record} from './api';
 import {roles} from './demo';
@@ -38,6 +38,16 @@ export default function SettingsPage({user,data,onChanged,onAvatarChange,appeara
  const [visited,setVisited]=useState(()=>new Set([resolve(route())]));
  const visit=id=>setVisited(old=>old.has(id)?old:new Set([...old,id]));
  const heading=useRef(),navigation=useRef(),initial=useRef(true);
+ useLayoutEffect(()=>{
+  const nav=navigation.current;
+  const topbar=nav?.closest('.shell')?.querySelector('.topbar');
+  if(!nav||!topbar)return;
+  const measure=()=>nav.style.setProperty('--settings-topbar-height',Math.ceil(topbar.getBoundingClientRect().height)+'px');
+  measure();
+  const observer=new ResizeObserver(measure);
+  observer.observe(topbar);
+  return()=>observer.disconnect();
+ },[]);
  useEffect(()=>{
   const change=()=>{const id=resolve(route());visit(id);setActive(id);setDetail(!!route());};
   change();

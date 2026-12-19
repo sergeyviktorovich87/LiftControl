@@ -3,6 +3,7 @@ import {Plus,ChevronRight,RefreshCw,TriangleAlert} from 'lucide-react';
 import {api,record} from './api';
 import {DutyAssignmentBanner} from './DutyAssignment';
 import {useLiveRefresh} from './liveRefresh';
+import {shareSnapshot} from './refreshSnapshots.mjs';
 import HomeTicketRows from './HomeTicketRows';
 import LegacyHomeTickets from './LegacyHomeTickets';
 import HomeSidebar from './HomeSidebar';
@@ -15,7 +16,7 @@ export default function HomeTickets(props){
 }
 function FeedBackLayer({onBack}){useBackLayer(onBack);return null;}
 
-function DailyHome({user,data,onOpen,onCreate,onRefresh,onAll,onLift}){
+function DailyHome({user,data,onOpen,onCreate,onAll,onLift}){
  const [feed,setFeed]=useState(null),[condition,setCondition]=useState(null),[error,setError]=useState(''),[conditionError,setConditionError]=useState(''),[busy,setBusy]=useState(false);
  const [view,setView]=useState('today'),[filter,setFilter]=useState('all'),[mine,setMine]=useState(false),[page,setPage]=useState(1);
  const serial=useRef(0),conditionSerial=useRef(0),mounted=useRef(true);
@@ -24,14 +25,14 @@ function DailyHome({user,data,onOpen,onCreate,onRefresh,onAll,onLift}){
  const requestKey=[scope,view,filter,mine,page].join(':');
  const load=async(signal)=>{
   const id=++serial.current;
-  setBusy(true);
+  if(feed?.requestKey!==requestKey)setBusy(true);
   const params=new URLSearchParams({view,state:filter,page:String(page),mine:mine?'1':'0'});
   const current=()=>mounted.current&&!signal?.aborted&&id===serial.current;
   try{
    const value=await api('home/feed/?'+params,{signal});
-   if(current()){setFeed({...value,requestKey,criteria:{view,filter,mine}});setError('');}
+   if(current()){setFeed(old=>shareSnapshot(old,{...value,requestKey,criteria:{view,filter,mine}}));setError('');}
   }catch(e){
-   if(current()){setError(e.message);record('error','home/feed',e.status||'network');}
+   if(current()){if([401,403].includes(e.status))setFeed(null);setError(e.message);record('error','home/feed',e.status||'network');}
   }finally{if(current())setBusy(false);}
  };
  const loadCondition=async signal=>{
@@ -39,8 +40,8 @@ function DailyHome({user,data,onOpen,onCreate,onRefresh,onAll,onLift}){
   const current=()=>mounted.current&&!signal?.aborted&&id===conditionSerial.current;
   try{
    const value=await api('home/condition/',{signal});
-   if(current()){setCondition(value);setConditionError('');}
-  }catch{if(current())setConditionError('Не удалось обновить состояние лифтов.');}
+   if(current()){setCondition(old=>shareSnapshot(old,value));setConditionError('');}
+  }catch(e){if(current()){if([401,403].includes(e.status))setCondition(null);setConditionError('Не удалось обновить состояние лифтов.');}}
  };
  useEffect(()=>{const abort=new AbortController();loadCondition(abort.signal);return()=>abort.abort();},[scope]);
  useEffect(()=>{const abort=new AbortController();load(abort.signal);return()=>abort.abort();},[requestKey]);
@@ -59,7 +60,7 @@ function DailyHome({user,data,onOpen,onCreate,onRefresh,onAll,onLift}){
  const resetView=next=>{setView(next);setFilter('all');setMine(false);setPage(1);};
  const switchView=next=>{if(next==='today'&&shown.view!=='today'&&backNavigation.back())return;resetView(next);};
  useEffect(()=>{const home=()=>resetView('today');window.addEventListener('liftcontrol-home-requested',home);return()=>window.removeEventListener('liftcontrol-home-requested',home);},[]);
- const refresh=()=>{load();loadCondition();onRefresh?.();};
+ const refresh=()=>{load();loadCondition();};
  const since=feed?.since?new Date(feed.since).toLocaleString('ru-RU',{timeZone:zone,day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'';
  const title=shown.view==='older'?'Ранее незакрытые заявки':shown.view==='alarms'?'Открытые застревания':'Заявки за сегодня';
  return <section className="home-workspace home-daily">{view!=='today'&&<FeedBackLayer onBack={()=>resetView('today')}/>}<DutyAssignmentBanner user={user}/>
