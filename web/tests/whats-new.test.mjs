@@ -1,24 +1,29 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {claimReleaseNotes} from '../src/whatsNew.mjs';
+import {claimReleaseSummary,releaseHistory} from '../src/whatsNew.mjs';
 function storage(){
- const entries=new Map();
- return {getItem:key=>entries.get(key),setItem:(key,value)=>entries.set(key,value)};
+ const m=new Map();
+ return {get length(){return m.size;},key:i=>[...m.keys()][i],getItem:k=>m.get(k),setItem:(k,v)=>m.set(k,v)};
 }
-test('opens once per version and honors a persisted claim after reload',()=>{
- const browser={localStorage:storage(),sessionStorage:storage()};
- assert.equal(claimReleaseNotes('1',browser),true);
- assert.equal(claimReleaseNotes('1',browser),false);
- assert.equal(claimReleaseNotes('2',browser),true);
- browser.localStorage.setItem('liftcontrol-whats-new:3','1');
- assert.equal(claimReleaseNotes('3',browser),false);
+const notes=Object.fromEntries(['1.0.2','1.0.9','1.0.10','1.0.11'].map(v=>[v,[v]]));
+test('legacy mark: combines missed versions numerically, does not include future',()=>{
+ const localStorage=storage(),browser={localStorage,sessionStorage:storage()};
+ localStorage.setItem('liftcontrol-whats-new:1.0.2','1');
+ assert.deepEqual(claimReleaseSummary('1.0.10',browser,notes).map(([v])=>v),['1.0.10','1.0.9']);
+ assert.deepEqual(claimReleaseSummary('1.0.10',browser,notes),[]);
+ assert.deepEqual(claimReleaseSummary('1.0.9',browser,notes),[]);
+});
+test('unknown initial version does not claim skipped releases; history remains available',()=>{
+ const browser={localStorage:storage()};
+ assert.deepEqual(claimReleaseSummary('1.0.11',browser,notes).map(([v])=>v),['1.0.11']);
+ assert.equal(releaseHistory(notes,'1.0.11').length,4);
 });
 test('blocked local storage falls back to session storage',()=>{
  const browser={get localStorage(){throw new Error('blocked');},sessionStorage:storage()};
- assert.equal(claimReleaseNotes('4',browser),true);
- assert.equal(browser.sessionStorage.getItem('liftcontrol-whats-new:4'),'1');
+ assert.equal(claimReleaseSummary('2.0.4',browser,{'2.0.4':['fix']}).length,1);
+ assert.equal(browser.sessionStorage.getItem('liftcontrol-whats-new.latest'),'2.0.4');
 });
-test('blocked browser storage never prevents using the page',()=>{
- assert.equal(claimReleaseNotes('5',{}),true);
- assert.equal(claimReleaseNotes('5',{}),false);
+test('blocked storage never prevents using the page',()=>{
+ assert.equal(claimReleaseSummary('3.0.0',{}, {'3.0.0':['new']}).length,1);
+ assert.deepEqual(claimReleaseSummary('3.0.0',{}, {'3.0.0':['new']}),[]);
 });
