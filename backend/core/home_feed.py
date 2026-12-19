@@ -7,6 +7,7 @@ from django.utils import timezone
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
+from rest_framework import serializers
 from .access import MemberAccess, admin_user, audit, org, technician_id
 from .duty_routing import policy_for
 from .models import Elevator, HomePreference, Organization, Ticket
@@ -21,6 +22,33 @@ def preferences(company):
     return {**{key:getattr(row,key) if row else value for key,value in DEFAULTS.items()},
             'updated_at':row.updated_at.isoformat() if row else None}
 
+
+
+# The pulse is only for optional in-app toasts. It is not the active alarm
+# list, an alarm receipt or a replacement for the existing urgent transport.
+TICKET_PULSE_SIZE = 32
+
+
+@api_view(['GET'])
+@permission_classes([MemberAccess])
+def ticket_pulse(request):
+    company = org(request.user)
+    rows = Ticket.objects.filter(organization=company)
+    head = rows.order_by('-pk').values_list('pk',flat=True).first() or 0
+    after = request.query_params.get('after')
+    result = {'cursor': head, 'items': [], 'has_more': False}
+    if after is not None:
+        after = serializers.IntegerField(min_value=0,max_value=2**63-1).run_validation(after)
+        if after < head:
+            current = list(rows.filter(pk__gt=after,pk__lte=head,status=Ticket.Status.NEW).exclude(
+                created_by=request.user,
+            ).order_by('pk').values('id','building__address','elevator__building__address')[:TICKET_PULSE_SIZE+1])
+            window = current[:TICKET_PULSE_SIZE]
+            result['items'] = [{'id': row['id'], 'address': row['building__address'] or row['elevator__building__address'] or ''}
+                               for row in window]
+            if len(current) > TICKET_PULSE_SIZE:
+                result['cursor'], result['has_more'] = window[-1]['id'], True
+    return Response(result,headers={'Cache-Control':'private, no-store'})
 
 @api_view(['GET','PUT'])
 @permission_classes([MemberAccess])
