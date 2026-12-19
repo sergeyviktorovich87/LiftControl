@@ -7,7 +7,11 @@ from pathlib import Path
 import sys
 from uuid import UUID
 
-sys.path.insert(0, os.environ.get('FEEDBACK_BACKEND_ROOT',str(Path(__file__).resolve().parents[2]/'backend')))
+repo_root = Path(__file__).resolve().parent.parent
+backend_root = Path(os.environ.get('FEEDBACK_BACKEND_ROOT', str(repo_root / 'backend'))).resolve()
+if not (backend_root / 'liftcontrol' / 'settings.py').is_file():
+    raise RuntimeError(f'Feedback smoke backend root does not contain LiftControl: {backend_root}')
+sys.path.insert(0, str(backend_root))
 os.environ.setdefault('DJANGO_SETTINGS_MODULE','liftcontrol.settings')
 import django
 django.setup()
