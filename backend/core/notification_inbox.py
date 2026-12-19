@@ -241,6 +241,7 @@ def _visible_inbox(user, company):
 def with_category(rows):
     return rows.annotate(important=Case(
         When(is_entrapment=True, kind__in=IMPORTANT_TICKET_EVENTS, then=Value(True)),
+        When(is_entrapment=True, event_type='ticket_delivery', kind='unconfirmed', then=Value(True)),
         default=Value(False),
     ))
 
@@ -384,7 +385,7 @@ def inbox(request):
             'category': ('commissioning' if separate and row.target_type in ('commissioning', 'commissioning_chat', 'commissioning_private_chat')
                          else 'entrapment' if row.important else 'ordinary'),
         }
-        if row.important:
+        if row.important and row.event_type != 'ticket_delivery':
             item['title'] = f'Застревание · заявка №{row.target_id}'
         elif row.event_type == 'ticket':
             item['title'] = f'{TICKET_TITLES.get(row.kind, "Заявка")} №{row.target_id}'
