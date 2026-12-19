@@ -1,6 +1,6 @@
 import React,{useEffect,useState} from 'react';
 import {api,record} from './api';
-import {syncPush,preferPush,pushPreference,withPushDeviceLock} from './pushSubscription';
+import {syncPush,preferPush,pushPreference,withPushDeviceLock,assertPushAccount} from './pushSubscription';
 export default function PushControls({user}){
  const [config,setConfig]=useState(null),[enabled,setEnabled]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
  const eligible=true;
@@ -30,6 +30,7 @@ export default function PushControls({user}){
  };
  const run=async fn=>{if(busy)return;setBusy(true);setMessage('');try{await fn();}catch(e){record('notification','setup',e.name||'error');setMessage(e.message||'Не удалось подключить уведомления.');}finally{setBusy(false);}};
  const enable=()=>run(async()=>{
+   await assertPushAccount(user);
    await readyWorker();
    if(!await syncPush(user,{enable:true}))throw Error('Не удалось зарегистрировать это устройство. Повторите попытку.');
    setEnabled(true);
@@ -37,13 +38,19 @@ export default function PushControls({user}){
  });
  const disable=()=>run(async()=>{
    await withPushDeviceLock(async()=>{
-     preferPush(user,false);setEnabled(false);
+     await assertPushAccount(user);
      const reg=await navigator.serviceWorker.getRegistration('/');const sub=await reg?.pushManager.getSubscription();
-     if(sub){try{await api('push/subscription/',{method:'DELETE',organization:user.organization_id,body:{endpoint:sub.endpoint}});}finally{await sub.unsubscribe();}}
+     const before=pushPreference(user);
+     preferPush(user,false);
+     try{
+       if(sub)await api('push/subscription/',{method:'DELETE',organization:user.organization_id,body:{endpoint:sub.endpoint,expected_user:user.id}});
+     }catch(e){if(pushPreference(user)==='0')preferPush(user,before==='0'?false:before==='1'?true:null);throw e;}
+     setEnabled(false);
    });
    setMessage('Уведомления отключены на этом устройстве.');
  });
  const test=()=>run(async()=>{
+   await assertPushAccount(user);
    const ready=await readyWorker();
    await ready.showNotification(user.organization+' — проверка',{
      body:'Проверка системного уведомления и настроек звука телефона.',
@@ -56,10 +63,11 @@ export default function PushControls({user}){
  const serverTest=()=>run(async()=>withPushDeviceLock(async()=>{
    const needsEnable=()=>Error('Включите уведомления на этом устройстве, затем повторите проверку доставки.');
    if(pushPreference(user)==='0'||Notification.permission!=='granted')throw needsEnable();
+   await assertPushAccount(user);
    const registration=await navigator.serviceWorker.getRegistration('/');
    const subscription=await registration?.pushManager.getSubscription();
    if(!subscription||pushPreference(user)==='0')throw needsEnable();
-   const result=await api('push/test/',{method:'POST',organization:user.organization_id,body:{endpoint:subscription.endpoint}});
+   const result=await api('push/test/',{method:'POST',organization:user.organization_id,body:{endpoint:subscription.endpoint,expected_user:user.id}});
    setProbe(result.id);setMessage('Проверка поставлена в серверную очередь. Ожидаю подтверждение показа на устройстве.');
  }));
  return <div className="setting-row"><div><h2>Включение уведомлений</h2><p>Новая заявка, принятие и завершение — в уведомлениях телефона, включая фон приложения.</p>

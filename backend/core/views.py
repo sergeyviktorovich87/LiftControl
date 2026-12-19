@@ -922,6 +922,9 @@ def push_public_key(request):
 def push_subscription(request):
     from .push_notifications import register_subscription, unregister_subscription
     if request.method == 'DELETE':
+        expected = request.data.get('expected_user')
+        if expected is not None and str(expected) != str(request.user.pk):
+            raise PermissionDenied('Учётная запись изменилась. Откройте настройки заново.')
         from .push_notifications import valid_endpoint
         endpoint = request.data.get('endpoint', '')
         if not valid_endpoint(endpoint):

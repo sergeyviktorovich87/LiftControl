@@ -138,6 +138,19 @@ class PushReliabilityTests(TestCase):
         row.refresh_from_db();ticket.refresh_from_db();self.assertEqual(row.state,'DISPLAYED');self.assertEqual(ticket.status,'NEW')
         receipt=TicketDeliveryReceipt.objects.get(ticket=ticket,recipient=self.worker);self.assertIsNotNone(receipt.received_at);self.assertIsNone(receipt.read_at)
         self.assertEqual(self.client.post('/api/push/received/',{'token':token+'tampered'},format='json').status_code,400)
+    def test_stale_account_cannot_test_or_unlink_current_account_push(self):
+        self.client.force_authenticate(self.worker)
+        endpoint = self.sub.endpoint
+        data = {'endpoint': endpoint, 'expected_user': self.admin.pk}
+        self.assertEqual(self.client.post('/api/push/test/', data, format='json').status_code, 403)
+        self.assertEqual(self.client.delete('/api/push/subscription/', data, format='json').status_code, 403)
+        self.assertTrue(PushSubscription.objects.filter(pk=self.sub.pk).exists())
+        self.assertFalse(NotificationInbox.objects.filter(event_type='push_test', user=self.worker).exists())
+        data['expected_user'] = self.worker.pk
+        self.assertEqual(self.client.delete('/api/push/subscription/', data, format='json').status_code, 204)
+        self.assertFalse(PushSubscription.objects.filter(pk=self.sub.pk).exists())
+        self.assertEqual(self.client.post('/api/push/test/', data, format='json').status_code, 400)
+
     def test_test_push_traverses_outbox_and_status_hides_capabilities(self):
         self.client.force_authenticate(self.worker)
         PushSubscription.objects.create(organization=self.company,user=self.worker,endpoint='https://fcm.googleapis.com/fcm/send/other-phone',p256dh='key',auth='key')

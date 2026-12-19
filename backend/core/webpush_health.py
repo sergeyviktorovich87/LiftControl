@@ -79,6 +79,9 @@ class ProbeThrottle(UserRateThrottle):
 @throttle_classes([ProbeThrottle])
 @transaction.atomic
 def test_push(request):
+    expected = request.data.get('expected_user')
+    if expected is not None and str(expected) != str(request.user.pk):
+        raise PermissionDenied('Учётная запись изменилась. Откройте настройки заново.')
     from .notification_inbox import _enqueue
     if not PushSubscription.objects.filter(user=request.user).exists():raise ValidationError('Сначала подключите уведомления на устройстве.')
     subs=PushSubscription.objects.filter(user=request.user)
