@@ -46,7 +46,10 @@ export function PresenceMark({id}){
  const scope=useContext(PresenceContext),entry=scope.rows[id];
  if(!entry)return null;
  const when=Date.parse(entry.last_seen);
- const online=scope.server+Math.max(0,performance.now()-scope.received)-when<scope.onlineFor*1000;
+ const age=Math.max(0,scope.server+Math.max(0,performance.now()-scope.received)-when);
+ const online=age<scope.onlineFor*1000;
+ const minutes=Math.floor(age/60000);
+ const elapsed=minutes>=1440?Math.floor(minutes/1440)+' дн':minutes>=60?Math.floor(minutes/60)+' ч':minutes+' мин';
  const time=new Date(when).toLocaleString('ru-RU',{dateStyle:'short',timeStyle:'short',timeZone:scope.zone||'Asia/Chita'});
- return <small className="presence-mark muted" title={'Последняя активность: '+time}>{online?'● В сети':'Не в сети · '+time}</small>;
+ return <small className="presence-mark muted" title={'Последняя активность: '+time}>{online?'● В сети':'Был '+elapsed+' назад'}</small>;
 }

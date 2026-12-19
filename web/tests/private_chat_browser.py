@@ -236,11 +236,11 @@ def exercise_presence(browser, base, company, accounts):
         colleague.wait_for_timeout(350)
         assert not received
         now=timezone.now()
-        MemberPresence.objects.filter(member__user__username='private-browser-1').update(last_seen=now-timedelta(seconds=100))
+        MemberPresence.objects.filter(member__user__username='private-browser-1').update(last_seen=now-timedelta(seconds=125))
         with watcher.expect_response(pulse) as aged:
             watcher.evaluate("window.dispatchEvent(new Event('online'))")
         assert aged.value.ok
-        expect(label).to_contain_text('Не в сети')
+        expect(label).to_have_text('Был 2 мин назад')
         with colleague.expect_response(pulse) as returned:
             colleague.evaluate("window.__presenceHidden=false;document.dispatchEvent(new Event('visibilitychange'));")
         assert returned.value.ok
