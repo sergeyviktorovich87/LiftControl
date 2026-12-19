@@ -30,7 +30,7 @@ def video_path(upload, suffix):
         yield temp.name
 
 
-def normalize(upload, *, video=True):
+def normalize(upload, *, video=True, strip_metadata=False):
     if not upload or not 0 < upload.size <= MAX_FILE_BYTES:
         raise ValidationError(f'Выберите фото или видео до {MAX_FILE_MB} МБ.')
     head = upload.read(4096)
@@ -72,6 +72,11 @@ def normalize(upload, *, video=True):
                     raise ValueError()
                 image = ImageOps.exif_transpose(original).convert('RGB')
                 image.thumbnail((4096,4096))
+                if strip_metadata:
+                    # PIL conversions can retain encoder-consumed fields such as JPEG COM.
+                    pixels = Image.new('RGB', image.size)
+                    pixels.paste(image)
+                    image = pixels
                 output = io.BytesIO()
                 image.save(output, format='JPEG', quality=90)
         return ContentFile(output.getvalue(), name='photo.jpg'), 'image/jpeg'

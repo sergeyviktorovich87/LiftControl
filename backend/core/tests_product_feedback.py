@@ -35,7 +35,12 @@ class FeedbackPilot(APITestCase):
 
     def test_explicit_photo_scoped_org_and_owner(self):
         source = io.BytesIO()
-        Image.new('RGB', (12, 12), 'red').save(source, 'JPEG', comment=b'GPS: synthetic')
+        exif = Image.Exif()
+        exif[0x010F] = 'VendorSynthetic'
+        exif[0x0112] = 6  # Orientation: rotate by 90 degrees.
+        Image.new('RGB', (12, 16), 'red').save(
+            source, 'JPEG', comment=b'GPS: synthetic', exif=exif,
+            icc_profile=b'private synthetic ICC')
         sent = self.submit(photo=SimpleUploadedFile('user-secret-name.jpg', source.getvalue(), 'image/jpeg'),
                            screen='home', client_version='0.13.113')
         self.assertEqual(sent.status_code, 201, sent.data)
@@ -44,7 +49,12 @@ class FeedbackPilot(APITestCase):
         view = self.client.get(photo)
         self.assertEqual(view.status_code, 200)
         self.assertEqual(view['Cache-Control'], 'private, no-store')
-        self.assertNotIn(b'GPS: synthetic', view.content)
+        for value in (b'GPS: synthetic', b'VendorSynthetic', b'private synthetic ICC'):
+            self.assertNotIn(value, view.content)
+        with Image.open(io.BytesIO(view.content)) as normalized:
+            self.assertEqual(normalized.size, (16, 12))
+            self.assertFalse(normalized.getexif())
+        self.assertEqual(self.client.get(photo).content, view.content)
         self.assertNotIn('secret', str(sent.data))
         self.assertEqual(self.client.get(self.path).data['count'], 1)
         self.identity(self.colleague, self.a)
@@ -72,6 +82,7 @@ class FeedbackPilot(APITestCase):
             self.assertEqual(self.client.patch(target, {'state': state}, format='json').status_code, 400)
         for state in ('WORKING', 'REVIEW'):
             self.assertEqual(self.client.patch(target, {'state': state}, format='json').status_code, 200)
+        self.assertEqual(self.client.patch(target, {'state': 'REVIEW'}, format='json').status_code, 400)
         self.assertEqual(AuditEvent.objects.filter(action='product_feedback.state').count(), 2)
 
     def test_bad_image_and_extra_metadata_rejected(self):

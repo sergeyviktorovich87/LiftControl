@@ -97,7 +97,7 @@ def collection(request):
     data = dict(form.validated_data)
     upload = data.pop('photo', None)
     if upload is not None:
-        content, _ = normalize(upload, video=False)
+        content, _ = normalize(upload, video=False, strip_metadata=True)
         if content.size > MAX_FEEDBACK_PHOTO_BYTES:
             raise ValidationError({'photo': 'Сожмите фото до 3 МБ.'})
         data.update(photo=content.read(), photo_size=content.size)
