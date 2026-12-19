@@ -1,6 +1,23 @@
+from contextlib import contextmanager
+from contextvars import ContextVar
+
 from rest_framework.permissions import BasePermission, SAFE_METHODS
 from rest_framework.exceptions import PermissionDenied
 from .models import Organization, Membership, AuditEvent
+
+
+_list_membership=ContextVar('ticket_list_membership',default=None)
+
+
+@contextmanager
+def ticket_list_membership_snapshot(user):
+    """Reuse member flags for one authorized, read-only ticket response."""
+    key=(user,getattr(user,'_organization_id',None))
+    token=_list_membership.set((*key,membership(user)))
+    try:
+        yield
+    finally:
+        _list_membership.reset(token)
 
 
 def memberships(user):
@@ -11,6 +28,9 @@ def memberships(user):
 
 def membership(user):
     selected = getattr(user, '_organization_id', None)
+    local = _list_membership.get()
+    if local is not None and local[0] is user and local[1] == selected:
+        return local[2]
     rows = memberships(user)
     if selected is not None:
         rows = rows.filter(organization_id=selected)
