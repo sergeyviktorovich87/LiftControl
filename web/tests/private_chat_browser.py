@@ -247,18 +247,28 @@ def exercise_presence(browser, base, company, accounts):
         expect(label).to_have_text('● В сети')
         people.get_by_role('button',name='Закрыть',exact=True).click()
         expect(people).to_have_count(0)
-        watcher.evaluate("location.hash='#home'")
+        def request_for(scope):
+            return lambda req: (req.url.endswith('/api/presence/') and req.method=='POST'
+                                and req.post_data_json.get('scope')==scope)
+        with watcher.expect_response(lambda res: request_for('self')(res.request)) as home_pulse:
+            watcher.evaluate("location.hash='#home'")
+        assert home_pulse.value.ok
         expect(watcher.get_by_role('heading',name='Заявки за сегодня',exact=True)).to_be_visible()
         held=[]
         def hold_revalidation(route):
-            if route.request.post_data_json.get('scope')=='operations':held.append(route)
+            if request_for('operations')(route.request):held.append(route)
             else:route.continue_()
         watcher.route('**/api/presence/',hold_revalidation)
-        watcher.evaluate("location.hash='#chat'")
+        with watcher.expect_request(request_for('operations'),timeout=5000) as chat_request:
+            watcher.evaluate("location.hash='#chat'")
         watcher.get_by_role('button',name='Сотрудники с доступом к общему чату').click()
         expect(people).to_be_visible()
         expect(label).to_have_count(0)
-        assert held,'The new visit must revalidate instead of restoring the old snapshot'
+        # Request and route callbacks are independent browser protocol events.
+        for _ in range(20):
+            if held:break
+            watcher.wait_for_timeout(25)
+        assert len(held)==1 and held[0].request.url==chat_request.value.url, 'The returning chat request must be held'
         with watcher.expect_response(pulse) as failed:
             held[0].fulfill(status=503,json={'detail':'Temporary synthetic failure'})
         assert failed.value.status==503
