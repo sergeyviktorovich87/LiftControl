@@ -40,6 +40,10 @@ def track_dispatch(event, recipients):
     TicketDeliveryReceipt.objects.filter(ticket=ticket, warn_after__isnull=False).update(warn_after=None)
     responsible_users = set(members.values_list('user_id', flat=True))
     pending = responsible_users - {event.actor_id} if responsible_users else {None}
+    # A sole actor gets no self-push, but an active entrapment still needs
+    # an explicit acknowledgment or a timeout for dispatch control.
+    if not pending and ticket.priority == Ticket.Priority.ENTRAPMENT:
+        pending = {None}
     TicketDeliveryReceipt.objects.bulk_create([
         TicketDeliveryReceipt(ticket=ticket, event=event, recipient_id=user_id,
                               warn_after=event.created_at + timedelta(minutes=5))
@@ -165,10 +169,19 @@ def enqueue_due_receipt_warnings(limit=100):
         acknowledged = active_alarm and ticket.events.filter(
             pk__gt=event.pk, action='entrapment_acknowledged',
         ).exists()
-        if sender and not received and not acknowledged and awaiting and not ticket.events.filter(
+        if not received and not acknowledged and awaiting and not ticket.events.filter(
                 pk__gt=event.pk, action__in=DISPATCH).exists():
-            _enqueue(ticket.organization, [sender], 'ticket_delivery', event.pk, 'unconfirmed',
-                     f'Заявка №{ticket.pk}: нет подтверждения доставки за 5 минут', 'ticket_delivery', ticket.pk, push=True)
+            if active_alarm:
+                from .ticket_flow import PRIVILEGED
+                recipients = Membership.objects.filter(
+                    organization_id=ticket.organization_id, active=True, user__is_active=True,
+                    role__in=PRIVILEGED,
+                ).values_list('user_id', flat=True)
+            else:
+                recipients = [sender] if sender else []
+            _enqueue(ticket.organization, recipients, 'ticket_delivery', event.pk, 'unconfirmed',
+                     f'Заявка №{ticket.pk}: нет подтверждения доставки за 5 минут', 'ticket_delivery', ticket.pk,
+                     push=True, is_entrapment=active_alarm)
             row.warned_at = now
         row.save(update_fields=['warn_after', 'warned_at'])
     return len(due)

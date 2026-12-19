@@ -12,7 +12,7 @@ from .access import MemberAccess,org
 from .models import PlanningPushDelivery,PushSubscription,NotificationInbox,Ticket,PartRequest
 from .notification_inbox import _visible_inbox
 from .notification_content import inbox_text
-from .commissioning_push import inbox_push_allowed
+from .commissioning_push import inbox_push_allowed, is_delivery_alarm
 from .push_notifications import push_config,valid_endpoint
 from .webpush_transport import send,retry_delay,confirmation_delay,MAX_ATTEMPTS
 import logging
@@ -71,7 +71,7 @@ def inbox_content(request,pk):
     handover_alarm = item.event_type == 'ticket' and item.kind == 'duty_handover_blocked' and item.is_entrapment
     if handover_alarm and not allowed(item, timezone.now()):
         raise Http404
-    return Response({'id':item.pk,'title':item.title,'body':inbox_text(item),'organization_name':item.organization.name,'url':target(item),'read':bool(item.read_at),'urgent':handover_alarm},headers={'Cache-Control':'private, no-store'})
+    return Response({'id':item.pk,'title':item.title,'body':inbox_text(item),'organization_name':item.organization.name,'url':target(item),'read':bool(item.read_at),'urgent':handover_alarm or is_delivery_alarm(item)},headers={'Cache-Control':'private, no-store'})
 
 def deliver(row,config):
     item=row.notification;sub=row.subscription;user=sub.user;user._organization_id=item.organization_id;now=timezone.now()
