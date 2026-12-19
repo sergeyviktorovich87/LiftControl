@@ -265,16 +265,27 @@ def search(request, scope, dialog_id):
 def read(request, scope, dialog_id):
     company = _request_company(request, scope)
     actor = request.user.pk
-    through = _num(request.data.get('through'))
+    ids = request.data.get('ids')
+    if ids is not None:
+        if 'through' in request.data or not isinstance(ids, list) or not 1 <= len(ids) <= 100:
+            raise ValidationError('Передайте от 1 до 100 номеров сообщений.')
+        ids = {_num(value) for value in ids}
+        bound = Q(pk__in=ids)
+        inbox_bound = Q(event_id__in=ids)
+    else:
+        through = _num(request.data.get('through'))
+        bound = Q(pk__lte=through)
+        inbox_bound = Q(event_id__lte=through)
     with transaction.atomic():
         chat = get_object_or_404(visible_dialogs(company.pk, scope, actor).select_for_update(), pk=dialog_id)
-        get_object_or_404(chat.messages, pk=through)
+        if ids is None:
+            get_object_or_404(chat.messages, pk=through)
         now = timezone.now()
-        marked = chat.messages.filter(pk__lte=through, read_at__isnull=True).exclude(author_id=actor)
+        marked = chat.messages.filter(bound, read_at__isnull=True).exclude(author_id=actor)
         updated = marked.update(read_at=now)
-        NotificationInbox.objects.filter(organization=company, user_id=actor, target_type=TARGETS[scope],
-                                        target_id=dialog_id, event_id__lte=through, read_at__isnull=True).update(read_at=now)
-    return _response({'through': through, 'marked': updated})
+        NotificationInbox.objects.filter(inbox_bound, organization=company, user_id=actor, target_type=TARGETS[scope],
+                                        target_id=dialog_id, read_at__isnull=True).update(read_at=now)
+    return _response({**({'through': through} if ids is None else {}), 'marked': updated})
 
 
 @api_view(['GET'])

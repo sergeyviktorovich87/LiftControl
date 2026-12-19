@@ -221,7 +221,7 @@ class TicketViewSet(TenantViewSet):
     queryset = Ticket.objects.select_related(
         'building', 'elevator__building', 'elevator__assigned_technician', 'second_elevator', 'assigned_to', 'created_by'
     ).annotate(has_repair_decision=Exists(repair_events().filter(ticket_id=OuterRef('pk'),organization_id=OuterRef('organization_id'))),last_dispatch=Subquery(TicketEvent.objects.filter(
-        ticket_id=OuterRef('pk'), action__in=('created', 'reassigned'),
+        ticket_id=OuterRef('pk'), action__in=('created', 'reassigned', 'escalated'),
     ).order_by('-pk').values('pk')[:1])).prefetch_related(
         'extra_elevators',
         Prefetch('delivery_receipts',

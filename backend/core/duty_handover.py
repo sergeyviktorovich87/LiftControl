@@ -44,7 +44,7 @@ def handover(ticket_id, now):
         return False
 
     mechanic = lift_mechanic(ticket)
-    if mechanic is not None and mechanic.pk != ticket.assigned_to_id:
+    if mechanic is not None and (mechanic.pk != ticket.assigned_to_id or ticket.status == Ticket.Status.ASSIGNED):
         change_assignee(ticket, mechanic, None,
                         'Дежурство окончено. Заявка передана закреплённому механику.', allow_acceptance=True)
         return True

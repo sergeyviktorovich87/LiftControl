@@ -107,7 +107,7 @@ function PrivateDialog({request,id,user,section,onBack,onRead}){
  const [dialog,setDialog]=useState(null),[people,setPeople]=useState([]),[showPeople,setShowPeople]=useState(false);
  const [rows,setRows]=useState([]),[before,setBefore]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const [text,setText]=useState(''),[files,setFiles]=useState([]),[search,setSearch]=useState(false),[query,setQuery]=useState(''),[found,setFound]=useState([]),[searchMore,setSearchMore]=useState(null),[searchPending,setSearchPending]=useState(false);
- const operation=useRef(null),active=useRef(false),read=useRef(0),pending=useRef(false),bottom=useRef(true),cursor=useRef(null),catchingUp=useRef(true);
+ const operation=useRef(null),active=useRef(false),read=useRef(new Set()),pending=useRef(false),bottom=useRef(true),cursor=useRef(null),catchingUp=useRef(true);
  const viewport=useRef(null),tail=useRef(null),history=useRef(null),upload=useRef(null),field=useRef(null);
  const rowsRef=useRef(rows);rowsRef.current=rows;
  const queryRef=useRef(query);queryRef.current=query;
@@ -182,13 +182,20 @@ function PrivateDialog({request,id,user,section,onBack,onRead}){
   if(field.current){field.current.style.height='auto';field.current.style.height=Math.min(field.current.scrollHeight,140)+'px';}
  },[text,Boolean(dialog)]);
  const mark=useCallback(()=>{
-  if(catchingUp.current||cursor.current===null)return;
-  const latest=rows.findLast(m=>m.id<=cursor.current&&m.author!==user.id)?.id;
-  if(!latest||latest<=read.current||document.hidden||!bottom.current||query||!dialog)return;
-  const previous=read.current;read.current=latest;
-  request(endpoint+'read/',{method:'POST',body:{through:latest}}).then(()=>{if(active.current)onRead();}).catch(e=>{read.current=previous;errorHandler(e);});
- },[rows,user.id,query,dialog,request,endpoint,onRead,errorHandler]);
- useEffect(()=>{mark();},[mark]);
+  const el=viewport.current;
+  if(!el||catchingUp.current||document.hidden||query||!dialog)return;
+  const viewportRect=el.getBoundingClientRect();
+  const ids=[...el.querySelectorAll('[data-incoming-message]')].filter(node=>{
+   const rect=node.getBoundingClientRect();
+   return rect.bottom>viewportRect.top&&rect.top<viewportRect.bottom&&rect.height>0;
+  }).map(node=>Number(node.dataset.incomingMessage)).filter(id=>!read.current.has(id)).slice(0,100);
+  if(!ids.length)return;
+  ids.forEach(id=>read.current.add(id));
+  request(endpoint+'read/',{method:'POST',body:{ids}}).then(()=>{if(active.current)onRead();}).catch(e=>{ids.forEach(id=>read.current.delete(id));errorHandler(e);});
+ },[query,dialog,request,endpoint,onRead,errorHandler]);
+ useEffect(()=>{mark();document.addEventListener('visibilitychange',mark);window.addEventListener('resize',mark);
+  return()=>{document.removeEventListener('visibilitychange',mark);window.removeEventListener('resize',mark);};
+ },[mark,rows]);
  const someHistory=async()=>{
   if(!before||pending.current)return;
   pending.current=true;
@@ -244,12 +251,12 @@ function PrivateDialog({request,id,user,section,onBack,onRead}){
    <button type="button" className="icon-button" aria-label="Поиск по личному диалогу" aria-expanded={search} disabled={!dialog} onClick={()=>{setSearch(v=>!v);setQuery('');}}><Search/></button>
   </header>
   {search&&<div className="messenger-search"><Search size={18}/><input autoFocus aria-label="Текст для поиска" placeholder="Текст сообщения" maxLength={160} value={query} onChange={e=>setQuery(e.target.value)}/><button type="button" className="icon-button" aria-label="Закрыть поиск" onClick={()=>{setSearch(false);setQuery('');}}><X size={18}/></button></div>}
-  <div className="messenger-body"><div className="messenger-scroll" ref={viewport} onScroll={()=>{const node=viewport.current;bottom.current=node.scrollHeight-node.clientHeight-node.scrollTop<65;if(bottom.current)mark();}}><div className="messenger-feed">
+  <div className="messenger-body"><div className="messenger-scroll" ref={viewport} onScroll={()=>{const node=viewport.current;bottom.current=node.scrollHeight-node.clientHeight-node.scrollTop<65;mark();}}><div className="messenger-feed">
    {!query&&before&&<button className="messenger-history" type="button" onClick={someHistory}>Предыдущие сообщения</button>}
    {query&&searchMore&&<button className="messenger-history" disabled={searchPending} type="button" onClick={olderMatches}>Предыдущие результаты</button>}
    {showing.map((m,i)=>{const own=m.author===user.id;return <React.Fragment key={m.id}>
     {(i===0||date(user,showing[i-1].created_at)!==date(user,m.created_at))&&<div className="messenger-day"><span>{date(user,m.created_at)===date(user,Date.now())?'Сегодня':date(user,m.created_at)}</span></div>}
-    <div className={'messenger-row'+(own?' own':'')}><div><article className="messenger-bubble">
+    <div className={'messenger-row'+(own?' own':'')}><div><article className="messenger-bubble" data-incoming-message={own||query?undefined:m.id}>
      {!!m.attachments.length&&<div className="chat-attachments">{m.attachments.map(f=>f.mime.startsWith('video/')?<video key={f.id} src={f.url} controls playsInline preload="metadata"/>:
       <a key={f.id} className={f.mime.startsWith('image/')?undefined:'messenger-file'} href={f.url} target="_blank" rel="noreferrer">{f.mime.startsWith('image/')?<img src={f.url} alt="Фото в личном диалоге" loading="lazy"/>:<><FileText size={17}/>{f.name}</>}</a>)}</div>}
      {m.body&&<p>{m.body}</p>}<footer><time>{time(user,m.created_at)}</time></footer>

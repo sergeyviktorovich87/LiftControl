@@ -13,9 +13,9 @@ from rest_framework.response import Response
 from rest_framework.throttling import AnonRateThrottle
 
 from .access import MemberAccess, org, role
-from .models import Membership, MobileSession, TicketDeliveryReceipt
+from .models import Membership, MobileSession, Ticket, TicketDeliveryReceipt
 
-DISPATCH = ('created', 'reassigned')
+DISPATCH = ('created', 'reassigned', 'escalated')
 SALT = 'liftcontrol.ticket-delivery.v1'
 
 
@@ -25,16 +25,18 @@ def track_dispatch(event, recipients):
     ticket = event.ticket
     responsible = ticket.responsible_id
     members = recipients.filter(role='MECHANIC')
-    if responsible:
+    if responsible and event.action != 'escalated':
         members = members.filter(technician_id=responsible)
     else:
         # Observers receive the alert, but only the duty team owes delivery
         # confirmation for an unassigned ticket.
         from .models import DutyShift
         now = timezone.now()
-        members = members.filter(technician_id__in=DutyShift.objects.filter(
+        duty = members.filter(technician_id__in=DutyShift.objects.filter(
             organization=ticket.organization, start__lte=now, end__gt=now,
         ).values('technician_id'))
+        members = (members.filter(technician_id=responsible)
+                   if responsible and not duty.exists() else duty)
     TicketDeliveryReceipt.objects.filter(ticket=ticket, warn_after__isnull=False).update(warn_after=None)
     responsible_users = set(members.values_list('user_id', flat=True))
     pending = responsible_users - {event.actor_id} if responsible_users else {None}
@@ -155,7 +157,15 @@ def enqueue_due_receipt_warnings(limit=100):
         row.warn_after = None
         sender = event.actor_id or ticket.created_by_id
         received = TicketDeliveryReceipt.objects.filter(event=event, received_at__isnull=False).exists()
-        if sender and not received and ticket.status == 'NEW' and not ticket.events.filter(
+        active_alarm = (ticket.priority == Ticket.Priority.ENTRAPMENT and
+                        ticket.status not in (Ticket.Status.DONE, Ticket.Status.CANCELED))
+        awaiting = active_alarm or (event.action != 'escalated' and ticket.status == Ticket.Status.NEW)
+        # A current duty mechanic acknowledged this dispatch; stop its timeout
+        # without recording a transport receipt (or marking anything read).
+        acknowledged = active_alarm and ticket.events.filter(
+            pk__gt=event.pk, action='entrapment_acknowledged',
+        ).exists()
+        if sender and not received and not acknowledged and awaiting and not ticket.events.filter(
                 pk__gt=event.pk, action__in=DISPATCH).exists():
             _enqueue(ticket.organization, [sender], 'ticket_delivery', event.pk, 'unconfirmed',
                      f'Заявка №{ticket.pk}: нет подтверждения доставки за 5 минут', 'ticket_delivery', ticket.pk, push=True)
