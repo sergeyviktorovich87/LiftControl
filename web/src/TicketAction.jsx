@@ -3,10 +3,10 @@ import {Camera,Paperclip,X} from 'lucide-react';
 import {Dialog,Field} from './components';
 import TicketCorrectionFields,{correctionBody,correctionLocationLocked} from './TicketCorrectionFields';
 const titles={markRepair:'Передать в ремонт',correct:'Исправить заявку',repair:'Перевести в ремонт',type:'Изменить тип заявки',result:'Результат ремонта',attachments:'Добавить фото и видео',stop:'Лифт остановлен',delay:'Длительный ремонт',assign:'Назначить исполнителя',cancel:'Отменить заявку',identify:'Уточнить лифт'};
-export default function TicketAction({action,onClose,busy,error,values,set,files,onFiles,onRemove,onSave,ticket,data,eligible,repairCanAssign,pinned,location}){
+export default function TicketAction({action,onClose,busy,error,values,set,files,onFiles,onRemove,onSave,ticket,data,eligible,repairCanAssign,pinned,location,correctionConflict,compareCorrection}){
  const form=values.correction;
  const locationValid=action!=='correct'||correctionLocationLocked(ticket)||form.noAddress||Boolean(form.building&&(form.unknown||form.elevator));
- const correctionValid=action==='correct'&&locationValid&&!!form.title.trim()&&values.correctionReason.trim().length>=5
+ const correctionValid=action==='correct'&&!correctionConflict&&locationValid&&!!form.title.trim()&&values.correctionReason.trim().length>=5
   &&!(form.priority==='ENTRAPMENT'&&form.secondElevator)
   &&(values.correctionInitial.priority!=='ENTRAPMENT'||form.priority==='ENTRAPMENT'||values.peopleReleased)
   &&Object.keys(correctionBody(values)).some(key=>key!=='people_released');
@@ -43,6 +43,10 @@ export default function TicketAction({action,onClose,busy,error,values,set,files
    {action==='identify'&&<><p>Номер заявки, фотографии и история сохранятся.</p><Field label="Лифт в доме заявки"><select required value={values.elevator} onChange={e=>set('elevator',e.target.value)}><option value="">Выберите лифт</option>{data.elevators.filter(l=>l.active&&l.building===ticket.building).map(l=><option key={l.id} value={l.id}>{l.display_number||l.factory_number||l.inventory_number} · {l.entrance||'—'}</option>)}</select></Field></>}
   </fieldset>
   {error&&<p className="error" role="alert">{error}</p>}
+  {action==='correct'&&correctionConflict&&<div className="notice" role="status">
+   {correctionConflict.length>0&&<p>Совпали правки: {correctionConflict.join(', ')}. Черновик не изменён. Сверьте эти поля с актуальной карточкой; повторная отправка старой версии заблокирована.</p>}
+   <button type="button" disabled={busy} onClick={compareCorrection}>Сверить изменения</button>
+  </div>
   <footer className="form-actions"><button type="button" disabled={busy} onClick={onClose}>Назад к заявке</button><button className={action==='cancel'||action==='stop'?'danger':'primary'} disabled={busy||!valid}>{busy?'Сохранение…':labels[action]}</button></footer>
  </form></Dialog></div>;
 }

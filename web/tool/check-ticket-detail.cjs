@@ -36,7 +36,7 @@ const origin=process.env.TICKET_ORIGIN||'http://127.0.0.1:5173';
    else if(path==='tickets/248/long-repair/'){ticket.status='LONG_REPAIR';ticket.long_repair_reason=body.reason;ticket.expected_repair_date=body.expected_date;value=flags();}
    else if(path==='tickets/248/correct/'){
     if(body.expected_updated_at!==ticket.updated_at){await route.fulfill({status:409,contentType:'application/json',body:JSON.stringify({detail:'Заявка уже изменилась. Обновите карточку и повторите исправление.'})});return;}
-    const {reason,expected_updated_at,...patch}=body;Object.assign(ticket,patch);ticket.updated_at=ticket.updated_at.endsWith('30:00Z')?'2026-11-27T00:31:00Z':'2026-11-27T00:32:00Z';value=flags();
+    const {reason,expected_updated_at,...patch}=body;Object.assign(ticket,patch);ticket.updated_at=new Date(Date.parse(ticket.updated_at)+60000).toISOString();value=flags();
    }
    else if(path==='tickets/248/assign/'){ticket.assigned_to=body.assigned_to;ticket.technician_name='Иван Кантемиров';value=flags();}
    else if(path==='tickets/248/cancel/'){ticket.status='CANCELED';ticket.cancellation_reason=body.reason;value=flags();}
@@ -131,6 +131,24 @@ const origin=process.env.TICKET_ORIGIN||'http://127.0.0.1:5173';
    await dialog.getByRole('button',{name:'Ещё действия',exact:true}).click();await dialog.getByRole('button',{name:'Назначить исполнителя',exact:true}).click();let action=page.getByRole('dialog',{name:'Назначить исполнителя',exact:true});await action.getByLabel('Механик',{exact:true}).selectOption('2');await action.getByLabel('Причина переназначения',{exact:true}).fill('Замена по графику');await action.getByRole('button',{name:'Назначить',exact:true}).click();await action.waitFor({state:'hidden'});assert.equal(ticket.assigned_to,2);
    await dialog.getByRole('button',{name:'Ещё действия',exact:true}).click();await dialog.getByRole('button',{name:'Отменить заявку',exact:true}).click();action=page.getByRole('dialog',{name:'Отменить заявку',exact:true});assert(await action.getByRole('button',{name:'Отменить с причиной',exact:true}).isDisabled());await action.getByLabel('Обязательная причина',{exact:true}).fill('Дублирующее обращение');await action.getByRole('button',{name:'Отменить с причиной',exact:true}).click();await action.waitFor({state:'hidden'});assert.equal(ticket.status,'CANCELED');
    ticket.status='STOPPED';await page.reload();await openTicket();await dialog.getByRole('region',{name:'Действия на месте'}).getByRole('button',{name:'Завершить заявку',exact:true}).click();action=page.getByRole('dialog',{name:'Результат ремонта',exact:true});await action.getByLabel('Выполненные работы',{exact:true}).fill('Проверено администратором');await action.getByRole('button',{name:'Сохранить результат и завершить',exact:true}).click();await action.waitFor({state:'hidden'});assert.equal(ticket.status,'DONE');assert.equal(ticket.assigned_to,2);
+   await dialog.getByRole('button',{name:'Действия заявки',exact:true}).click();
+   await dialog.locator('.ticket-more-menu').getByRole('button',{name:'Исправить заявку',exact:true}).click();
+   const overlap=page.getByRole('dialog',{name:'Исправить заявку',exact:true});
+   const yours='Локальный вариант описания';
+   await overlap.getByLabel('Описание',{exact:true}).fill(yours);
+   await overlap.getByLabel('Причина исправления',{exact:true}).fill('Уточнение заявителя');
+   const peerAgain=await context.newPage();
+   await peerAgain.goto(origin+'/#tickets');
+   const nextServerRevision=ticket.updated_at;
+   assert.equal(await peerAgain.evaluate(async stamp=>fetch('/api/tickets/248/correct/',{method:'POST',headers:{'Content-Type':'application/json','X-Organization-ID':'1','X-CSRFToken':'fixture'},body:JSON.stringify({description:'Версия описания коллеги',reason:'Уточнение второго клиента',expected_updated_at:stamp})}).then(r=>r.status),nextServerRevision),200);
+   await peerAgain.close();
+   await overlap.getByRole('button',{name:'Сохранить исправления',exact:true}).click();
+   await overlap.getByRole('alert').waitFor();
+   await overlap.getByRole('button',{name:'Сверить изменения',exact:true}).click();
+   await overlap.getByRole('status').filter({hasText:'Совпали правки: Описание'}).waitFor();
+   assert.equal(await overlap.getByLabel('Описание',{exact:true}).inputValue(),yours);
+   assert(await overlap.getByRole('button',{name:'Сохранить исправления',exact:true}).isDisabled());
+   assert.equal(ticket.description,'Версия описания коллеги');
   }else if(duty){
    await dialog.getByRole('button',{name:'Подтвердить застревание',exact:true}).click();await dialog.getByRole('button',{name:'Принять заявку',exact:true}).click();await dialog.getByRole('button',{name:'Добавить результат',exact:true}).waitFor();
    await dialog.getByRole('button',{name:'Ещё действия',exact:true}).click();await dialog.getByRole('button',{name:'Изменить тип заявки',exact:true}).click();const typeForm=page.getByRole('dialog',{name:'Изменить тип заявки',exact:true});await typeForm.getByLabel('Тип заявки',{exact:true}).selectOption('NORMAL');await typeForm.getByLabel('Причина изменения типа',{exact:true}).fill('Люди освобождены, ремонт дверей');assert(await typeForm.getByRole('button',{name:'Сохранить тип заявки',exact:true}).isDisabled());await typeForm.getByLabel('Люди освобождены из кабины',{exact:true}).check();await typeForm.getByRole('button',{name:'Сохранить тип заявки',exact:true}).click();await typeForm.waitFor({state:'hidden'});assert.equal(ticket.priority,'NORMAL');assert.equal(ticket.status,'IN_PROGRESS');await dialog.locator('.ticket-alert').waitFor({state:'hidden'});
