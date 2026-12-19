@@ -109,16 +109,17 @@ async function handlePush(data){
   }
   return display(tag,id,data,title,body,url,critical,{commands,fullBody:true});
  }
+ let confirmTask=false;
  try{const result=await privateFetch(`/api/tasks/${objectId}/?organization=${company}`);
   if(result.status===404)return;
-  if(result.ok){const current=await result.json();if(current.status!==data.status)return;const heading=compact(data.title)||title,subject=compact(current.title);
+  if(result.ok){const current=await result.json();if(current.status!==data.status)return;confirmTask=true;const heading=compact(data.title)||title,subject=compact(current.title);
    title=[heading,subject].filter(Boolean).join(' · ');
    body=[subject,compact(data.body),compact(data.organization_name)].filter(Boolean).join(' · ')||body;
    if(Number.isSafeInteger(recipient)&&recipient>0&&current.updated_at&&current.can_accept)
     commands.push({name:'accept',label:'Принять задание',recipient,updated_at:current.updated_at});
   }
  }catch{}
- await display(tag,id,data,title,body,url,false,{commands});
+ await display(tag,id,data,title,body,url,false,{commands,confirm:confirmTask});
 }
 self.addEventListener('push',event=>event.waitUntil((async()=>{let data;try{data=event.data?.json();}catch{return;}await handlePush(data);})()));
 async function openPush(url){
