@@ -323,6 +323,9 @@ class PushReliabilityTests(TestCase):
         shown = assigned.get(url,{'organization':self.company.pk,'event':event.pk,'recipient':self.worker.pk})
         self.assertEqual(shown.status_code,200,shown.data)
         self.assertTrue(shown.data['can_acknowledge_entrapment'],'the actual assigned fallback recipient needs the Confirm action')
+        other = self.user('off-duty-not-assigned','MECHANIC',Technician.objects.create(full_name='Другой механик'))
+        observed = APIClient(); observed.force_authenticate(other)
+        self.assertEqual(observed.post(f'/api/tickets/{ticket.pk}/acknowledge-entrapment/',{},format='json').status_code,403)
         first = assigned.post(f'/api/tickets/{ticket.pk}/acknowledge-entrapment/',{
             'push_context':{'recipient':self.worker.pk,'updated_at':shown.data['updated_at']},
         },format='json',HTTP_X_ORGANIZATION_ID=self.company.pk)
@@ -333,3 +336,25 @@ class PushReliabilityTests(TestCase):
         completed=self.client.post(f'/api/tickets/{ticket.pk}/complete/',{'work_description':'Освободили людей','people_released':True},format='json')
         self.assertEqual(completed.status_code,200,completed.data)
         self.assertEqual(completed.data['status'],'DONE')
+
+    def test_escalation_with_current_duty_keeps_existing_confirmation_role(self):
+        from .models import DutyShift
+        ticket = self.ticket()
+        self.assertEqual(ticket.responsible_id,self.tech.pk)
+        shift_tech = Technician.objects.create(full_name='Сменщик')
+        shift_user = self.user('active-duty','MECHANIC',shift_tech)
+        now = timezone.now()
+        DutyShift.objects.create(organization=self.company,technician=shift_tech,
+                                 start=now-timedelta(hours=1),end=now+timedelta(hours=1))
+        changed = self.client.post(f'/api/tickets/{ticket.pk}/change-type/',{
+            'priority':'ENTRAPMENT','reason':'Поступило сообщение о людях в кабине',
+        },format='json')
+        self.assertEqual(changed.status_code,200,changed.data)
+        event = ticket.events.get(action='escalated')
+        self.assertEqual(TicketDeliveryReceipt.objects.get(event=event).recipient_id,shift_user.pk)
+        url=f'/api/tickets/{ticket.pk}/acknowledge-entrapment/'
+        assigned=APIClient();assigned.force_authenticate(self.worker)
+        self.assertEqual(assigned.post(url,{},format='json').status_code,403)
+        duty=APIClient();duty.force_authenticate(shift_user)
+        self.assertEqual(duty.post(url,{},format='json').status_code,200)
+        self.assertEqual(ticket.events.filter(action='entrapment_acknowledged',pk__gt=event.pk).count(),1)

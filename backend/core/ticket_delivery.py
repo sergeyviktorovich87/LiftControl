@@ -19,6 +19,15 @@ DISPATCH = ('created', 'reassigned', 'escalated')
 SALT = 'liftcontrol.ticket-delivery.v1'
 
 
+def active_confirmation_duty(ticket, members, now=None):
+    """Match the eligible duty mechanics used when an alarm is dispatched."""
+    from .models import DutyShift
+    now = now or timezone.now()
+    return members.filter(technician_id__in=DutyShift.objects.filter(
+        organization=ticket.organization, start__lte=now, end__gt=now,
+    ).values('technician_id'))
+
+
 def track_dispatch(event, recipients):
     if event.action not in DISPATCH:
         return
@@ -30,11 +39,7 @@ def track_dispatch(event, recipients):
     else:
         # Observers receive the alert, but only the duty team owes delivery
         # confirmation for an unassigned ticket.
-        from .models import DutyShift
-        now = timezone.now()
-        duty = members.filter(technician_id__in=DutyShift.objects.filter(
-            organization=ticket.organization, start__lte=now, end__gt=now,
-        ).values('technician_id'))
+        duty = active_confirmation_duty(ticket, members)
         members = (members.filter(technician_id=responsible)
                    if responsible and not duty.exists() else duty)
     TicketDeliveryReceipt.objects.filter(ticket=ticket, warn_after__isnull=False).update(warn_after=None)
