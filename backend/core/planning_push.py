@@ -43,6 +43,8 @@ def allowed(item,now):
         from .notification_preferences import allows
         return allows(item.user_id,item.organization_id,'updates',personal=True,now=now)
     if item.target_type=='ticket_delivery':
+        if is_delivery_alarm(item):
+            return inbox_push_allowed(item,now)
         from .models import TicketEvent
         from .notification_preferences import allows
         event = TicketEvent.objects.filter(pk=item.event_id, ticket_id=item.target_id,
