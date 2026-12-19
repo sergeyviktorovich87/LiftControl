@@ -358,3 +358,34 @@ class PushReliabilityTests(TestCase):
         duty=APIClient();duty.force_authenticate(shift_user)
         self.assertEqual(duty.post(url,{},format='json').status_code,200)
         self.assertEqual(ticket.events.filter(action='entrapment_acknowledged',pk__gt=event.pk).count(),1)
+
+    def test_escalation_fallback_yields_to_duty_when_the_existing_shift_starts(self):
+        from .models import DutyShift
+        ticket = self.ticket()
+        now = timezone.now()
+        shift_tech = Technician.objects.create(full_name='Сменщик по графику')
+        shift_user = self.user('scheduled-duty','MECHANIC',shift_tech)
+        DutyShift.objects.create(organization=self.company,technician=shift_tech,
+                                 start=now+timedelta(minutes=1),end=now+timedelta(hours=1))
+        changed = self.client.post(f'/api/tickets/{ticket.pk}/change-type/',{
+            'priority':'ENTRAPMENT','reason':'Поступило сообщение о людях в кабине',
+        },format='json')
+        self.assertEqual(changed.status_code,200,changed.data)
+        event = ticket.events.get(action='escalated')
+        self.assertEqual(TicketDeliveryReceipt.objects.get(event=event).recipient_id,self.worker.pk)
+        assigned=APIClient();assigned.force_authenticate(self.worker)
+        scheduled=APIClient();scheduled.force_authenticate(shift_user)
+        url=f'/api/tickets/{ticket.pk}/'
+        self.assertTrue(assigned.get(url).data['can_acknowledge_entrapment'])
+        self.assertFalse(scheduled.get(url).data['can_acknowledge_entrapment'])
+
+        # The real shift already existed; only the clock advances. Starting
+        # a shift is not itself a new notification dispatch for this ticket.
+        with patch('django.utils.timezone.now',return_value=now+timedelta(minutes=2)):
+            self.assertFalse(assigned.get(url).data['can_acknowledge_entrapment'])
+            self.assertTrue(scheduled.get(url).data['can_acknowledge_entrapment'])
+            self.assertEqual(assigned.post(url+'acknowledge-entrapment/',{},format='json').status_code,403)
+            self.assertEqual(scheduled.post(url+'acknowledge-entrapment/',{},format='json').status_code,200)
+        self.assertEqual(ticket.events.filter(action='entrapment_acknowledged',pk__gt=event.pk).count(),1)
+        self.assertEqual(ticket.events.filter(action='escalated').count(),1)
+        self.assertEqual(TicketDeliveryReceipt.objects.get(event=event).recipient_id,self.worker.pk)
