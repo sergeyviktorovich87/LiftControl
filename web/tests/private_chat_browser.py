@@ -257,7 +257,19 @@ def exercise_presence(browser, base, company, accounts):
             watcher.evaluate("window.dispatchEvent(new Event('online'))")
         assert fresh.value.ok
         expect(label).to_have_text('● В сети')
-        print('PWA presence: two sessions, real respondent, no background heartbeat, expired and restored')
+        from django.contrib.auth import get_user_model
+        from core.models import Membership
+        never=get_user_model().objects.create_user('never-present-'+uuid4().hex,first_name='Сотрудник без сигнала')
+        Membership.objects.create(user=never,organization_id=company,role='DISPATCHER')
+        try:
+            with watcher.expect_response(pulse) as staff:
+                watcher.goto(f'{base}/?organization={company}#technicians')
+            assert staff.value.ok
+            row=watcher.locator('.mech-person').filter(has_text='Сотрудник без сигнала')
+            expect(row.locator('.presence-mark')).to_have_text('Нет данных')
+        finally:
+            never.delete()
+        print('PWA presence: two sessions, real respondent, no background heartbeat, expired, restored and unknown staff')
 
 
 def main():
