@@ -233,6 +233,11 @@ class TicketViewSet(TenantViewSet):
     serializer_class = TicketSerializer
     http_method_names = ['get', 'post', 'patch', 'delete', 'head', 'options']
 
+    def list(self, request, *args, **kwargs):
+        from .access import ticket_list_membership_snapshot
+        with ticket_list_membership_snapshot(request.user):
+            return super().list(request, *args, **kwargs)
+
     def retrieve(self, request, *args, **kwargs):
         from .avatars import technician_avatar_url
         ticket = self.get_object()
