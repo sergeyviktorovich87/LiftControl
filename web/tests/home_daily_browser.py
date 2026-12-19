@@ -29,7 +29,19 @@ async def verify(company,sessions,accepted_time):
                 await context.add_cookies([{'name':'sessionid','value':sessions[0],'url':ORIGIN}])
                 page=await context.new_page();errors=[]
                 page.on('pageerror',lambda error:errors.append(str(error)))
+                if width==390:
+                    # Model an app opened from its home-screen icon; keep API
+                    # fixtures independent of actual OS PWA installation.
+                    await page.add_init_script("Object.defineProperty(navigator,'standalone',{value:true})")
+                    await page.goto(f'{ORIGIN}/?organization={company}#home')
+                    changes=page.get_by_role('dialog',name='Что нового',exact=True)
+                    await expect(changes).to_be_visible()
+                    await expect(changes.locator('li').first).to_be_visible()
+                    await changes.get_by_role('button',name='Понятно',exact=True).click()
+                    await expect(changes).to_have_count(0)
+                    assert await page.evaluate("Object.keys(localStorage).some(key=>key.startsWith('liftcontrol-whats-new:'))")
                 await page.goto(f'{ORIGIN}/?organization={company}#home')
+                await expect(page.get_by_role('dialog',name='Что нового',exact=True)).to_have_count(0)
                 await expect(page.get_by_role('heading',name='Заявки за сегодня',exact=True)).to_be_visible()
                 await expect(page.locator('.daily-list-title p')).to_contain_text('Рабочий день организации с ')
                 await expect(page.locator('.daily-list-title p')).to_contain_text('07:45')
