@@ -157,10 +157,15 @@ def enqueue_due_receipt_warnings(limit=100):
         row.warn_after = None
         sender = event.actor_id or ticket.created_by_id
         received = TicketDeliveryReceipt.objects.filter(event=event, received_at__isnull=False).exists()
-        awaiting = (ticket.status == Ticket.Status.NEW if event.action != 'escalated' else
-                    ticket.priority == Ticket.Priority.ENTRAPMENT and
-                    ticket.status not in (Ticket.Status.DONE, Ticket.Status.CANCELED))
-        if sender and not received and awaiting and not ticket.events.filter(
+        active_alarm = (ticket.priority == Ticket.Priority.ENTRAPMENT and
+                        ticket.status not in (Ticket.Status.DONE, Ticket.Status.CANCELED))
+        awaiting = active_alarm or (event.action != 'escalated' and ticket.status == Ticket.Status.NEW)
+        # A current duty mechanic acknowledged this dispatch; stop its timeout
+        # without recording a transport receipt (or marking anything read).
+        acknowledged = active_alarm and ticket.events.filter(
+            pk__gt=event.pk, action='entrapment_acknowledged',
+        ).exists()
+        if sender and not received and not acknowledged and awaiting and not ticket.events.filter(
                 pk__gt=event.pk, action__in=DISPATCH).exists():
             _enqueue(ticket.organization, [sender], 'ticket_delivery', event.pk, 'unconfirmed',
                      f'Заявка №{ticket.pk}: нет подтверждения доставки за 5 минут', 'ticket_delivery', ticket.pk, push=True)

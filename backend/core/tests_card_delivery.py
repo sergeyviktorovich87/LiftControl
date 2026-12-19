@@ -7,7 +7,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from .models import (Building, Document, DutyShift, DutySwap, Elevator, Membership,
-                     MobileSession, NotificationInbox, Organization, Technician, TicketDeliveryReceipt)
+                     MobileSession, NotificationInbox, Organization, Technician, Ticket, TicketDeliveryReceipt)
 from .ticket_delivery import enqueue_due_receipt_warnings, push_token
 
 
@@ -56,6 +56,57 @@ class CardDeliveryTests(TestCase):
         self.assertEqual(enqueue_due_receipt_warnings(), 1)
         self.assertEqual(enqueue_due_receipt_warnings(), 0)
         self.assertTrue(NotificationInbox.objects.filter(event_type='ticket_delivery', event_id=urgent.event_id).exists())
+
+    def _active_alarm_for_timeout(self):
+        ticket_id = self.create_ticket()
+        now = timezone.now()
+        DutyShift.objects.create(organization=self.org, technician=self.other_tech,
+                                 start=now-timedelta(hours=1), end=now+timedelta(hours=1))
+        Ticket.objects.filter(pk=ticket_id).update(status=Ticket.Status.IN_PROGRESS)
+        result = self.client.post(f'/api/tickets/{ticket_id}/change-type/', {
+            'priority': 'ENTRAPMENT', 'reason': 'Люди оказались в кабине',
+        }, format='json')
+        self.assertEqual(result.status_code, 200, result.data)
+        return ticket_id, now
+
+    def test_reassigned_active_entrapment_still_warns(self):
+        ticket_id, now = self._active_alarm_for_timeout()
+        result = self.client.post(f'/api/tickets/{ticket_id}/assign/', {
+            'assigned_to': self.other_tech.pk, 'reason': 'Передано дежурному',
+        }, format='json')
+        self.assertEqual(result.status_code, 200, result.data)
+        old = TicketDeliveryReceipt.objects.get(ticket_id=ticket_id, event__action='escalated')
+        self.assertIsNone(old.warn_after)
+        latest = TicketDeliveryReceipt.objects.get(ticket_id=ticket_id, event__action='reassigned')
+        TicketDeliveryReceipt.objects.filter(pk=latest.pk).update(warn_after=now-timedelta(seconds=1))
+        self.assertEqual(enqueue_due_receipt_warnings(), 1)
+        self.assertTrue(NotificationInbox.objects.filter(event_type='ticket_delivery', event_id=latest.event_id).exists())
+
+    def test_explicit_alarm_acknowledgment_only_suppresses_that_dispatch_timeout(self):
+        ticket_id, now = self._active_alarm_for_timeout()
+        first = TicketDeliveryReceipt.objects.get(ticket_id=ticket_id, event__action='escalated')
+        self.client.force_authenticate(self.other)
+        response = self.client.post(f'/api/tickets/{ticket_id}/acknowledge-entrapment/', {}, format='json')
+        self.assertEqual(response.status_code, 200, response.data)
+        TicketDeliveryReceipt.objects.filter(pk=first.pk).update(warn_after=now-timedelta(seconds=1))
+        self.assertEqual(enqueue_due_receipt_warnings(), 1)
+        first.refresh_from_db()
+        self.assertIsNone(first.received_at)
+        self.assertIsNone(first.read_at)
+        self.assertFalse(NotificationInbox.objects.filter(event_type='ticket_delivery', event_id=first.event_id).exists())
+
+        self.client.force_authenticate(self.admin)
+        change = f'/api/tickets/{ticket_id}/change-type/'
+        reset = self.client.post(change, {'priority': 'NORMAL', 'reason': 'Люди освобождены',
+                                          'people_released': True}, format='json')
+        self.assertEqual(reset.status_code, 200, reset.data)
+        again = self.client.post(change, {'priority': 'ENTRAPMENT', 'reason': 'Повторное застревание'},
+                                 format='json')
+        self.assertEqual(again.status_code, 200, again.data)
+        second = TicketDeliveryReceipt.objects.get(ticket_id=ticket_id, event__action='escalated', event_id__gt=first.event_id)
+        TicketDeliveryReceipt.objects.filter(pk=second.pk).update(warn_after=now-timedelta(seconds=1))
+        self.assertEqual(enqueue_due_receipt_warnings(), 1)
+        self.assertTrue(NotificationInbox.objects.filter(event_type='ticket_delivery', event_id=second.event_id).exists())
 
     def test_receipt_requires_matching_mobile_user_or_valid_push_capability(self):
         ticket_id = self.create_ticket()
