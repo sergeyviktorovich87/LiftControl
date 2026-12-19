@@ -323,6 +323,69 @@ def exercise_presence(browser, base, company, accounts):
         print('PWA presence: two sessions, real respondent, no background heartbeat, expired, restored and unknown staff')
 
 
+def exercise_owner_migration_ui(browser, base, company, owner_cookie, staff_cookie):
+    from pathlib import Path
+    installed=(ROOT/'deploy/offline/release-version.txt').read_text().strip()
+    major, minor, patch_version=map(int,installed.split('.'))
+    target=f'{major}.{minor}.{patch_version+1}'
+    token='a'*64
+    calls=[]
+    mode={'state':'migration_approval','challenge':'','post':'network-error','request_id':1}
+
+    def state(route):
+        if route.request.method=='GET':
+            return route.fulfill(json={'installed':installed,'pending':None,'host':{
+                'target':target,'state':mode['state'],'reachable':True,'request_id':mode['request_id'],
+                'migration_challenge':mode['challenge'],'auto_enabled':False
+            }})
+        calls.append(route.request.post_data_json)
+        if mode['post']=='network-error':
+            return route.abort('failed')
+        mode.update(state='installing',challenge='',request_id=2)
+        return route.fulfill(status=202,json={'request_id':2})
+
+    path=f'{base}/?organization={company}#settings/application'
+    with browser_context(browser,base,staff_cookie,service_workers='block') as context:
+        page=context.new_page()
+        page.route('**/api/updates/system/',state)
+        page.goto(path)
+        expect(page.get_by_text('Обновлением всей системы управляет владелец сервера.',exact=True)).to_be_visible()
+        expect(page.get_by_role('button',name='Подтвердить изменение базы',exact=True)).to_have_count(0)
+    with browser_context(browser,base,owner_cookie,service_workers='block') as context:
+        page=context.new_page()
+        page.route('**/api/updates/system/',state)
+        page.goto(path)
+        button=page.get_by_role('button',name='Подтвердить изменение базы',exact=True)
+        expect(page.get_by_text('Изменение базы: требуется подтверждение через терминал',exact=True)).to_be_visible()
+        expect(button).to_have_count(0)
+        mode['challenge']=token
+        page.reload()
+        expect(button).to_be_enabled()
+        prompts=[]
+        def cancel(dialog):
+            prompts.append(dialog.message)
+            dialog.dismiss()
+        page.once('dialog',cancel)
+        button.click()
+        assert len(prompts)==1 and target in prompts[0] and 'базы' in prompts[0]
+        assert not calls
+        page.once('dialog',lambda dialog:dialog.accept())
+        with page.expect_event('requestfailed',lambda req:req.method=='POST' and req.url.endswith('/api/updates/system/')):
+            button.click()
+        expect(page.locator('.update-layout [role=alert]')).to_be_visible()
+        expect(button).to_be_enabled()
+        assert calls==[{'action':'confirm_migration','target':target,'challenge':token}]
+        mode['post']='confirmed'
+        page.once('dialog',lambda dialog:dialog.accept())
+        with page.expect_response(lambda res:res.request.method=='POST' and res.url.endswith('/api/updates/system/')) as posted:
+            button.click()
+        assert posted.value.status==202
+        expect(page.get_by_role('button',name='Проверить обновления',exact=True)).to_be_disabled()
+        expect(button).to_have_count(0)
+        assert calls==[{'action':'confirm_migration','target':target,'challenge':token}]*2
+    print('Owner migration settings PWA: legacy fallback, owner only, cancel, network error and in-progress')
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix='lc-private-chat-browser-') as name:
         temp = Path(name)
@@ -344,6 +407,10 @@ def main():
             client = Client()
             client.force_login(user)
             cookies.append(client.cookies['sessionid'].value)
+        owner = get_user_model().objects.create_superuser('synthetic-update-owner', password='synthetic-only')
+        Membership.objects.create(user=owner,organization=company,role='ADMIN')
+        owner_client=Client();owner_client.force_login(owner)
+        owner_cookie=owner_client.cookies['sessionid'].value
         with socket.socket() as available:
             available.bind(('127.0.0.1',0))
             port=available.getsockname()[1]
@@ -370,12 +437,14 @@ def main():
                         exercise_catch_up(browser,base,company.pk,cookies)
                         exercise_home_navigation(browser,base,company.pk,cookies)
                         exercise_presence(browser,base,company.pk,cookies)
+                        exercise_owner_migration_ui(browser,base,company.pk,owner_cookie,cookies[0])
                     finally:
                         browser.close()
                     browser = playwright.webkit.launch()
                     try:
                         exercise_home_navigation(browser,base,company.pk,cookies)
                         exercise_presence(browser,base,company.pk,cookies)
+                        exercise_owner_migration_ui(browser,base,company.pk,owner_cookie,cookies[0])
                     finally:
                         browser.close()
             except Exception:
