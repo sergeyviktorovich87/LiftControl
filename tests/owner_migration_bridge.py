@@ -23,6 +23,7 @@ class HostApproval(unittest.TestCase):
             stack.enter_context(patch.object(obj,attr,value))
         self.boot=stack.enter_context(patch.object(bridge,'boot_id',return_value='boot-a'))
         stack.enter_context(patch.object(bridge.subprocess,'run')).return_value.returncode=0
+        self.read_request=bridge.get_request
         self.request=stack.enter_context(patch.object(bridge,'get_request'))
         self.identity={'target':'0.13.121','installed':'0.13.120','digest':'a'*64,
                        'commit':'b'*40,'installed_migrations':'c'*64}
@@ -94,7 +95,11 @@ class HostApproval(unittest.TestCase):
                             {'id':1,'action':'confirm_migration','target':self.target,'challenge':'bad'},
                             {'id':0,'action':'install','target':self.target}]:
                 command.return_value.stdout=json.dumps(request)
-                with self.assertRaises(ValueError):bridge.get_request(0)
+                with self.subTest(request=request), self.assertRaises(ValueError):
+                    self.read_request(0)
+            digest='f'*64
+            command.return_value.stdout=json.dumps({'id':1,'action':'confirm_migration','target':self.target,'challenge':digest})
+            self.assertEqual(self.read_request(0)['challenge'],digest)
 
     def test_real_updater_rechecks_tag_and_archive_and_normal_attempt_does_not_apply(self):
         updater=bridge.u
