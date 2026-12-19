@@ -75,7 +75,7 @@ export default function OrganizationControls({user,data={technicians:[]},onChang
         </div>
         <p role="status">Найдено: {filtered.length}. Показано {filtered.length?currentPage*20+1:0}–{Math.min(filtered.length,(currentPage+1)*20)}.</p>
         <div className="staff-list">{filtered.slice(currentPage*20,(currentPage+1)*20).map(m=><div className="staff-row" key={m.id}>
-          <div><b>{m.name}</b><small>{m.role==='MECHANIC'&&m.can_commissioning?'Механик и наладчик':labels[m.role]}{m.user===user.id?' · Вы':''}{!m.active?' · Доступ отключён':m.password_setup_pending?' · Ожидает пароль':''}</small></div>
+          <div><b>{m.name}</b><small>{m.role==='MECHANIC'&&m.can_commissioning?'Механик и наладчик':labels[m.role]}{m.can_warehouse_receive?' · Кладовщик':''}{m.user===user.id?' · Вы':''}{!m.active?' · Доступ отключён':m.password_setup_pending?' · Ожидает пароль':''}</small></div>
           <button type="button" aria-label={'Изменить доступ: '+m.name} onClick={()=>setEditing(m.id)}>Изменить</button>
         </div>)}</div>
         {!filtered.length&&<p>Сотрудники не найдены. Измените поиск или фильтр.</p>}
@@ -140,6 +140,8 @@ function SetupLink({link}){
 }
 function Member({member,user,technicians,busy,save,reissue}){
  const [role,setRole]=useState(member.role),[tech,setTech]=useState(member.technician||''),[commissioning,setCommissioning]=useState(member.can_commissioning===true);
+ const [warehouseReceive,setWarehouseReceive]=useState(member.can_warehouse_receive===true);
+ const warehouseControl=user.role==='ADMIN'&&role==='MECHANIC'&&member.active&&typeof member.can_warehouse_receive==='boolean';
  const savedRoles=member.role==='MECHANIC'&&member.can_commissioning?'Механик и наладчик':labels[member.role];
  return <div className="member-access">
    <b>{member.name}<small className="muted"> · {savedRoles}{member.active?'':' · доступ отключён'}{member.password_setup_pending?' · пароль ещё не установлен':''}</small></b>
@@ -150,7 +152,8 @@ function Member({member,user,technicians,busy,save,reissue}){
      <option value="">Без карточки</option>{technicians.map(t=><option key={t.id} value={t.id}>{t.full_name}</option>)}
    </select>
    <label><input type="checkbox" checked={commissioning} onChange={e=>setCommissioning(e.target.checked)}/> {role==='MECHANIC'?'Роль «Наладчик»':'Доступ к наладке'}</label>
-   <button disabled={busy||member.user===user.id} onClick={()=>save({role,technician:role==='ADJUSTER'?null:tech?Number(tech):null,can_commissioning:commissioning})}>Сохранить</button>
+   {warehouseControl&&<label><input type="checkbox" checked={warehouseReceive} onChange={e=>setWarehouseReceive(e.target.checked)}/> Кладовщик (только приход на склад)</label>}
+   <button disabled={busy||member.user===user.id} onClick={()=>save({role,technician:role==='ADJUSTER'?null:tech?Number(tech):null,can_commissioning:commissioning,...(warehouseControl?{can_warehouse_receive:warehouseReceive}:{})})}>Сохранить</button>
    <button disabled={busy||member.user===user.id} onClick={()=>save({active:!member.active})}>{member.active?'Отключить доступ':'Вернуть доступ'}</button>
    {member.password_setup_pending&&member.active&&(member.role!=='ADMIN'||user.role==='ADMIN')&&<button type="button" disabled={busy} onClick={reissue}>Выпустить новую ссылку</button>}
  </div>;

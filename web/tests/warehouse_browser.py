@@ -335,6 +335,52 @@ def exercise(browser, base, cookie, org, qr, ticket, lift, recipient, width):
         print(f'{width}px: QR, self-issue, transfer, return and multi-lift ticket passed')
 
 
+def verify_receiver_permission(browser,base,mechanic_session,admin_session,org):
+    with browser.new_context(viewport={'width':390,'height':844}) as worker, browser.new_context(viewport={'width':390,'height':844}) as owner:
+        worker.add_cookies([{'name':'sessionid','value':mechanic_session,'url':base}])
+        owner.add_cookies([{'name':'sessionid','value':admin_session,'url':base}])
+        page=worker.new_page()
+        admin=owner.new_page()
+        def card():
+            page.goto(f'{base}/?organization={org}#parts')
+            page.get_by_role('button',name=re.compile('Фотозавеса BLT')).click()
+            return page.get_by_role('dialog',name='Карточка запчасти')
+        def change_permission(grant):
+            admin.get_by_role('button',name='Изменить доступ: warehouse-browser-mechanic').click()
+            access=admin.get_by_role('dialog',name='Доступ сотрудника')
+            checkbox=access.get_by_label('Кладовщик (только приход на склад)',exact=True)
+            checkbox.set_checked(grant)
+            with admin.expect_response(lambda response:'/api/organizations/members/' in response.url and response.request.method=='PATCH') as response:
+                access.get_by_role('button',name='Сохранить',exact=True).click()
+            assert response.value.ok,response.value.text()
+            assert response.value.json()['can_warehouse_receive']==grant
+            assert response.value.json()['role']=='MECHANIC'
+            expect(access).to_have_count(0)
+        expect(card().get_by_role('button',name='Приход',exact=True)).to_have_count(0)
+        admin.goto(f'{base}/?organization={org}#settings/team')
+        change_permission(True)
+        opened=card()
+        for forbidden in ('Сверить остаток','Изменить карточку','Выдать','Резерв'):
+            expect(opened.get_by_role('button',name=forbidden,exact=True)).to_have_count(0)
+        opened.get_by_role('button',name='Приход',exact=True).click()
+        receive=page.get_by_role('dialog',name='Принять на склад')
+        receive.get_by_label('Количество, шт.',exact=True).fill('3')
+        with page.expect_response(lambda response:response.url.endswith('/operations/') and response.request.method=='POST') as added:
+            receive.get_by_role('button',name='Сохранить',exact=True).click()
+        assert added.value.ok,added.value.text()
+        movement=added.value.json()['movement']
+        assert movement['quantity']==3 and movement['kind']=='receive' and movement['created_at']
+        assert movement['actor']=='warehouse-browser-mechanic'
+        expect(receive).to_have_count(0)
+        opened.get_by_role('button',name='Приход',exact=True).click()
+        change_permission(False)
+        with page.expect_response(lambda response:response.url.endswith('/operations/') and response.request.method=='POST') as refused:
+            receive.get_by_role('button',name='Сохранить',exact=True).click()
+        assert refused.value.status==403
+        assert page.request.get(f'{base}/api/warehouse/movements/?organization={org}').json()['results'][0]['id']==movement['id']
+        expect(card().get_by_role('button',name='Приход',exact=True)).to_have_count(0)
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix='lc-stock-browser-') as name:
         temp = Path(name)
@@ -411,6 +457,8 @@ def main():
                         for width in (390,1366):
                             exercise(browser,f'http://{address}',client.cookies['sessionid'].value,
                                      org.pk,qr,ticket.pk,second.pk,recipient.pk,width)
+                        verify_receiver_permission(browser,f'http://{address}',client.cookies['sessionid'].value,
+                                                   admin.cookies['sessionid'].value,org.pk)
                     finally:
                         browser.close()
             except Exception:

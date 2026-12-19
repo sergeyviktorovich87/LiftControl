@@ -101,6 +101,41 @@ class WarehouseTests(Fixtures, TestCase):
         self.assertEqual(self.request(self.first,'patch',self.url,{'name':'Другое'}).status_code,403)
         self.assertEqual(self.request(self.owner,'post','/api/warehouse/',{'name':'Дубль','article':'kn-1'}).status_code,400)
 
+    def test_admin_can_grant_and_revoke_only_scoped_warehouse_receipt(self):
+        member = Membership.objects.get(user=self.first,organization=self.org)
+        access = f'/api/organizations/members/{member.pk}/'
+        receipt = {'kind':'receive','quantity':3,'token':str(uuid4())}
+        self.assertEqual(self.request(self.first,'post',self.url+'operations/',receipt).status_code,403)
+        self.assertEqual(self.request(self.director,'patch',access,{'can_warehouse_receive':True}).status_code,403)
+        granted = self.request(self.owner,'patch',access,{'can_warehouse_receive':True})
+        self.assertEqual(granted.status_code,200,granted.content)
+        self.assertEqual(granted.json()['role'],'MECHANIC')
+        self.assertTrue(granted.json()['can_warehouse_receive'])
+        catalog = self.request(self.first,'get','/api/warehouse/').json()
+        self.assertTrue(catalog['can_receive'])
+        self.assertFalse(catalog['can_manage'])
+        self.assertEqual(self.request(self.outsider,'post',self.url+'operations/',receipt,organization=self.other).status_code,404)
+        foreign = WarehouseItem.objects.create(organization=self.other,name='Чужой',article='OTHER-1')
+        self.assertEqual(self.request(self.first,'post',f'/api/warehouse/items/{foreign.code}/operations/',receipt).status_code,404)
+        self.assertEqual(self.request(self.first,'post','/api/warehouse/',{'name':'Новая','article':'NEW-1'}).status_code,403)
+        self.assertEqual(self.request(self.first,'patch',self.url,{'name':'Изменение'}).status_code,403)
+        self.move(self.first,'count',403,quantity=8,revision=0,note='Пересчёт')
+        result = self.request(self.first,'post',self.url+'operations/',receipt)
+        self.assertEqual(result.status_code,200,result.content)
+        self.assertEqual(result.json()['item']['on_hand'],10)
+        replay = self.request(self.first,'post',self.url+'operations/',receipt)
+        self.assertEqual(replay.json()['movement']['id'],result.json()['movement']['id'])
+        movement = self.request(self.first,'get','/api/warehouse/movements/').json()['results'][0]
+        self.assertEqual((movement['actor'],movement['quantity'],movement['kind']),('first',3,'receive'))
+        self.assertTrue(movement['created_at'])
+        self.assertEqual(self.request(self.owner,'patch',access,{'can_warehouse_receive':False}).status_code,200)
+        self.assertEqual(self.request(self.first,'post',self.url+'operations/',receipt).status_code,403)
+        self.move(self.first,'receive',403,quantity=1)
+        self.assertFalse(self.request(self.first,'get','/api/warehouse/').json()['can_receive'])
+        self.assertEqual(WarehouseMovement.objects.filter(item=self.item).count(),1)
+        self.item.refresh_from_db()
+        self.assertEqual(self.item.on_hand,10)
+
     def test_label_is_one_a4_page_available_only_to_warehouse_admin(self):
         path = self.url+'label.pdf'
         self.assertEqual(self.request(self.first,'get',path).status_code,403)
