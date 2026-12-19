@@ -26,9 +26,12 @@ async def verify(company, session):
         page=await context.new_page()
         await page.add_init_script("Object.defineProperty(navigator,'standalone',{value:true})")
         samples=[]; phase='cold-home'
+        async def sample_size(response):
+            try:return len(await response.body())
+            except Exception:return None
         def collect(response):
             if '/api/' not in response.url:return
-            samples.append((phase,response))
+            samples.append((phase,response.url,asyncio.create_task(sample_size(response))))
         page.on('response',collect)
         start=time.perf_counter()
         await page.goto(f'{ORIGIN}/?organization={company}#home')
@@ -71,11 +74,10 @@ async def verify(company, session):
         await page.goto(f'{ORIGIN}/?organization={company}#chat')
         await page.wait_for_timeout(12500)
         totals={}
-        for label,response in samples:
-            path=response.url.split(ORIGIN,1)[-1].split('?',1)[0]
+        for label,url,coroutine in samples:
+            path=url.split(ORIGIN,1)[-1].split('?',1)[0]
             key=label+' '+path
-            try:size=len(await response.body())
-            except Exception:size=None
+            size=await coroutine
             row=totals.setdefault(key,{'requests':0,'uncompressed_bytes':0,'unknown_bodies':0})
             row['requests']+=1
             if size is None:row['unknown_bodies']+=1
@@ -125,7 +127,7 @@ def main():
         def measure(size):
             for path in ('/api/tickets/','/api/home/feed/?view=today&limit=10','/api/home/condition/'):
                 start=time.perf_counter()
-                with CaptureQueriesContext(connection) as capture: response=client.get(path,HTTP_X_ORGANIZATION_ID=str(company.pk))
+                with CaptureQueriesContext(connection) as capture: response=client.get(path,HTTP_X_ORGANIZATION_ID=str(company.pk),HTTP_HOST='127.0.0.1')
                 sample={'archive':size,'path':path,'status':response.status_code,'bytes':len(response.content),'queries':len(capture.captured_queries),'ms':round((time.perf_counter()-start)*1000,1)}
                 print('LC_PERF_SQL',json.dumps(sample),flush=True)
                 assert response.status_code==200,sample
