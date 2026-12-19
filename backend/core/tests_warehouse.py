@@ -101,6 +101,94 @@ class WarehouseTests(Fixtures, TestCase):
         self.assertEqual(self.request(self.first,'patch',self.url,{'name':'Другое'}).status_code,403)
         self.assertEqual(self.request(self.owner,'post','/api/warehouse/',{'name':'Дубль','article':'kn-1'}).status_code,400)
 
+    def test_forward_schema_accepts_legacy_membership_insert_without_permission_column(self):
+        # Emulate old code writing after an app rollback (no reverse migration).
+        from django.db import connection
+        user = get_user_model().objects.create_user('legacy-membership')
+        table = connection.ops.quote_name(Membership._meta.db_table)
+        with connection.cursor() as cursor:
+            cursor.execute(f'INSERT INTO {table} (user_id, organization_id, role, active, can_commissioning) '
+                           'VALUES (%s, %s, %s, %s, %s)',
+                           [user.pk,self.org.pk,Membership.Role.DISPATCHER,True,False])
+        self.assertFalse(Membership.objects.get(user=user,organization=self.org).can_warehouse_receive)
+
+    def test_receipt_authority_never_falls_back_to_another_organization(self):
+        from .warehouse import can_receive
+        # The same mechanic has a warehouse right only in the second company.
+        foreign_tech = Technician.objects.create(organization=self.other, full_name='Персонал другой компании')
+        Membership.objects.create(user=self.first, organization=self.other, technician=foreign_tech,
+                                  role=Membership.Role.MECHANIC, can_warehouse_receive=True)
+        self.first._organization_id = self.other.pk
+        self.assertTrue(can_receive(self.first,self.other.pk))
+        self.assertFalse(can_receive(self.first,self.org.pk))
+
+        # Likewise, being an administrator elsewhere does not authorize receipt.
+        Membership.objects.create(user=self.director, organization=self.other, role=Membership.Role.ADMIN)
+        self.director._organization_id = self.other.pk
+        self.assertTrue(can_receive(self.director,self.other.pk))
+        self.assertFalse(can_receive(self.director,self.org.pk))
+        self.assertTrue(can_receive(self.owner,self.org.pk))
+        self.assertFalse(can_receive(self.owner,self.other.pk))
+        self.owner.is_superuser = True
+        self.assertTrue(can_receive(self.owner,self.other.pk))
+
+    def test_admin_can_grant_and_revoke_only_scoped_warehouse_receipt(self):
+        member = Membership.objects.get(user=self.first,organization=self.org)
+        access = f'/api/organizations/members/{member.pk}/'
+        receipt = {'kind':'receive','quantity':3,'token':str(uuid4())}
+        self.assertEqual(self.request(self.first,'post',self.url+'operations/',receipt).status_code,403)
+        self.assertEqual(self.request(self.director,'patch',access,{'can_warehouse_receive':True}).status_code,403)
+        granted = self.request(self.owner,'patch',access,{'can_warehouse_receive':True,'expected_can_warehouse_receive':False})
+        self.assertEqual(granted.status_code,200,granted.content)
+        self.assertEqual(granted.json()['role'],'MECHANIC')
+        self.assertTrue(granted.json()['can_warehouse_receive'])
+        catalog = self.request(self.first,'get','/api/warehouse/').json()
+        self.assertTrue(catalog['can_receive'])
+        self.assertFalse(catalog['can_manage'])
+        self.assertEqual(self.request(self.outsider,'post',self.url+'operations/',receipt,organization=self.other).status_code,404)
+        foreign = WarehouseItem.objects.create(organization=self.other,name='Чужой',article='OTHER-1')
+        self.assertEqual(self.request(self.first,'post',f'/api/warehouse/items/{foreign.code}/operations/',receipt).status_code,404)
+        self.assertEqual(self.request(self.first,'post','/api/warehouse/',{'name':'Новая','article':'NEW-1'}).status_code,403)
+        self.assertEqual(self.request(self.first,'patch',self.url,{'name':'Изменение'}).status_code,403)
+        self.move(self.first,'count',403,quantity=8,revision=0,note='Пересчёт')
+        result = self.request(self.first,'post',self.url+'operations/',receipt)
+        self.assertEqual(result.status_code,200,result.content)
+        self.assertEqual(result.json()['item']['on_hand'],10)
+        replay = self.request(self.first,'post',self.url+'operations/',receipt)
+        self.assertEqual(replay.json()['movement']['id'],result.json()['movement']['id'])
+        movement = self.request(self.first,'get','/api/warehouse/movements/').json()['results'][0]
+        self.assertEqual((movement['actor'],movement['quantity'],movement['kind']),('first',3,'receive'))
+        self.assertTrue(movement['created_at'])
+        self.assertEqual(self.request(self.owner,'patch',access,{'can_warehouse_receive':False,'expected_can_warehouse_receive':True}).status_code,200)
+        self.assertEqual(self.request(self.first,'post',self.url+'operations/',receipt).status_code,403)
+        self.move(self.first,'receive',403,quantity=1)
+        self.assertFalse(self.request(self.first,'get','/api/warehouse/').json()['can_receive'])
+        self.assertEqual(WarehouseMovement.objects.filter(item=self.item).count(),1)
+        self.item.refresh_from_db()
+        self.assertEqual(self.item.on_hand,10)
+
+    def test_routine_member_edit_never_reissues_revoked_warehouse_right(self):
+        second_admin, _ = self.person('second-admin','ADMIN')
+        member = Membership.objects.get(user=self.first,organization=self.org)
+        access = f'/api/organizations/members/{member.pk}/'
+        Membership.objects.filter(pk=member.pk).update(can_warehouse_receive=True)
+        self.assertEqual(self.request(self.owner,'patch',access,{
+            'can_warehouse_receive':False,'expected_can_warehouse_receive':True,
+        }).status_code,200)
+        # A second admin's form was open with the old checked value, but
+        # only another field was changed and is sent.
+        changed = self.request(second_admin,'patch',access,{'can_commissioning':True})
+        self.assertEqual(changed.status_code,200,changed.content)
+        self.assertTrue(changed.json()['can_commissioning'])
+        self.assertFalse(changed.json()['can_warehouse_receive'])
+        stale = self.request(second_admin,'patch',access,{
+            'can_warehouse_receive':True,'expected_can_warehouse_receive':True,
+        })
+        self.assertEqual(stale.status_code,409,stale.content)
+        member.refresh_from_db()
+        self.assertTrue(member.can_commissioning)
+        self.assertFalse(member.can_warehouse_receive)
+
     def test_label_is_one_a4_page_available_only_to_warehouse_admin(self):
         path = self.url+'label.pdf'
         self.assertEqual(self.request(self.first,'get',path).status_code,403)

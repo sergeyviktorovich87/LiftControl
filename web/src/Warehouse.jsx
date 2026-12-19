@@ -511,6 +511,7 @@ function StockCard({item,access,people,requests,user,request,onClose,onChanged,o
           {access.can_manage&&<button type="button" onClick={()=>move('claim',row)}>Выдать резерв</button>}
           {access.can_manage&&<button type="button" onClick={()=>move('release',row)}>Снять</button>}
         </div>)}
+        {!access.can_manage&&access.can_receive&&<div className="warehouse-actions"><button type="button" onClick={()=>move('receive')}><Plus size={17}/>Приход</button></div>}
         {access.can_manage&&<>
           {!!item.holders?.length&&<details><summary>У механиков · {pieces(item.held)}</summary><ul>{item.holders.map(row=><li key={row.id}>{row.name} · {pieces(row.quantity)}</li>)}</ul></details>}
           <div className="warehouse-actions">
