@@ -1176,8 +1176,12 @@ class ProductFeedback(models.Model):
     state = models.CharField(max_length=8, choices=State.choices, default=State.NEW)
     photo = models.BinaryField(null=True, editable=False)
     photo_size = models.PositiveIntegerField(default=0)
+    idempotency_key = models.UUIDField(null=True, editable=False)
+    request_fingerprint = models.CharField(max_length=64, blank=True, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         indexes = [models.Index(fields=['organization', '-created_at'], name='core_feedback_org_date')]
+        constraints = [models.UniqueConstraint(fields=['organization', 'author', 'idempotency_key'],
+                                               name='core_feedback_org_author_key')]

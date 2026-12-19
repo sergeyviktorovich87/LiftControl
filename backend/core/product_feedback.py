@@ -1,5 +1,8 @@
 """Organization-local feedback. An entry cannot trigger deployment or set release proof."""
 from collections.abc import Mapping
+from hashlib import sha256
+import json
+from uuid import UUID
 
 from django.db import transaction
 from django.http import HttpResponse
@@ -74,6 +77,36 @@ def _data(row):
     }
 
 
+def _key(request):
+    value = request.headers.get('Idempotency-Key')
+    if value is None:
+        return None
+    try:
+        if len(value) != 36:
+            raise ValueError()
+        return UUID(value)
+    except ValueError:
+        raise ValidationError({'idempotency_key': 'Укажите UUID в заголовке Idempotency-Key.'})
+
+
+def _fingerprint(data, upload):
+    photo_digest = None
+    if upload is not None:
+        digest = sha256()
+        for chunk in upload.chunks():
+            digest.update(chunk)
+        upload.seek(0)
+        photo_digest = digest.hexdigest()
+    payload = json.dumps([data, photo_digest], sort_keys=True, ensure_ascii=False, separators=(',', ':'))
+    return sha256(payload.encode('utf-8')).hexdigest()
+
+
+def _replay(row, fingerprint):
+    if row.request_fingerprint != fingerprint:
+        return _private(Response({'detail': 'Этот ключ уже использован для другого обращения.'}, status=409))
+    return _private(Response(_data(row), status=200))
+
+
 @api_view(['GET', 'POST'])
 @permission_classes([MemberAccess])
 @throttle_classes([FeedbackThrottle])
@@ -86,6 +119,7 @@ def collection(request):
         pagination = FeedbackPagination()
         page = pagination.paginate_queryset(rows, request)
         return _private(pagination.get_paginated_response([_data(row) for row in page]))
+    key = _key(request)
     fields = request.data
     if not isinstance(fields, Mapping) or set(fields) - {'kind', 'description', 'screen', 'client_version', 'photo'}:
         raise ValidationError('Передавайте только поля формы обращения.')
@@ -96,12 +130,29 @@ def collection(request):
     form.is_valid(raise_exception=True)
     data = dict(form.validated_data)
     upload = data.pop('photo', None)
+    identity = {'organization': org(request.user), 'author': request.user}
+    fingerprint = ''
+    if key is not None:
+        fingerprint = _fingerprint(data, upload)
+        identity['idempotency_key'] = key
+        existing = ProductFeedback.objects.defer('photo').filter(**identity).first()
+        if existing is not None:
+            return _replay(existing, fingerprint)
+
     if upload is not None:
         content, _ = normalize(upload, video=False, strip_metadata=True)
         if content.size > MAX_FEEDBACK_PHOTO_BYTES:
             raise ValidationError({'photo': 'Сожмите фото до 3 МБ.'})
         data.update(photo=content.read(), photo_size=content.size)
-    row = ProductFeedback.objects.create(organization=org(request.user), author=request.user, **data)
+    if key is None:
+        row = ProductFeedback.objects.create(**identity, **data)
+    else:
+        # The database uniqueness constraint is the arbiter across concurrent
+        # requests; get_or_create inserts atomically and reads the winner.
+        row, created = ProductFeedback.objects.defer('photo').get_or_create(
+            **identity, defaults={**data, 'request_fingerprint': fingerprint})
+        if not created:
+            return _replay(row, fingerprint)
     return _private(Response(_data(row), status=201))
 
 
