@@ -24,6 +24,8 @@ function TicketDetail({item,data,user,onClose,onSaved,onOpenLift,onDiscuss}){
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[info,setInfo]=useState(''),[mediaError,setMediaError]=useState(''),[refreshError,setRefreshError]=useState(false),[mediaBusy,setMediaBusy]=useState(false),[action,setAction]=useState(null),[menu,setMenu]=useState(false),[note,setNote]=useState(''),[files,setFiles]=useState([]);
  const [values,setValues]=useState({repair:'',reason:'',stopReason:'',delayReason:'',expectedDate:'',assigned:item.assigned_to||'',assignReason:'',elevator:'',priority:item.priority||'NORMAL',typeReason:'',remaining:'',peopleReleased:false});
  const working=useRef(false),uploads=useRef(new Map()),sequence=useRef(0),mounted=useRef(true),mediaPending=useRef(null),mediaPages=useRef(1);
+ const onDenied=useRef(onClose);
+ onDenied.current=onClose;
  const request=useCallback((path,options={})=>api(path,{...options,organization:user.organization_id}),[user.organization_id]);
  const date=value=>value?new Date(value).toLocaleString('ru-RU',{timeZone:user.timezone,dateStyle:'short',timeStyle:'short'}):'—';
  const set=(key,value)=>setValues(old=>({...old,[key]:value}));
@@ -53,7 +55,13 @@ function TicketDetail({item,data,user,onClose,onSaved,onOpenLift,onDiscuss}){
  },[request,item.id]);
  const refresh=useCallback(async signal=>{
   const id=++sequence.current;
-  const [row,log]=await Promise.all([request(`tickets/${item.id}/`,{signal}),request(`tickets/${item.id}/history/`,{signal})]);
+  let row,log;
+  try {
+   [row,log]=await Promise.all([request(`tickets/${item.id}/`,{signal}),request(`tickets/${item.id}/history/`,{signal})]);
+  }catch(error){
+   if(mounted.current&&!signal?.aborted&&id===sequence.current&&[401,403].includes(error.status))onDenied.current();
+   throw error;
+  }
   if(!mounted.current||signal?.aborted||id!==sequence.current)return;
   setTicket(old=>shareSnapshot(old,row));setHistory(old=>shareSnapshot(old,{events:log.events||[],comments:log.comments||[]}));
   if(user.message_receipts_api){request('notifications/receipts/',{method:'POST',signal,body:{target:'ticket',ids:[item.id]}}).catch(()=>{});if(log.comments?.length)request('notifications/receipts/',{method:'POST',signal,body:{target:'ticket_comment',ids:log.comments.slice(-200).map(c=>c.id)}}).catch(()=>{});}
