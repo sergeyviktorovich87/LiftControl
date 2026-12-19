@@ -10,11 +10,12 @@ const origin=process.env.TICKET_ORIGIN||'http://127.0.0.1:5173';
   const admin=role==='ADMIN',worker=role==='ASSIGNEE',duty=role==='DUTY';let lostUpload=false;
   const profile={id:1,name:'Владимир',role:admin?'ADMIN':'MECHANIC',organization:'Эверест',organization_id:1,organizations:[],timezone:'Asia/Chita',csrf:'fixture',can_create_ticket:admin||duty,can_manage:admin,can_manage_access:admin,on_duty:duty,technician:admin?null:1,notification_counts_api:1};
   let ticket={id:248,building:1,elevator:duty?null:10,address:'50 лет Октября, 265/2',elevator_factory_number:duty?'':'AM-2041',elevator_label:duty?'Лифт не уточнён':'AM-2041',title:'Не закрываются двери кабины',description:'Двери открываются повторно после команды закрытия. Лифт не уезжает с первого этажа.',status:admin||duty?'NEW':'IN_PROGRESS',priority:duty?'ENTRAPMENT':'NORMAL',created_by:9,created_by_name:'Диспетчер',created_at:'2026-11-27T00:12:00Z',accepted_at:worker?'2026-11-27T00:18:00Z':null,assigned_to:1,technician_name:'Владимир Шатравка',photos:[],repair:'',delivery:{state:'read',read_at:'2026-11-27T00:18:00Z'},entrapment_acknowledged:false};
-  const flags=()=>({...ticket,can_change_type:(admin||worker||duty)&&['NEW','IN_PROGRESS','STOPPED','LONG_REPAIR'].includes(ticket.status),can_accept:duty&&ticket.status==='NEW',can_acknowledge_entrapment:duty&&ticket.status==='NEW',can_complete:admin&&['NEW','IN_PROGRESS','STOPPED','LONG_REPAIR'].includes(ticket.status)||(worker||duty)&&['IN_PROGRESS','STOPPED','LONG_REPAIR'].includes(ticket.status),can_stop:(worker||duty)&&!!ticket.elevator&&ticket.status==='IN_PROGRESS',can_resume:(worker||duty)&&['STOPPED','LONG_REPAIR'].includes(ticket.status),can_assign:(admin||duty)&&ticket.status==='NEW',can_cancel:admin||duty&&ticket.status!=='DONE',can_identify_lift:(admin||duty)&&!ticket.elevator&&['NEW','IN_PROGRESS'].includes(ticket.status)});
+  ticket.updated_at='2026-11-27T00:30:00Z';
+  const flags=()=>({...ticket,can_correct:admin,can_change_type:(admin||worker||duty)&&['NEW','IN_PROGRESS','STOPPED','LONG_REPAIR'].includes(ticket.status),can_accept:duty&&ticket.status==='NEW',can_acknowledge_entrapment:duty&&ticket.status==='NEW',can_complete:admin&&['NEW','IN_PROGRESS','STOPPED','LONG_REPAIR'].includes(ticket.status)||(worker||duty)&&['IN_PROGRESS','STOPPED','LONG_REPAIR'].includes(ticket.status),can_stop:(worker||duty)&&!!ticket.elevator&&ticket.status==='IN_PROGRESS',can_resume:(worker||duty)&&['STOPPED','LONG_REPAIR'].includes(ticket.status),can_assign:(admin||duty)&&ticket.status==='NEW',can_cancel:admin||duty&&ticket.status!=='DONE',can_identify_lift:(admin||duty)&&!ticket.elevator&&['NEW','IN_PROGRESS'].includes(ticket.status)});
   const log={events:[{id:1,action:'created',actor:'Диспетчер',created_at:'2026-11-27T00:12:00Z'},{id:2,action:'accepted',actor:'Владимир Шатравка',created_at:'2026-11-27T00:18:00Z'},{id:3,action:'commented',actor:'Владимир Шатравка',created_at:'2026-11-27T00:27:00Z'}],comments:[{id:8,author:'Владимир Шатравка',author_id:2,body:'На месте. Проверяю привод дверей.',kind:'COMMENT',created_at:'2026-11-27T00:27:00Z'}]};
   let media=[{id:'one',name:'Двери кабины',content_type:'image/png',url:'/fixture.png',preview_url:'/fixture.png'},{id:'two',name:'Привод дверей',content_type:'image/png',url:'/fixture.png',preview_url:'/fixture.png'}];
   await page.route('**/fixture.png',r=>r.fulfill({contentType:'image/png',body:png}));
-  await page.route('**/api/**',async route=>{const req=route.request(),path=new URL(req.url()).pathname.replace('/api/',''),post=req.method()==='POST';let value=[];const body=post&&req.headers()['content-type']?.includes('application/json')?req.postDataJSON():post?req.postData():null;if(post)writes.push({path,body});
+  await context.route('**/api/**',async route=>{const req=route.request(),path=new URL(req.url()).pathname.replace('/api/',''),post=req.method()==='POST';let value=[];const body=post&&req.headers()['content-type']?.includes('application/json')?req.postDataJSON():post?req.postData():null;if(post)writes.push({path,body});
    if(path==='me/')value=profile;
    else if(path==='notifications/counts/')value={unread:0,sections:{}};
    else if(path==='buildings/')value=[{id:1,address:ticket.address,name:'Дом'}];
@@ -33,6 +34,10 @@ const origin=process.env.TICKET_ORIGIN||'http://127.0.0.1:5173';
    else if(path==='tickets/248/stop/'){ticket.status='STOPPED';ticket.stopped_at=new Date().toISOString();ticket.stop_reason=body.reason;value=flags();}
    else if(path==='tickets/248/resume/'){ticket.status='IN_PROGRESS';value=flags();}
    else if(path==='tickets/248/long-repair/'){ticket.status='LONG_REPAIR';ticket.long_repair_reason=body.reason;ticket.expected_repair_date=body.expected_date;value=flags();}
+   else if(path==='tickets/248/correct/'){
+    if(body.expected_updated_at!==ticket.updated_at){await route.fulfill({status:409,contentType:'application/json',body:JSON.stringify({detail:'Заявка уже изменилась. Обновите карточку и повторите исправление.'})});return;}
+    const {reason,expected_updated_at,...patch}=body;Object.assign(ticket,patch);ticket.updated_at=new Date(Date.parse(ticket.updated_at)+60000).toISOString();value=flags();
+   }
    else if(path==='tickets/248/assign/'){ticket.assigned_to=body.assigned_to;ticket.technician_name='Иван Кантемиров';value=flags();}
    else if(path==='tickets/248/cancel/'){ticket.status='CANCELED';ticket.cancellation_reason=body.reason;value=flags();}
    else if(path==='tickets/248/acknowledge-entrapment/'){ticket.entrapment_acknowledged=true;value=flags();}
@@ -96,9 +101,54 @@ const origin=process.env.TICKET_ORIGIN||'http://127.0.0.1:5173';
    await dialog.getByRole('button',{name:'Добавить результат',exact:true}).click();let action=page.getByRole('dialog',{name:'Результат ремонта',exact:true});await action.waitFor();assert.equal(await dialog.isVisible(),false,'The ticket is hidden while its mobile action is open');await action.getByLabel('Выполненные работы',{exact:true}).fill('Отрегулирован привод, проверены двери.');await action.getByRole('button',{name:'Назад к заявке',exact:true}).click();await dialog.getByRole('button',{name:'Добавить результат',exact:true}).click();action=page.getByRole('dialog',{name:'Результат ремонта',exact:true});assert.equal(await action.getByLabel('Выполненные работы',{exact:true}).inputValue(),'Отрегулирован привод, проверены двери.');
    await action.getByLabel('Фотографии ремонта (необязательно)',{exact:true}).setInputFiles({name:'repair.png',mimeType:'image/png',buffer:png});await action.getByRole('button',{name:'Сохранить результат и завершить',exact:true}).click();await action.getByRole('alert').waitFor();assert.equal(writes.filter(w=>w.path.endsWith('/complete/')).length,0,'Failed attachment cannot complete a ticket');await action.getByRole('button',{name:'Сохранить результат и завершить',exact:true}).click();await action.waitFor({state:'hidden'});await dialog.getByRole('heading',{name:'Выполненные работы',exact:true}).waitFor();assert.equal(ticket.status,'DONE');assert.equal(uploads.length,2);assert.equal(uploads[0],uploads[1]);assert.equal(await dialog.getByRole('button',{name:'Добавить результат',exact:true}).count(),0);
   }else if(admin){
+   await dialog.getByRole('button',{name:'Действия заявки',exact:true}).click();
+   await dialog.locator('.ticket-more-menu').getByRole('button',{name:'Исправить заявку',exact:true}).click();
+   const correction=page.getByRole('dialog',{name:'Исправить заявку',exact:true});
+   const draft='Уточнение заявителя сохранено в черновике';
+   await correction.getByLabel('Описание',{exact:true}).fill(draft);
+   await correction.getByLabel('Причина исправления',{exact:true}).fill('Уточнение по звонку');
+   const original=ticket.updated_at;
+   const peer=await context.newPage();
+   await peer.goto(origin+'/#tickets');
+   const second=await peer.evaluate(async ({original})=>fetch('/api/tickets/248/correct/',{method:'POST',headers:{'Content-Type':'application/json','X-Organization-ID':'1','X-CSRFToken':'fixture'},body:JSON.stringify({title:'Другое название от коллеги',reason:'Уточнение со второго клиента',expected_updated_at:original})}).then(response=>response.status),{original});
+   assert.equal(second,200,'second authorized client first commits its edit');await peer.close();
+   const save=correction.getByRole('button',{name:'Сохранить исправления',exact:true});
+   await save.click();await correction.getByRole('alert').waitFor();
+   assert.equal(await correction.getByLabel('Описание',{exact:true}).inputValue(),draft);
+   const compare=correction.getByRole('button',{name:'Сверить изменения',exact:true});
+   if(!await compare.count()){
+    const response=page.waitForResponse(r=>r.url().endsWith('/api/tickets/248/correct/')&&r.status()===409);
+    await save.click();await response;
+    const corrections=writes.filter(w=>w.path==='tickets/248/correct/');
+    assert.equal(corrections.at(-1).body.expected_updated_at,original);
+    assert.fail('same stale revision repeats 409; no comparison action exists');
+   }
+   await compare.click();
+   assert.equal(await correction.getByLabel('Описание',{exact:true}).inputValue(),draft);
+   assert.equal(await correction.getByLabel('Название',{exact:true}).inputValue(),'Другое название от коллеги');
+   await save.click();await correction.waitFor({state:'hidden'});
+   assert.equal(ticket.title,'Другое название от коллеги');assert.equal(ticket.description,draft);
    await dialog.getByRole('button',{name:'Ещё действия',exact:true}).click();await dialog.getByRole('button',{name:'Назначить исполнителя',exact:true}).click();let action=page.getByRole('dialog',{name:'Назначить исполнителя',exact:true});await action.getByLabel('Механик',{exact:true}).selectOption('2');await action.getByLabel('Причина переназначения',{exact:true}).fill('Замена по графику');await action.getByRole('button',{name:'Назначить',exact:true}).click();await action.waitFor({state:'hidden'});assert.equal(ticket.assigned_to,2);
    await dialog.getByRole('button',{name:'Ещё действия',exact:true}).click();await dialog.getByRole('button',{name:'Отменить заявку',exact:true}).click();action=page.getByRole('dialog',{name:'Отменить заявку',exact:true});assert(await action.getByRole('button',{name:'Отменить с причиной',exact:true}).isDisabled());await action.getByLabel('Обязательная причина',{exact:true}).fill('Дублирующее обращение');await action.getByRole('button',{name:'Отменить с причиной',exact:true}).click();await action.waitFor({state:'hidden'});assert.equal(ticket.status,'CANCELED');
    ticket.status='STOPPED';await page.reload();await openTicket();await dialog.getByRole('region',{name:'Действия на месте'}).getByRole('button',{name:'Завершить заявку',exact:true}).click();action=page.getByRole('dialog',{name:'Результат ремонта',exact:true});await action.getByLabel('Выполненные работы',{exact:true}).fill('Проверено администратором');await action.getByRole('button',{name:'Сохранить результат и завершить',exact:true}).click();await action.waitFor({state:'hidden'});assert.equal(ticket.status,'DONE');assert.equal(ticket.assigned_to,2);
+   await dialog.getByRole('button',{name:'Действия заявки',exact:true}).click();
+   await dialog.locator('.ticket-more-menu').getByRole('button',{name:'Исправить заявку',exact:true}).click();
+   const overlap=page.getByRole('dialog',{name:'Исправить заявку',exact:true});
+   const yours='Локальный вариант описания';
+   await overlap.getByLabel('Описание',{exact:true}).fill(yours);
+   await overlap.getByLabel('Причина исправления',{exact:true}).fill('Уточнение заявителя');
+   const peerAgain=await context.newPage();
+   await peerAgain.goto(origin+'/#tickets');
+   const nextServerRevision=ticket.updated_at;
+   assert.equal(await peerAgain.evaluate(async stamp=>fetch('/api/tickets/248/correct/',{method:'POST',headers:{'Content-Type':'application/json','X-Organization-ID':'1','X-CSRFToken':'fixture'},body:JSON.stringify({description:'Версия описания коллеги',reason:'Уточнение второго клиента',expected_updated_at:stamp})}).then(r=>r.status),nextServerRevision),200);
+   await peerAgain.close();
+   await overlap.getByRole('button',{name:'Сохранить исправления',exact:true}).click();
+   await overlap.getByRole('alert').waitFor();
+   await overlap.getByRole('button',{name:'Сверить изменения',exact:true}).click();
+   await overlap.getByRole('status').filter({hasText:'Совпали правки: Описание'}).waitFor();
+   assert.equal(await overlap.getByLabel('Описание',{exact:true}).inputValue(),yours);
+   assert(await overlap.getByRole('button',{name:'Сохранить исправления',exact:true}).isDisabled());
+   assert.equal(ticket.description,'Версия описания коллеги');
   }else if(duty){
    await dialog.getByRole('button',{name:'Подтвердить застревание',exact:true}).click();await dialog.getByRole('button',{name:'Принять заявку',exact:true}).click();await dialog.getByRole('button',{name:'Добавить результат',exact:true}).waitFor();
    await dialog.getByRole('button',{name:'Ещё действия',exact:true}).click();await dialog.getByRole('button',{name:'Изменить тип заявки',exact:true}).click();const typeForm=page.getByRole('dialog',{name:'Изменить тип заявки',exact:true});await typeForm.getByLabel('Тип заявки',{exact:true}).selectOption('NORMAL');await typeForm.getByLabel('Причина изменения типа',{exact:true}).fill('Люди освобождены, ремонт дверей');assert(await typeForm.getByRole('button',{name:'Сохранить тип заявки',exact:true}).isDisabled());await typeForm.getByLabel('Люди освобождены из кабины',{exact:true}).check();await typeForm.getByRole('button',{name:'Сохранить тип заявки',exact:true}).click();await typeForm.waitFor({state:'hidden'});assert.equal(ticket.priority,'NORMAL');assert.equal(ticket.status,'IN_PROGRESS');await dialog.locator('.ticket-alert').waitFor({state:'hidden'});

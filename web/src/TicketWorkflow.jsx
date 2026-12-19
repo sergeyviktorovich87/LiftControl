@@ -4,7 +4,7 @@ import React,{useCallback,useEffect,useRef,useState} from 'react';
 import {ArrowLeft,MoreHorizontal,Camera,Clock,TriangleAlert,Send,Paperclip,CheckCircle2,Play,Plus,MessageSquare,Wrench} from 'lucide-react';
 import TicketCreate from './TicketCreate';
 import TicketAction from './TicketAction';
-import {correctionBody,correctionForm} from './TicketCorrectionFields';
+import {correctionBody,correctionForm,reconcileCorrection} from './TicketCorrectionFields';
 import {TicketStock} from './Warehouse';
 import MessageReceipt from './MessageReceipt';
 import Avatar from './Avatar';
@@ -16,10 +16,12 @@ import {prepareImages} from './imageCompression';
 import {MAX_FILE_BYTES} from './uploadLimits';
 import './ticket-detail.css';
 const eventNames={repair_requested:'Передана в ремонт',type_changed:'Тип заявки изменён',created:'Заявка создана',lift_identified:'Уточнён лифт',escalated:'Тревога о застревании',entrapment_acknowledged:'Механик подтвердил застревание',accepted:'Принята в работу',completed:'Выполнена',canceled:'Отменена',reassigned:'Исполнитель изменён',duty_handover_blocked:'Требуется назначить исполнителя',stopped:'Лифт остановлен',resumed:'Ремонт продолжен',long_repair:'Длительный ремонт',corrected:'Сведения уточнены'};
+const correctionPolicy=ticket=>JSON.stringify([ticket.status,ticket.can_assign,ticket.can_change_type,ticket.stopped_at]);
 const priorityNames={NORMAL:'Ремонт',HIGH:'Высокий',LOW:'Низкий',EMERGENCY:'Аварийный',ENTRAPMENT:'Застревание'};
 const openStates=new Set(['NEW','IN_PROGRESS','STOPPED','LONG_REPAIR']);
 export default function TicketWorkflow(props){return props.item?.id?<TicketDetail {...props}/>:<TicketCreate {...props}/>;}
 function TicketDetail({item,data,user,onClose,onSaved,onOpenLift,onDiscuss}){
+ const [correctionConflict,setCorrectionConflict]=useState(null);
  const [ticket,setTicket]=useState(item),[history,setHistory]=useState({events:[],comments:[]}),[media,setMedia]=useState({results:[],count:0,next:null});
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[info,setInfo]=useState(''),[mediaError,setMediaError]=useState(''),[refreshError,setRefreshError]=useState(false),[mediaBusy,setMediaBusy]=useState(false),[action,setAction]=useState(null),[menu,setMenu]=useState(false),[note,setNote]=useState(''),[files,setFiles]=useState([]);
  const [values,setValues]=useState({repair:'',reason:'',stopReason:'',delayReason:'',expectedDate:'',assigned:item.assigned_to||'',assignReason:'',elevator:'',priority:item.priority||'NORMAL',typeReason:'',remaining:'',peopleReleased:false});
@@ -82,7 +84,7 @@ function TicketDetail({item,data,user,onClose,onSaved,onOpenLift,onDiscuss}){
  const close=()=>{if(!working.current)onClose();};
  const openAction=kind=>{if(working.current||!permissions[kind])return;setMenu(false);setError('');if(kind==='cancel')set('falseAlarm',false);if(kind==='markRepair'||kind==='repair'){
   setValues(old=>({...old,repairAssignee:ticket.assigned_to?'':pinned?.id||'',markRepairReason:'',remaining:'',peopleReleased:false}));
- }if(kind==='correct'){const correction=correctionForm(ticket,data);setValues(old=>({...old,correction,correctionInitial:correction,correctionReason:'',correctionStamp:ticket.updated_at,peopleReleased:false}));}if(kind==='result')setValues(old=>({...old,peopleReleased:false}));if(kind==='type')setValues(old=>({...old,priority:ticket.priority,typeReason:'',remaining:'',peopleReleased:false}));setAction(kind);};
+ }if(kind==='correct'){setCorrectionConflict(null);const correction=correctionForm(ticket,data);setValues(old=>({...old,correction,correctionInitial:correction,correctionReason:'',correctionStamp:ticket.updated_at,correctionPolicy:correctionPolicy(ticket),peopleReleased:false}));}if(kind==='result')setValues(old=>({...old,peopleReleased:false}));if(kind==='type')setValues(old=>({...old,priority:ticket.priority,typeReason:'',remaining:'',peopleReleased:false}));setAction(kind);};
  const reloadCard=async()=>{
   try{await refresh();if(mediaPending.current)await mediaPending.current;await loadMedia();await onSaved();setRefreshError(false);}
   catch(e){record('ticket_refresh','detail',e.status||'error');if(mounted.current)setRefreshError(true);}
@@ -93,12 +95,34 @@ function TicketDetail({item,data,user,onClose,onSaved,onOpenLift,onDiscuss}){
   try{
    let message;
    try{message=await fn();}
-   catch(e){record('ticket_action',action||'transition',e.status||'error');setError(e.message||'Не удалось сохранить. Введённые данные остались в форме.');return;}
+   catch(e){if(action==='correct'&&e.status===409)setCorrectionConflict([]);record('ticket_action',action||'transition',e.status||'error');setError(e.message||'Не удалось сохранить. Введённые данные остались в форме.');return;}
    if(closeAction)setAction(null);
    if(message)setInfo(message);
    record('ticket_action',action||'transition','ok');
    await reloadCard();
   }finally{working.current=false;if(mounted.current)setBusy(false);}
+ };
+ const compareCorrection=async()=>{
+  if(working.current)return;
+  working.current=true;setBusy(true);setError('');
+  const compareId=++sequence.current;
+  try{
+   const fresh=await request(`tickets/${ticket.id}/`);
+   if(!mounted.current||compareId!==sequence.current)return;
+   if(!fresh?.can_correct||!fresh.updated_at){setError('Сейчас исправить эту заявку нельзя. Введённые данные сохранены в форме.');return;}
+   const latest=correctionForm(fresh,data);
+   const comparison=reconcileCorrection(values.correctionInitial,values.correction,latest,values.correctionPolicy!==correctionPolicy(fresh));
+   setTicket(old=>shareSnapshot(old,fresh));
+   if(comparison.conflicts.length){setCorrectionConflict(comparison.conflicts);return;}
+   setValues(old=>({...old,correctionInitial:latest,correction:comparison.merged,correctionStamp:fresh.updated_at,correctionPolicy:correctionPolicy(fresh),peopleReleased:false}));
+   setCorrectionConflict(null);
+  }catch(e){
+   if(mounted.current&&compareId===sequence.current){
+    if([401,403].includes(e.status))onDenied.current();
+    else setError(e.message||'Не удалось сверить изменения.');
+   }
+  }
+  finally{working.current=false;if(mounted.current)setBusy(false);}
  };
  const retryCard=async()=>{
   if(working.current)return;
@@ -163,6 +187,6 @@ function TicketDetail({item,data,user,onClose,onSaved,onOpenLift,onDiscuss}){
    {menu&&<div className="ticket-more-menu"><div className="ticket-mobile-secondary">{secondary}</div>{permissions.assign&&<button onClick={()=>openAction('assign')}>Назначить исполнителя</button>}{permissions.cancel&&<button className="ticket-menu-danger" onClick={()=>openAction('cancel')}>Отменить заявку</button>}{onDiscuss&&<button onClick={()=>{setMenu(false);onDiscuss();}}>Обсудить в чате</button>}<button onClick={()=>setMenu(false)}>Скрыть меню</button></div>}
   </div>
  </Dialog></div>
- {action&&permissions[action]&&<TicketAction {...{action,busy,error,values,set,files,ticket,data}} eligible={eligible} repairCanAssign={permissions.assign} pinned={pinned} location={location} onClose={()=>{if(!working.current)setAction(null);}} onFiles={addFiles} onRemove={file=>setFiles(old=>old.filter(f=>f!==file))} onSave={saveAction}/>}
+ {action&&permissions[action]&&<TicketAction {...{action,busy,error,values,set,files,ticket,data,correctionConflict,compareCorrection}} eligible={eligible} repairCanAssign={permissions.assign} pinned={pinned} location={location} onClose={()=>{if(!working.current)setAction(null);}} onFiles={addFiles} onRemove={file=>setFiles(old=>old.filter(f=>f!==file))} onSave={saveAction}/>}
  </>;
 }

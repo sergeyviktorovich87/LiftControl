@@ -14,6 +14,22 @@ export function correctionForm(ticket,data){
  };
 }
 
+const mergeGroups=[
+ ['Название',['title']],['Описание',['description']],
+ ['Контакты заявителя',['contact_name','contact_phone']],
+ ['Адрес, лифты, исполнитель и приоритет',['building','elevator','secondElevator','extraElevators','noAddress','unknown','entrance_hint','floor_hint','assigned_to','priority']],
+];
+const sameCorrection=(a,b,fields)=>fields.every(key=>JSON.stringify(a[key])===JSON.stringify(b[key]));
+export function reconcileCorrection(initial,draft,latest,operationalChange){
+ const merged={...latest},conflicts=[];
+ for(const [label,fields] of mergeGroups){
+  if(sameCorrection(initial,draft,fields)||sameCorrection(draft,latest,fields))continue;
+  if(!sameCorrection(initial,latest,fields)||(operationalChange&&fields.includes('priority'))){conflicts.push(label);continue;}
+  for(const key of fields)merged[key]=draft[key];
+ }
+ return {merged,conflicts};
+}
+
 const priorities=[['NORMAL','Ремонт (обычная заявка)'],['ENTRAPMENT','Застревание'],['EMERGENCY','Аварийная'],['HIGH','Высокий приоритет'],['LOW','Низкий приоритет']];
 export const correctionLocationLocked=ticket=>!!ticket.stopped_at&&!['DONE','CANCELED'].includes(ticket.status);
 
