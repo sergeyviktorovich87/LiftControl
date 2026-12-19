@@ -122,9 +122,18 @@ async def verify(company, other_company, sessions):
         await page.route('**/api/feedback/', record_new)
         await page.get_by_label('Описание', exact=True).fill('Новое с другим фото')
         await page.locator('input[type=file]').set_input_files(attachment)
-        await page.get_by_role('button', name='Отправить обращение').click()
-        await expect(page.get_by_text('Новое с другим фото',exact=True)).to_be_visible()
-        assert len(new_keys)==1 and new_keys[0]!=old_keys[0]
+        # Match the API response, then the persisted row inside the actual
+        # list. An unconstrained text locator can match the editing textarea.
+        async with page.expect_response(lambda response: response.url.endswith('/api/feedback/')
+                                        and response.request.method=='POST') as submission:
+            await page.get_by_role('button', name='Отправить обращение').click()
+        response=await submission.value
+        assert response.status==201, await response.text()
+        persisted=await response.json()
+        assert persisted['description']=='Новое с другим фото' and persisted['photo_url']
+        own_list=page.get_by_role('region',name='Список моих обращений')
+        await expect(own_list.get_by_text('Новое с другим фото',exact=True)).to_have_count(1)
+        assert len(new_keys)==1 and new_keys[0]!=old_keys[0], (old_keys,new_keys)
         await context.close()
 
         other, outsider = await open_actor(sessions[1])
