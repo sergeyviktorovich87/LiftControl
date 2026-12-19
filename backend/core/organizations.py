@@ -16,12 +16,17 @@ from django.conf import settings
 from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_variables
 from rest_framework.decorators import api_view, permission_classes
-from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from .access import MemberAccess, OwnerWrite, audit, membership, memberships, org, role, select_organization
 from .employee_password import issue_setup_link, setup_access_enabled, setup_is_pending
 from .models import Membership, Organization, OrganizationInvite, Technician
+
+
+class WarehouseAccessConflict(APIException):
+    status_code = 409
+    default_detail = 'Право кладовщика уже изменилось. Черновик остался в форме. Перед изменением галочки обновите страницу и заново откройте доступ сотрудника.'
 
 
 def available_organizations(user):
@@ -51,6 +56,7 @@ def member_data(m):
     return {'id': m.pk, 'user': m.user_id, 'name': m.user.get_full_name() or m.user.username,
             'role': m.role, 'technician': m.technician_id, 'active': m.active,
             'can_commissioning': m.can_commissioning,
+            'can_warehouse_receive': m.can_warehouse_receive,
             'password_setup_pending': setup_is_pending(m)}
 
 
@@ -332,6 +338,19 @@ def update_member(request, member_id):
         raise ValidationError('Проверьте роль и активность доступа.')
     if role(request.user) != 'ADMIN' and (new_role == 'ADMIN' or target.role == 'ADMIN'):
         raise PermissionDenied('Доступ администратора изменяет только администратор.')
+    receive = target.can_warehouse_receive
+    if 'can_warehouse_receive' in request.data:
+        if role(request.user) != Membership.Role.ADMIN:
+            raise PermissionDenied('Право кладовщика изменяет только администратор.')
+        receive = request.data['can_warehouse_receive']
+        expected_receive = request.data.get('expected_can_warehouse_receive')
+        if type(receive) is not bool or type(expected_receive) is not bool:
+            raise ValidationError({'can_warehouse_receive': 'Укажите новое и прежнее значения разрешения.'})
+        if target.can_warehouse_receive != expected_receive:
+            raise WarehouseAccessConflict()
+        if receive and (new_role != Membership.Role.MECHANIC or not active):
+            raise ValidationError({'can_warehouse_receive': 'Право кладовщика доступно только действующему механику.'})
+    receive = receive and new_role == Membership.Role.MECHANIC and active
     if target.user_id == request.user.pk and (not active or new_role != target.role):
         raise ValidationError('Свой доступ изменяет другой администратор.')
     tech = target.technician
@@ -344,9 +363,10 @@ def update_member(request, member_id):
     if tech and Membership.objects.filter(technician=tech).exclude(pk=target.pk).exists():
         raise ValidationError('Сотрудник уже связан с другой учётной записью.')
     before = {'role':target.role, 'active':target.active, 'technician':target.technician_id,
-              'can_commissioning':target.can_commissioning}
+              'can_commissioning':target.can_commissioning, 'can_warehouse_receive':target.can_warehouse_receive}
     target.role, target.active, target.technician = new_role, active, tech
     target.can_commissioning = access
+    target.can_warehouse_receive = receive
     target.full_clean()
     target.save()
     if before['active'] and not active and setup_is_pending(target):
@@ -354,5 +374,5 @@ def update_member(request, member_id):
         target.password_setup.save(update_fields=['expires_at'])
     audit(request.user, 'organization.member_changed', target.pk,
           {'before': before, 'after': {'role': new_role, 'active': active,
-           'technician': target.technician_id, 'can_commissioning': access}})
+           'technician': target.technician_id, 'can_commissioning': access, 'can_warehouse_receive': receive}})
     return Response(member_data(target))
