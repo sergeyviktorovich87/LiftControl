@@ -29,7 +29,7 @@ import Commissioning from './Commissioning';
 import Notifications from './Notifications';
 import LiftDocuments from './LiftDocuments';
 import React,{useCallback,useEffect,useMemo,useRef,useState} from 'react';
-import {ArrowLeft,ArrowUp,House,LayoutDashboard,CalendarDays,Building2,Users,ClipboardList,Wrench,BookOpen,Package,MessageSquare,BarChart3,Bell,Settings,Menu,Search,Plus,RefreshCw,Download,Send,LogOut,ShieldCheck,Copy} from 'lucide-react';
+import {ArrowLeft,ArrowUp,LayoutDashboard,CalendarDays,Building2,Users,ClipboardList,Wrench,BookOpen,Package,MessageSquare,BarChart3,Bell,Settings,Menu,Search,Plus,RefreshCw,Download,Send,LogOut,ShieldCheck,Copy} from 'lucide-react';
 import {api,PREVIEW,diagnosticEvents,record,download,csv} from './api';
 import {previewRole} from './demo';
 import {Badge,Dialog,Editor,Field} from './components';
@@ -38,6 +38,7 @@ import TicketWorkflow from './TicketWorkflow';
 import DutyStatus from './DutyStatus';
 import ArchiveDialog from './ArchiveDialog';
 import Tasks from './Tasks';
+import HomeNavigationButton from './HomeNavigationButton';
 import ChatWorkspace from './PrivateChat';
 import useChatOutbox from './useChatOutbox';
 import WhatsNew from './WhatsNew';
@@ -106,6 +107,7 @@ export default function App(){
  const [warehouseTarget,setWarehouseTarget]=useState(null);
  const clearWarehouseTarget=useCallback(()=>setWarehouseTarget(null),[]);
  const [notificationTarget,setNotificationTarget]=useState(null);
+ const [releaseHistoryOpen,setReleaseHistoryOpen]=useState(false);
  const [countState,setCountState]=useState(null),[countRevision,setCountRevision]=useState(0);
  const countsChanged=useCallback(()=>setCountRevision(n=>n+1),[]);
  useNotificationSounds(user);
@@ -384,7 +386,7 @@ export default function App(){
  if(!user&&loading)return <div className="boot"><ArrowUp/><h1>Рабочая панель</h1><p>Загрузка рабочего пространства…</p></div>;
  if(!user)return <div className="boot"><h1>Вход в рабочую панель</h1><p className="error">{error||'Нет доступа к организации.'}</p><a className="button primary" href="/login/">Войти</a><button onClick={load}>Повторить</button><section className="panel settings-panel"><OrganizationControls/></section></div>;
  return <><WallpaperBackdrop value={appearance} workspace/><PwaSwipeHint enabled={swipeMenu&&!menu&&!modal}/>{menu&&<MenuBackLayer onClose={()=>setMenu(false)}/>}<MediaViewer key={countScope}/><div className={'shade '+(menu?'open':'')} onClick={()=>setMenu(false)}/><Sidebar sidebarRef={sidebar} user={user} appearance={appearance} open={menu} settingsActive={page==='settings'}
-  onClose={()=>setMenu(false)} onNavigate={go}>
+  onClose={()=>setMenu(false)} onNavigate={go} onReleaseHistory={PREVIEW?null:()=>{setMenu(false);setReleaseHistoryOpen(true);}}>
   {navGroups.map(group=><div className="drawer-nav-group" key={group[0][0]}>
    {group.filter(([id])=>(
      (id!=='lift-documents'||user.can_manage_lift_documents)&&
@@ -399,7 +401,7 @@ export default function App(){
  </Sidebar>
  <div className={fullPageChat?'shell chat-shell':page==='home'?'shell home-shell':'shell'} inert={menu&&innerWidth<=860?true:undefined}>
  {!fullPageChat&&<header className={'topbar'+(swipeMenu?' topbar-swipe':'')}>
-  {page!==landing&&<button type="button" className="page-back-button topbar-home" onClick={goHome} aria-label="Домой" title="Домой"><House size={20} aria-hidden="true"/></button>}
+  {page!==landing&&<HomeNavigationButton onHome={goHome}/>}
   {page!=='home'&&<button type="button" className="page-back-button" onClick={pageBack} aria-label="Назад к предыдущему разделу"><ArrowLeft size={21}/><span>Назад</span></button>}
   {(!swipeMenu||page==='home')&&<button ref={menuButton} className="icon-button hamburger" aria-label="Открыть боковое меню" aria-expanded={menu} onClick={()=>setMenu(true)}><Menu size={23}/></button>}
   <span className="topbar-organization" title={user.organization}>{user.organization}</span>
@@ -421,12 +423,12 @@ export default function App(){
       initialCode={warehouseTarget?.scope===countScope?warehouseTarget.code:null} onInitialOpen={clearWarehouseTarget}
       onShareToChat={item=>discuss('warehouse',item)} requests={<PartsList user={user} data={data} embedded onCreate={()=>open('parts')} onOpen={part=>open('parts',part)} onRefresh={load} refreshing={loading}/>}/>
    : <PartsList key={countScope} user={user} data={data} onCreate={()=>open('parts')} onOpen={part=>open('parts',part)} onRefresh={load} refreshing={loading}/>)}
- {page==='chat'&&!user.commissioning_only&&<ChatWorkspace key={countScope} user={user} onBack={pageBack} openPrivate={id=>go('chat',id===false?'chat':'chat/private'+(id?'/'+id:''))} onOpenMenu={swipeMenu?undefined:()=>setMenu(true)} menuButton={menuButton} drafts={chatDrafts.current} outbox={outbox} onRead={countsChanged} data={data} initialMessage={notificationTarget?.type==='chat'?notificationTarget.id:null} onMessageOpened={()=>setNotificationTarget(null)} initialReference={chatQuote?.scope===countScope?chatQuote.reference:null} onReferenceChange={changeChatQuote} onOpenReference={openReference}/>}
+ {page==='chat'&&!user.commissioning_only&&<ChatWorkspace key={countScope} user={user} onBack={pageBack} openPrivate={id=>go('chat',id===false?'chat':'chat/private'+(id?'/'+id:''))} onHome={goHome} onOpenMenu={swipeMenu?undefined:()=>setMenu(true)} menuButton={menuButton} drafts={chatDrafts.current} outbox={outbox} onRead={countsChanged} data={data} initialMessage={notificationTarget?.type==='chat'?notificationTarget.id:null} onMessageOpened={()=>setNotificationTarget(null)} initialReference={chatQuote?.scope===countScope?chatQuote.reference:null} onReferenceChange={changeChatQuote} onOpenReference={openReference}/>}
  {page==='tasks'&&<Tasks data={data} user={user} initialTask={notificationTarget?.type==='task'?notificationTarget.id:null} onTaskOpened={()=>setNotificationTarget(null)} onChanged={load} createRequested={taskCreateRequested} onCreateHandled={()=>setTaskCreateRequested(false)}/>}
  {page==='technicians'&&user.mechanics_api===1&&<Mechanics key={user.organization_id} user={user} data={data} onAdd={()=>{go('settings');location.hash='settings/team/add';}} onEdit={t=>open('technicians',t)} onArchive={t=>open('archive-technicians',t)} onOpenLift={lift=>open('lift',lift)} onChanged={refreshAssignments}/>}
  {page==='technicians'&&user.mechanics_api!==1&&<><Heading kicker="КОМАНДА" title="Сотрудники" description="Команда организации и роли"><label><input type="checkbox" checked={showArchived} onChange={e=>setShowArchived(e.target.checked)}/>Показывать архив</label>{user.can_manage_access&&<button onClick={()=>{go('settings');location.hash='settings/team/add';}}><Plus size={17}/>Добавить сотрудника</button>}</Heading><StaffDirectory technicians={data.technicians.filter(t=>(showArchived||t.active)&&matches(t.full_name))} elevators={data.elevators} canManage={user.can_manage_access} onEdit={t=>open('technicians',t)} onArchive={t=>open('archive-technicians',t)}/></>}
  {page==='commissioning'&&user.can_commissioning&&<Commissioning key={user.organization_id} user={user} onOpenChat={user.notification_counts_api===1?()=>go('commissioning-chat'):null} chatCount={counts.commissioning_chat} initialProject={notificationTarget?.type==='commissioning'?notificationTarget.id:null} onProjectOpened={()=>setNotificationTarget(null)}/>}
- {page==='commissioning-chat'&&user.can_commissioning&&<ChatWorkspace key={'commissioning-'+countScope} user={user} commissioning openPrivate={id=>go('commissioning-chat',id===false?'commissioning-chat':'commissioning-chat/private'+(id?'/'+id:''))} onOpenMenu={swipeMenu?undefined:()=>setMenu(true)} menuButton={menuButton} drafts={chatDrafts.current} outbox={commissioningOutbox} onRead={countsChanged} onBack={pageBack} initialMessage={notificationTarget?.type==='commissioning_chat'?notificationTarget.id:null} onMessageOpened={()=>setNotificationTarget(null)}/>}
+ {page==='commissioning-chat'&&user.can_commissioning&&<ChatWorkspace key={'commissioning-'+countScope} user={user} commissioning openPrivate={id=>go('commissioning-chat',id===false?'commissioning-chat':'commissioning-chat/private'+(id?'/'+id:''))} onHome={goHome} onOpenMenu={swipeMenu?undefined:()=>setMenu(true)} menuButton={menuButton} drafts={chatDrafts.current} outbox={commissioningOutbox} onRead={countsChanged} onBack={pageBack} initialMessage={notificationTarget?.type==='commissioning_chat'?notificationTarget.id:null} onMessageOpened={()=>setNotificationTarget(null)}/>}
   {page==='notifications'&&<Notifications key={user.organization_id} user={user} onRead={countsChanged} onOpen={async(type,id)=>{
    if(type==='ticket'||type==='ticket_delivery'){
      go('tickets');setModal({type:'tickets',item:data.tickets.find(t=>t.id===id)||{id}});
@@ -458,7 +460,7 @@ export default function App(){
  {page==='reports'&&<><Heading kicker="АНАЛИТИКА" title="Отчёты" description="Показатели по загруженным данным организации"><button onClick={()=>csv('requests.csv',[['Заявка','Адрес','Лифт','Статус','Выполненные работы'],...data.tickets.map(t=>[t.id,t.address,(t.elevator_label||t.elevator_factory_number||'Лифт не уточнён'),t.status,t.repair])])}><Download size={17}/>Выгрузить заявки</button></Heading><div className="metrics">{[['Лифтов на обслуживании',data.elevators.filter(e=>e.active).length],['Механиков',data.technicians.filter(t=>t.active).length],['Всего заявок',data.tickets.length],['Выполнено',data.tickets.filter(t=>t.status==='DONE').length],['Работ ТО выполнено',data.maintenance.filter(t=>t.completed_at).length],['Запчастей ожидается',data.parts.filter(t=>['NEW','APPROVED','ORDERED'].includes(t.status)).length]].map(([n,v])=><div key={n}><small>{n}</small><strong>{v}</strong></div>)}</div><p className="notice">Журнал отдельного лифта доступен в его карточке. Для печати выберите нужный период.</p></>}
  {page==='settings'&&<SettingsPage key={user.organization_id} user={user} data={data} onChanged={load} onAvatarChange={avatar_url=>setUser(current=>current?.id===user.id?{...current,avatar_url}:current)} appearance={appearance} onAppearance={saveAppearance} onNotice={setNotice} onLogout={logoutNow} onPreviewRole={value=>setUser(previewRole(value))}/>}
  <footer className="page-footer">{PREVIEW?'Макет интерфейса · демоданные · изменения до перезагрузки':user.organization} <span>Web {webPackage.version}</span></footer></main></div>
- <WhatsNew ready={!PREVIEW&&!loading&&!menu&&!modal&&(page==='home'||page==='commissioning')&&(!new URLSearchParams(location.search).has('ticket')||openedTicket.current)}/>
+ <WhatsNew manual={releaseHistoryOpen&&!menu&&!modal} onManualClose={()=>setReleaseHistoryOpen(false)} ready={!PREVIEW&&!loading&&!menu&&!modal&&(page==='home'||page==='commissioning')&&(!new URLSearchParams(location.search).has('ticket')||openedTicket.current)}/>
  {modals.map((modal,index)=><div key={modal.viewKey} hidden={index!==modals.length-1}>{['delete-building','delete-elevator'].includes(modal?.type)
    ? <DeleteObject type={modal.type} item={modal.item} onClose={()=>closeModal(modal.viewKey)} onSaved={()=>load(true)}/>
    : modal?.type==='object-tickets'

@@ -250,6 +250,7 @@ class Membership(models.Model):
     technician = models.OneToOneField(Technician, null=True, blank=True, on_delete=models.SET_NULL)
     active = models.BooleanField(default=True)
     can_commissioning = models.BooleanField(default=False)
+    can_warehouse_receive = models.BooleanField(default=False, db_default=False)
     class Meta:
         constraints = [models.UniqueConstraint(fields=['user', 'organization'], name='unique_user_organization')]
 

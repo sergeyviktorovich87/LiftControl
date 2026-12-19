@@ -78,6 +78,20 @@ def member_technician(member):
     return None
 
 
+def can_receive(user, organization_id):
+    """Check receipt permission for this warehouse only, without org fallback."""
+    if not user.is_active:
+        return False
+    if user.is_superuser:
+        return True
+    member = memberships(user).filter(organization_id=organization_id, user__is_active=True).first()
+    if not member or (member.technician_id and member.technician.organization_id != organization_id):
+        return False
+    return member.role == Membership.Role.ADMIN or bool(
+        member_technician(member) and member.can_warehouse_receive
+    )
+
+
 def transfer_targets(organization, sender):
     return Technician.objects.filter(
         organization=organization, active=True, membership__organization=organization,
@@ -153,6 +167,7 @@ def items(request):
         reserves = reserves.filter(technician=technician)
     return Response({'items': [item_data(row) for row in item_rows(organization, technician)],
                      'can_self_issue': bool(technician), 'can_manage': can_manage,
+                     'can_receive': can_receive(request.user, organization.pk),
                      'transfer_targets': (list(transfer_targets(organization, technician).values('id', 'full_name'))
                                           if technician else []),
                      'reservations': [{'request': row.request_id, 'item': row.item_id, 'name': row.item.name,
@@ -375,7 +390,7 @@ def apply_operation(user, organization, item, data, token):
     elevator = source_technician = None
     if kind in (K.TAKE, K.RETURN, K.TRANSFER, K.INSTALL) and not technician:
         raise PermissionDenied('Для операции нужна действующая карточка механика.')
-    if kind in (K.RECEIVE, K.ISSUE, K.COUNT, K.RESERVE, K.RELEASE, K.CLAIM) and not admin_user(user):
+    if kind in (K.ISSUE, K.COUNT, K.RESERVE, K.RELEASE, K.CLAIM) and not admin_user(user):
         raise PermissionDenied()
     if kind == K.RECEIVE:
         item.on_hand += quantity
@@ -442,6 +457,10 @@ def operate(request, code):
         with transaction.atomic():
             Organization.objects.select_for_update(no_key=True).get(pk=organization.pk)
             item = get_object_or_404(active_items(organization), code=code)
+            # The organization lock also serializes membership updates.
+            # Recheck the right before applying or replaying a receipt.
+            if options['kind'] == K.RECEIVE and not can_receive(request.user, organization.pk):
+                raise PermissionDenied()
             row = item.movements.filter(token=token).first()
             if row:
                 if row.actor_id != request.user.pk or row.payload != options:

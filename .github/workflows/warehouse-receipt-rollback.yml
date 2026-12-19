@@ -1,0 +1,52 @@
+name: Warehouse receipt migration and application rollback
+on:
+  pull_request:
+    paths: ['backend/core/warehouse.py', 'backend/core/models.py', 'backend/core/organizations.py', 'backend/core/migrations/0051_warehouse_receive_permission.py', 'tests/warehouse_receipt_rollback.py', '.github/workflows/warehouse-receipt-rollback.yml']
+permissions:
+  contents: read
+jobs:
+  migrate-rollback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_DB: warehouse_synthetic
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: warehouse-ci-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      DB_ENGINE: postgresql
+      DB_HOST: 127.0.0.1
+      DB_NAME: warehouse_synthetic
+      DB_PORT: '5432'
+      DB_USER: postgres
+      DB_PASSWORD: warehouse-ci-only
+      DJANGO_DEBUG: 'True'
+      DJANGO_ALLOWED_HOSTS: testserver,localhost
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r backend/requirements.txt
+      - name: Migrate from published 0.13.118, save receipt and run old code on forward schema
+        run: |
+          set -euo pipefail
+          previous="$(mktemp -d)"
+          git archive 72a296c2302c88a52982b52ea3a2e50693bfff16 backend | tar -x -C "$previous"
+          python "$previous/backend/manage.py" migrate --noinput
+          WAREHOUSE_BACKEND="$previous/backend" python tests/warehouse_receipt_rollback.py baseline
+          python backend/manage.py migrate --noinput
+          python tests/warehouse_receipt_rollback.py new
+          WAREHOUSE_BACKEND="$previous/backend" python tests/warehouse_receipt_rollback.py old
+          python tests/warehouse_receipt_rollback.py restored
