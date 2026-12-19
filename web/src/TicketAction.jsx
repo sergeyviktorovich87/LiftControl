@@ -46,7 +46,7 @@ export default function TicketAction({action,onClose,busy,error,values,set,files
   {action==='correct'&&correctionConflict&&<div className="notice" role="status">
    {correctionConflict.length>0&&<p>Совпали правки: {correctionConflict.join(', ')}. Черновик не изменён. Сверьте эти поля с актуальной карточкой; повторная отправка старой версии заблокирована.</p>}
    <button type="button" disabled={busy} onClick={compareCorrection}>Сверить изменения</button>
-  </div>
+  </div>}
   <footer className="form-actions"><button type="button" disabled={busy} onClick={onClose}>Назад к заявке</button><button className={action==='cancel'||action==='stop'?'danger':'primary'} disabled={busy||!valid}>{busy?'Сохранение…':labels[action]}</button></footer>
  </form></Dialog></div>;
 }
