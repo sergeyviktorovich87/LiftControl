@@ -110,6 +110,37 @@ class DutyRoutingTests(fixture.TestCase):
         self.assertEqual(Ticket.objects.get(pk=duty_id).assigned_to_id, self.tech.pk)
         self.assertFalse(Ticket.objects.get(pk=ordinary_id).events.filter(action='reassigned').exists())
 
+    def test_manual_assignee_in_regular_mode_is_not_tied_to_current_shift(self):
+        self.lift.assigned_technician = self.tech
+        self.lift.save(update_fields=['assigned_technician'])
+        shift = self.shift(assignment_mode='LIFT')
+        response = self.create(assigned_to=self.second.pk)
+        self.assertEqual(response.status_code, 201, response.data)
+        ticket = Ticket.objects.get(pk=response.data['id'])
+        self.assertIsNone(ticket.duty_shift_id)
+        with patch('core.duty_handover.timezone.now', return_value=shift.end):
+            self.assertEqual(handover_due_tickets(), 0)
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.assigned_to_id, self.second.pk)
+
+    def test_legacy_assigned_can_be_accepted_after_handover_to_same_mechanic(self):
+        self.lift.assigned_technician = self.second
+        self.lift.save(update_fields=['assigned_technician'])
+        shift = self.shift(assignment_mode='DUTY')
+        response = self.create()
+        self.assertEqual(response.status_code, 201, response.data)
+        ticket = Ticket.objects.get(pk=response.data['id'])
+        ticket.status = Ticket.Status.ASSIGNED
+        ticket.save(update_fields=['status'])
+        with patch('core.duty_handover.timezone.now', return_value=shift.end):
+            self.assertEqual(handover_due_tickets(), 1)
+        ticket.refresh_from_db()
+        self.assertEqual((ticket.assigned_to_id, ticket.status, ticket.duty_shift_id),
+                         (self.second.pk, Ticket.Status.NEW, None))
+        self.login(self.colleague)
+        accepted = self.client.post(f'/api/tickets/{ticket.pk}/accept/', {}, format='json')
+        self.assertEqual(accepted.status_code, 200, accepted.data)
+
     def test_roster_uses_company_calendar_when_utc_date_differs(self):
         self.org.timezone='Asia/Chita';self.org.save(update_fields=['timezone'])
         instant=datetime(2026,12,4,22,30,tzinfo=utc.utc)
