@@ -21,13 +21,13 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
 from .access import MemberAccess, admin_user, audit, org
-from .models import Elevator
+from .models import Building, Elevator
 
 SHEET = 'Освидетельствование'
 HEADERS = ('Адрес', 'Подъезд / лифт', 'Заводской номер', 'Учётный номер', 'Следующее освидетельствование', 'Служебный код')
 XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 ROW_SALT = 'liftcontrol.inspections.xlsx.row.v1'
-PLAN_SALT = 'liftcontrol.inspections.xlsx.plan.v1'
+PLAN_SALT = 'liftcontrol.inspections.xlsx.plan.v2'
 MAX_ROWS = 5000
 MAX_FILE = 5 * 1024**2
 MAX_EXPANDED = 24 * 1024**2
@@ -182,12 +182,14 @@ def parse_rows(upload, company):
 def preview(request):
     company = company_for(request.user)
     rows, errors, unchanged = parse_rows(request.FILES.get('file'), company)
-    current = elevators_for(company).in_bulk(row[1] for row in rows)
+    current = elevators_for(company).select_related('building').in_bulk(row[1] for row in rows)
     changes, plan = [], []
     for number, lift_id, original, desired, labels in rows:
         elevator = current.get(lift_id)
         if elevator is None:
             errors.append({'row': number, 'message': 'Лифт больше не обслуживается или недоступен.'})
+        elif identification(elevator) != labels:
+            errors.append({'row': number, 'message': 'Реквизиты лифта изменились. Выгрузите свежий файл.'})
         elif date_text(elevator.next_inspection_on) == desired:
             unchanged += 1
         elif date_text(elevator.next_inspection_on) != original:
@@ -195,7 +197,7 @@ def preview(request):
         else:
             changes.append({'row': number, 'address': labels[0], 'lift': ' · '.join(filter(None, labels[1:])),
                             'before': original, 'after': desired})
-            plan.append([lift_id, original, desired])
+            plan.append([lift_id, original, desired, labels])
     token = signing.dumps([company.pk, request.user.pk, plan], salt=PLAN_SALT, compress=True) if plan and not errors else None
     return Response({'changes': changes, 'unchanged': unchanged, 'errors': errors, 'token': token})
 
@@ -218,12 +220,18 @@ def apply(request):
 
     today = timezone.localdate(timezone=ZoneInfo(company.timezone))
     with transaction.atomic():
-        lifts = elevators_for(company).select_for_update().order_by('pk').in_bulk(row[0] for row in plan)
+        ids = [row[0] for row in plan]
+        # Lock buildings first, matching card edits, so addresses cannot change during apply.
+        buildings = list(Building.objects.select_for_update().filter(
+            pk__in=elevators_for(company).filter(pk__in=ids).values('building_id'),
+        ).order_by('pk').values_list('pk', flat=True))
+        lifts = (elevators_for(company).filter(building_id__in=buildings).select_related('building')
+                 .select_for_update(of=('self',)).order_by('pk').in_bulk(ids))
         updated = []
-        for lift_id, original, desired in plan:
+        for lift_id, original, desired, labels in plan:
             lift = lifts.get(lift_id)
             value = date.fromisoformat(desired)
-            if lift is None or (date_text(lift.next_inspection_on) not in (original, desired)):
+            if lift is None or identification(lift) != labels or (date_text(lift.next_inspection_on) not in (original, desired)):
                 raise ValidationError('Карточки изменились после проверки. Загрузите файл ещё раз.')
             if lift.next_inspection_on == value:
                 continue

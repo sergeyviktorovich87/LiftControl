@@ -129,7 +129,7 @@ def exercise_catch_up(browser, base, company, accounts):
 
         def capture(req):
             if req.method=='POST' and urlparse(req.url).path.endswith(f'/{chat_id}/read/'):
-                pending_reads.append(req.post_data_json['through'])
+                pending_reads.extend(req.post_data_json['ids'])
 
         page.on('request',capture)
         def retry_second(route):
@@ -155,11 +155,11 @@ def exercise_catch_up(browser, base, company, accounts):
         assert not pending_reads
         with page.expect_response(lambda res: res.url.endswith(f'/{chat_id}/read/') and res.ok,timeout=14000):
             state['held'].continue_()
-        assert pending_reads==[last]
+        assert last in pending_reads and 0 < len(set(pending_reads)) < 62
         expect(page.get_by_text('Пакет сообщение 01',exact=True)).to_have_count(1)
         expect(page.get_by_text('Пакет сообщение 62',exact=True)).to_have_count(1)
-        assert db.submit(marked,chat_id).result()==62
-        print('PWA: opened empty dialog, 62 arrivals, recoverable HTTP 503 on page two, no skipped batch or early read-through')
+        assert 0 < db.submit(marked,chat_id).result() < 62
+        print('PWA: opened empty dialog, 62 arrivals, recoverable HTTP 503 on page two, no skipped batch or marking unseen messages')
 
 
 def main():

@@ -11,6 +11,16 @@ import {WarehouseHistory} from './Warehouse';
 import './lift-card.css';
 const titles={overview:'Карточка лифта',tickets:'Заявки',service:'Обслуживание',plan:'План ТО',journal:'Журнал ТО',documents:'Документы',technical:'Паспорт и инструкции',legal:'Акты, договоры и приказы',inspections:'Освидетельствование',media:'Фото и видео',stock:'Установленные запчасти',passport:'Паспорт лифта'};
 const fmt=value=>value?value.split('-').reverse().join('.'):'Не назначено';
+function registrationText(value, zone){
+ const stamp=Date.parse(value);
+ if(!Number.isFinite(stamp))return '';
+ const format=timeZone=>new Intl.DateTimeFormat('ru-RU',{timeZone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(stamp);
+ try{return format(zone||'Asia/Chita');}catch{return format('Asia/Chita');}
+}
+function TicketRegistration({ticket,zone}){
+ const label=registrationText(ticket.created_at,zone);
+ return <small>{label?<time dateTime={ticket.created_at}>{label}</time>:'Дата регистрации не указана'}</small>;
+}
 const maintenanceNames={TO1:'ТО-1',TO2:'ТО-2',REPAIR:'Ремонт',INSPECTION:'Осмотр'};
 function MenuRow({icon:Icon,title,description,count,onClick}){
  return <button type="button" className="lift-menu-row" onClick={onClick}><span className="lift-menu-icon"><Icon size={22}/></span><span className="lift-menu-copy"><b>{title}</b><small>{description}</small></span>{count>0&&<span className="lift-menu-count">{count}</span>}<ChevronRight size={20}/></button>;
@@ -49,7 +59,7 @@ export default function LiftCard({lift,data,user,onClose,onEdit,onInspectionDate
    <button type="button" className="lift-inspection-reminder" aria-label="Освидетельствование" onClick={()=>open('inspections')}><CalendarDays size={24}/><span><b>Освидетельствование</b><small>{lift.next_inspection_on?fmt(lift.next_inspection_on):'Дата не назначена'}</small></span><ChevronRight size={20}/></button>
   </>:<>{screen!=='inspections'&&<p className="lift-screen-context">{lift.address} · {entranceLabel(lift)}</p>}
    {screen==='stock'&&<WarehouseHistory user={user} elevator={lift.id}/>}
-   {screen==='tickets'&&<>{!lift.deleted_at&&lift.active&&(PREVIEW||user.can_create_ticket)&&<button type="button" className="primary" onClick={()=>onEdit('tickets',{building:lift.building,elevator:lift.id})}><Plus size={18}/>Новая заявка</button>}{tickets.map(ticket=><button className="list-row lift-ticket" type="button" key={ticket.id} onClick={()=>onEdit('tickets',ticket)}><span><b>#{ticket.id} · {ticket.title}</b><small>{ticket.description}</small></span><Badge value={ticket.status}/>{ticket.priority==='ENTRAPMENT'&&<Badge value="ENTRAPMENT">Застревание</Badge>}<ChevronRight size={17}/></button>)}{!tickets.length&&<p className="empty">Заявок по этому лифту пока нет.</p>}</>}
+   {screen==='tickets'&&<>{!lift.deleted_at&&lift.active&&(PREVIEW||user.can_create_ticket)&&<button type="button" className="primary" onClick={()=>onEdit('tickets',{building:lift.building,elevator:lift.id})}><Plus size={18}/>Новая заявка</button>}{tickets.map(ticket=><button className="list-row lift-ticket" type="button" key={ticket.id} onClick={()=>onEdit('tickets',ticket)}><span><b>#{ticket.id} · {ticket.title}</b><TicketRegistration ticket={ticket} zone={user.timezone}/><small>{ticket.description}</small></span><Badge value={ticket.status}/>{ticket.priority==='ENTRAPMENT'&&<Badge value="ENTRAPMENT">Застревание</Badge>}<ChevronRight size={17}/></button>)}{!tickets.length&&<p className="empty">Заявок по этому лифту пока нет.</p>}</>}
    {screen==='service'&&<div className="lift-menu"><MenuRow icon={CalendarDays} title="План ТО" description="Предстоящие работы" count={maintenance.filter(row=>!row.completed_at).length} onClick={()=>open('plan')}/><MenuRow icon={ClipboardList} title="Журнал ТО" description="Выполненные работы и печать PDF" onClick={()=>open('journal')}/></div>}
    {screen==='documents'&&<><div className="lift-menu"><MenuRow icon={CalendarDays} title="Освидетельствование" description="Дата и акты" onClick={()=>open('inspections')}/><MenuRow icon={BookOpen} title="Паспорт и инструкции" description="Схемы и документация по оборудованию" onClick={()=>open('technical')}/><MenuRow icon={Folder} title="Акты, договоры и приказы" description="Документы, прикреплённые к этому лифту" onClick={()=>open('legal')}/></div><p className="lift-doc-hint">Управление файлами — в разделе «Документы» бокового меню.</p></>}
    {screen==='plan'&&<MaintenancePlan lift={lift} rows={maintenance.filter(row=>!row.completed_at)} onEdit={onEdit}/>}

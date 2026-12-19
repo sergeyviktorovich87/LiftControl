@@ -1,4 +1,6 @@
 """Authenticated access to full push notification content."""
+from zoneinfo import ZoneInfo
+
 from django.core import signing
 from django.middleware.csrf import get_token
 from django.shortcuts import get_object_or_404
@@ -21,8 +23,8 @@ SALT = 'liftcontrol.notification-content.v1'
 
 def ticket_text(event):
     t = event.ticket
-    return '\n'.join(filter(None, [t.location_address or 'Без адреса',
-        t.location_label if t.building_id or t.elevator_id else '', t.second_elevator.display_number if t.second_elevator_id else '', *(lift.display_number for lift in t.extra_elevators.all()), t.title, t.description, event.reason]))
+    location = comment_location(t)
+    return '\n'.join(filter(None, [location['address'], location['lifts'], t.title, t.description, event.reason]))
 
 
 def comment_location(ticket):
@@ -101,6 +103,8 @@ def web_ticket(request, pk):
         'updated_at': ticket.updated_at.isoformat(),
         'title': ticket.title,
         'address': ticket.location_address,
+        'registered_label': 'Зарегистрирована: ' + timezone.localtime(
+            ticket.created_at, ZoneInfo(organization.timezone)).strftime('%d.%m.%Y в %H:%M'),
         'body': ticket_text(event),
         'organization_name': organization.name,
         'can_accept': can_accept,

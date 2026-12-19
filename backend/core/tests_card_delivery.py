@@ -38,6 +38,25 @@ class CardDeliveryTests(TestCase):
         self.assertEqual(response.data['delivery']['state'], 'pending')
         return response.data['id']
 
+    def test_escalation_is_tracked_separately_from_received_ordinary_dispatch(self):
+        ticket_id = self.create_ticket()
+        original = TicketDeliveryReceipt.objects.get(ticket_id=ticket_id)
+        now = timezone.now()
+        TicketDeliveryReceipt.objects.filter(pk=original.pk).update(received_at=now, warn_after=None)
+        DutyShift.objects.create(organization=self.org, technician=self.other_tech,
+                                 start=now-timedelta(hours=1), end=now+timedelta(hours=1))
+        result = self.client.post(f'/api/tickets/{ticket_id}/change-type/', {
+            'priority': 'ENTRAPMENT', 'reason': 'Люди оказались в кабине',
+        }, format='json')
+        self.assertEqual(result.status_code, 200, result.data)
+        urgent = TicketDeliveryReceipt.objects.get(ticket_id=ticket_id, event__action='escalated')
+        self.assertEqual(urgent.recipient_id, self.other.pk)
+        self.assertEqual(self.client.get(f'/api/tickets/{ticket_id}/').data['delivery']['state'], 'pending')
+        TicketDeliveryReceipt.objects.filter(pk=urgent.pk).update(warn_after=now-timedelta(seconds=1))
+        self.assertEqual(enqueue_due_receipt_warnings(), 1)
+        self.assertEqual(enqueue_due_receipt_warnings(), 0)
+        self.assertTrue(NotificationInbox.objects.filter(event_type='ticket_delivery', event_id=urgent.event_id).exists())
+
     def test_receipt_requires_matching_mobile_user_or_valid_push_capability(self):
         ticket_id = self.create_ticket()
         row = TicketDeliveryReceipt.objects.get(ticket_id=ticket_id)

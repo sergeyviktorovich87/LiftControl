@@ -150,3 +150,23 @@ class LiftDocumentTests(TestCase):
             self.assertEqual(b''.join(reply.streaming_content), content)
             self.sign_in(self.admin, self.foreign)
             self.assertEqual(self.client.get(response.data['url']).status_code, 404)
+
+    def test_import_rejects_stale_identity_at_preview_and_apply(self):
+        from .inspection_exchange import identification
+        self.client.force_login(self.admin)
+        self.client.credentials(HTTP_X_ORGANIZATION_ID=str(self.company.pk))
+        labels = identification(self.lift)
+        plan = [(2, self.lift.pk, None, '2099-12-01', labels)]
+        with patch('core.inspection_exchange.parse_rows', return_value=(plan, [], 0)):
+            preview = self.client.post('/api/data/inspections/preview/')
+            self.assertEqual(preview.status_code, 200, preview.data)
+            token = preview.data['token']
+            self.assertTrue(token)
+            Building.objects.filter(pk=self.lift.building_id).update(address='Новый адрес')
+            stale = self.client.post('/api/data/inspections/preview/')
+            self.assertFalse(stale.data['token'])
+            self.assertIn('Реквизиты лифта изменились', stale.data['errors'][0]['message'])
+        result = self.client.post('/api/data/inspections/apply/', {'token': token}, format='json')
+        self.assertEqual(result.status_code, 400, result.data)
+        self.lift.refresh_from_db()
+        self.assertIsNone(self.lift.next_inspection_on)

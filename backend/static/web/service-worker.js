@@ -1,3 +1,5 @@
+// Embed the public fallback icon so notification display does not depend on a second network fetch.
+const PUSH_ICON='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAEP0lEQVR42u2aT2hcRRzHPzPzNmbf22T/xKr1JAXxoKIYNIoiQg96KFoLigcjiB4KhRaLtqlIYmmpWsXgQVoUD5UaRRQFkSKYolK1YrSIHlSkIJ60MYkm2d3svDfj4W1ik93YCO+1m80MPPYw8x4zn/nN7/ed32/FZX1XW9Zwk6zx5gA4AA6AA+AAOAAOgAPgADgADoADsCabl/QHhRCpTtha29oAdBgCFhD138TQAhYlVaKQvaR3v5jPI0jPCirVCjWtE4PgJbVwHWqK3QWOH32P7lyOMIr+NYSmtgxKSYQQ8dhz7D2AUood+57i7Q/fp5gvEJ3jvQtiAaV8Hj/rp2YBHZlMon4gcR9QrdXIdmY5PHKEE2MnyQU5jDENoGq1GrfccCPr113CsU9H0aFGCNmw86GJyPkB+3fuoavJt1oOwPwCT4x9xcg7b5IrlhpMVSnFzMSfbLlrE3dvvJNH9zzG1PRfZLzFuzt/tHoKJYa2P5FKhPHSMtVcENBVLFEsFJsCwFo6MhkAivkCUsllARTzhdTCa2oAjDGEUURUf5RSWGMw9QWGUbSw2PkxUsgGAPN9q1oJSiGZmJqkWqshZWuJT5n+4gUz5VmeHxjimiuvYrZcRrUQhFRn4nkeU9N/03/vfWzrf4SDA0NEJjb9tCXzBQfgeR7TZ37njr5beWnwALOVMjdd38urB4YZn5zAtrsFlCtlenv7eOPFQygpCbI+Anhg02YGtu5AVyot4Q9SiwJah9x+8218ceprKtVqHAWsxRpD77XXseGKDVTn5toXQC4IGH7tEK+89XqDelNKEYbhgg5oSwDWWoIgoGcZJfjH+Jn2TIgsFUMrFTJKqYVjcrYQMtasXgD/p01MTTaVwjVdozvoal8A1lqklPRvvh/P8zDGxBqhDkJIwZffjiV+C2wZAEIIypUKFxdLPLd7sKH/2CejfPz5Z6mpx5bQpIHvc/DlYQ6PHAFgtlIG4OSpMe7Z+hBKKkhJObYEAGMMl66/nCdf2M8Hxz8iyPqc/u1Xtj09QLazE2+Jc2w7ANZaLPH9YNcze/np9C/senYvP/z8I0HWJzLpRYKWiQLGGLKdWcYnJ9j44BbCKGJdqYe5WrpqsaUu58YYMpkMYRQhhUjN858XCxBCLHqa9TUba61FSRln1Jd5f1UACKMIrTU6DImicPFOW4vWesGx6TBEhxoQ2LOUnxASHep6tWmVAejy43tAswLG0qRoKV/A8ySealSCYaQpdOdXT1JUECc59+0cYHD748tO3Fobe/goYvTou7HwazbUxiD8izpTSY6mUBssANCdW7l+n39nJa0j09F6laHYcSnKlTIP797ecKn5L2uh7vhWCvib778j8P3EIoRI8u/y1lqmZ2dSU20AfjabqBWkdgTS1AotXRxNs4rT9krQAXAAHAAHwAFwABwAB8ABcAAcAAfAAThP7R+lGcjuvDjktgAAAABJRU5ErkJggg==';
 /* Network-only business data. IndexedDB contains successful-display cursors only. */
 self.addEventListener('install',event=>event.waitUntil(self.skipWaiting()));
 self.addEventListener('activate',event=>event.waitUntil(clients.claim()));
@@ -40,7 +42,7 @@ function display(tag,id,data,title,body,url,critical,{commands=[],confirm=true,f
   const shown=await cursor(tag);
   if(shown>=id){if(shown===id)await receipt(data);return;}
   const active=await foreground(Number(data.organization_id));
-  await self.registration.showNotification(title.slice(0,120),{body:fullBody?body:body.slice(0,1000),actions:notificationActions(url,commands),icon:'/pwa-icon-192.png',tag,silent:active,renotify:critical,requireInteraction:critical,...(active?{}:{vibrate:critical?[600,120,600,120,600]:[250,100,250]}),data:{url,event_id:id,commands}});
+  await self.registration.showNotification(title.slice(0,120),{body:fullBody?body:body.slice(0,1000),actions:notificationActions(url,commands),icon:PUSH_ICON,tag,silent:active,renotify:critical,requireInteraction:critical,...(active?{}:{vibrate:critical?[600,120,600,120,600]:[250,100,250]}),data:{url,event_id:id,commands}});
   // Leave temporary previews unconfirmed so the delivery worker can retry them.
   if(confirm){await cursor(tag,id);await receipt(data);}
  });displayJobs.set(tag,job);job.finally(()=>{if(displayJobs.get(tag)===job)displayJobs.delete(tag);}).catch(()=>{});return job;
@@ -51,7 +53,7 @@ async function ticketPushContent(url){
    const response=await privateFetch(url);
    if(response.ok)return {current:await response.json()};
    if(response.status===404)return {skip:true};
-   if(response.status===401||response.status===403)return {confirm:true};
+   if(response.status===401||response.status===403)return {confirm:false};
    if(response.status!==429&&response.status<500)break;
   }catch{}
  }
@@ -88,7 +90,7 @@ async function handlePush(data){
   if(current.status!==data.status||(data.priority&&current.priority!==data.priority))return;
   const heading=critical?'Застревание':compact(data.title)||'Заявка';
   title=[heading,compact(current.address)||compact(current.title)].filter(Boolean).join(' · ');
-  body=[current.body,compact(current.organization_name)].filter(Boolean).join('\n')||body;
+  body=[current.registered_label,current.body,compact(current.organization_name)].filter(Boolean).join('\n')||body;
   if(current.updated_at){
    if(current.can_accept)commands.push({name:'accept',label:'Принять заявку',recipient,
     updated_at:current.updated_at,ticket_context:current.accept_context||undefined});
@@ -110,10 +112,10 @@ async function handlePush(data){
 self.addEventListener('push',event=>event.waitUntil((async()=>{let data;try{data=event.data?.json();}catch{return;}await handlePush(data);})()));
 async function openPush(url){
  const windows=await clients.matchAll({type:'window',includeUncontrolled:true});
- for(const tab of windows){
-  if(new URL(tab.url).origin!==self.location.origin)continue;
-  try{const next=await tab.navigate(url);if(next){await next.focus();return;}}catch{}
- }
+ const target=new URL(url,self.location.origin).href;
+ const matching=windows.find(tab=>new URL(tab.url).href===target);
+ if(matching)return matching.focus();
+ // Do not replace an existing client: it may hold an unsaved ticket or chat outbox.
  return clients.openWindow(url);
 }
 async function handleClick(notification,action){
@@ -156,7 +158,7 @@ async function handleClick(notification,action){
    const title=verified?(notification.title||'Заявка №'+id):'Рабочая панель';
    await self.registration.showNotification(title,{
     body:[status,originalBody].filter(Boolean).join('\n\n'),tag:notification.tag,
-    icon:'/pwa-icon-192.png',silent:true,actions:notificationActions(url,followup),
+    icon:PUSH_ICON,silent:true,actions:notificationActions(url,followup),
     data:{url,event_id:notification.data.event_id,commands:followup,originalBody},
    });
    return;

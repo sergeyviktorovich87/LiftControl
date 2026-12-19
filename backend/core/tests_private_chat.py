@@ -164,3 +164,17 @@ class PrivateChatTests(TestCase):
         self.assertNotEqual(self.as_user(self.d).get(a['url']).status_code, 200)
         self.assertEqual(self.as_user(self.a).get(f'{self.commissioning}{chat}/').status_code, 404)
         self.assertEqual(self.as_user(self.d).get('/api/notifications/').json()['results'], [])
+
+    def test_explicit_read_ids_preserve_unseen_messages(self):
+        chat = self.create()
+        items = [row.pk for row in PrivateChatMessage.objects.bulk_create([
+            PrivateChatMessage(dialog_id=chat, author=self.a, client_id=uuid4(), payload_hash='1'*64,
+                               body=f'Сообщение {i}') for i in range(52)
+        ])]
+        page = self.as_user(self.b).get(f'{self.operations}{chat}/messages/').json()
+        self.assertNotIn(items[0], [row['id'] for row in page['messages']])
+        result = self.as_user(self.b).post(f'{self.operations}{chat}/read/', {'ids': items[-2:]}, format='json')
+        self.assertEqual(result.status_code, 200, result.content)
+        self.assertEqual(result.json()['marked'], 2)
+        self.assertEqual(self.as_user(self.b).get(self.operations).json()['unread'], 50)
+        self.assertIsNone(PrivateChatMessage.objects.get(pk=items[0]).read_at)
