@@ -1,6 +1,7 @@
 """Synthetic forward-migration / old-code rollback smoke. Not a production tool."""
 import os
 from pathlib import Path
+import re
 import sys
 from uuid import UUID
 
@@ -18,6 +19,15 @@ from rest_framework.test import APIClient
 from core.models import Membership, Organization, Technician, WarehouseItem, WarehouseMovement
 
 mode = sys.argv[1]
+assert mode in {'baseline', 'new', 'old', 'restored'}
+# The checkout's independent deployment marker must agree with the live API.
+# Retain the released .118 expectation for both older-code phases.
+expected_version = '0.13.118'
+if mode in {'new', 'restored'}:
+    marker = Path(__file__).resolve().parents[1]/'deploy'/'offline'/'release-version.txt'
+    expected_version = marker.read_text(encoding='utf-8').strip()
+    assert re.fullmatch(r'\d+\.\d+\.\d+', expected_version), expected_version
+    assert tuple(map(int, expected_version.split('.'))) > (0, 13, 118), expected_version
 migration = ('core','0051_warehouse_receive_permission')
 token = UUID('a1f5a982-3751-4d4a-9dba-ca3b14736e31')
 users = get_user_model()
@@ -40,7 +50,7 @@ if mode=='baseline':
     Membership.objects.create(user=owner,organization=company,role='ADMIN')
     WarehouseItem.objects.create(organization=company,name='Synthetic pulley',article='SYNTH-118',on_hand=8)
     health=api('synthetic-owner',company).get('/api/health/')
-    assert health.status_code==200 and health.json()['version']=='0.13.118'
+    assert health.status_code==200 and health.json()['version']==expected_version, (expected_version, health.content)
 else:
     assert migration in MigrationRecorder.Migration.objects.values_list('app','name')
     item=WarehouseItem.objects.get(article='SYNTH-118')
@@ -48,7 +58,7 @@ else:
     mechanic=api('synthetic-receiver',company)
     owner=api('synthetic-owner',company)
     health=owner.get('/api/health/')
-    assert health.status_code==200 and health.json()['version']==('0.13.118' if mode=='old' else '0.13.119')
+    assert health.status_code==200 and health.json()['version']==expected_version, (expected_version, health.content)
     path=f'/api/warehouse/items/{item.code}/operations/'
     original={'kind':'receive','quantity':3,'token':str(token)}
     if mode=='new':
