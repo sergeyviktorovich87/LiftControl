@@ -80,6 +80,7 @@ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42
    await form.getByRole('region',{name:'Лифт в выбранном доме',exact:true}).locator('.ticket-elevator-card').filter({hasText:'Левый'}).click();
    await form.getByRole('button',{name:'Застревание',exact:true}).click();
    assert(!(await form.getByLabel('Описание · необязательно',{exact:true}).evaluate(el=>el.required)));
+   await form.getByLabel('Описание · необязательно',{exact:true}).fill('Синтетическое событие №1');
   };
   await prepareSyntheticEntrapment();
   dropNextSuccessfulCreate=true;
@@ -94,14 +95,30 @@ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42
   await form.getByRole('button',{name:'Отмена',exact:true}).click();
   await discardPrompt;
   await form.waitFor({state:'hidden'});
+  const storageKey='liftcontrol-ticket-create:1:1';
+  const stored=await page.evaluate(key=>sessionStorage.getItem(key),storageKey);
+  assert(stored&&!stored.includes('Синтетическое событие'));
+  assert.deepEqual(Object.keys(JSON.parse(stored)).sort(),['digest','id','occurred_at']);
+  // A fresh document verifies that the opaque pending operation also survives
+  // a reload of this tab, not just a React component mount.
+  await page.goto('about:blank');
+  await page.goto((process.env.TICKET_ORIGIN||'http://127.0.0.1:5173')+'/#tickets');
+  await page.getByRole('heading',{name:'Заявки',exact:true}).waitFor();
   await prepareSyntheticEntrapment();
+  await form.getByText('Предыдущая отправка не подтверждена и могла дойти.',{exact:false}).waitFor();
+  await form.getByLabel('Описание · необязательно',{exact:true}).fill('Изменение незавершённого вызова');
+  await form.getByRole('button',{name:'Создать заявку',exact:true}).click();
+  await form.getByRole('alert').filter({hasText:'ещё не подтверждена'}).waitFor();
+  assert.equal(commands.at(-1).id,unresolved.id,'do not accidentally create a second ticket with an edited payload');
+  await form.getByLabel('Описание · необязательно',{exact:true}).fill('Синтетическое событие №1');
   await form.getByRole('button',{name:'Создать заявку',exact:true}).click();
   await form.waitFor({state:'hidden'});
+  assert.equal(await page.evaluate(key=>sessionStorage.getItem(key),storageKey),null);
   assert.equal(commands.at(-1).id,unresolved.id,'reopening must replay the original UUID');
   assert.equal(commands.at(-1).occurred_at,unresolved.occurred_at);
   assert.equal(tickets.length,beforeReopen,'same report must not create another entrapment');
   assert.equal(commands.at(-1).body.elevator,10);
-  assert.equal(commands.at(-1).body.description,'');
+  assert.equal(commands.at(-1).body.description,'Синтетическое событие №1');
   await open();form=page.locator('.ticket-create-form');await form.getByLabel('Исполнитель',{exact:true}).selectOption('1');await form.getByLabel('Адрес дома *',{exact:true}).fill('Игнатьевское шоссе, 14');await form.getByRole('region',{name:'Лифт в выбранном доме',exact:true}).locator('.ticket-elevator-card').filter({hasText:'Левый'}).click();assert.equal(await form.getByLabel('Исполнитель',{exact:true}).inputValue(),'1');await form.getByRole('button',{name:'Без адреса',exact:true}).click();assert.equal(await form.getByLabel('Адрес дома *',{exact:true}).count(),0);assert.equal(await form.getByRole('region',{name:'Лифт в выбранном доме',exact:true}).count(),0);await form.getByLabel('Описание *',{exact:true}).fill('Забрать плату из ремонта');await form.getByRole('button',{name:'Создать заявку',exact:true}).click();await form.waitFor({state:'hidden'});assert.equal(commands.at(-1).body.building,null);assert.equal(commands.at(-1).body.elevator,null);assert.equal(commands.at(-1).body.assigned_to,1);assert.equal(commands.at(-1).body.entrance_hint,'');assert.equal(tickets.length,3);
   await open();form=page.locator('.ticket-create-form');
   await form.getByLabel('Адрес дома *',{exact:true}).fill('Игнатьевское шоссе, 14');
@@ -113,6 +130,20 @@ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42
   await form.getByLabel('Описание *',{exact:true}).fill('Оба лифта не реагируют на вызов');
   await form.getByRole('button',{name:'Создать заявку',exact:true}).click();await form.waitFor({state:'hidden'});
   assert.equal(tickets.length,4);assert.equal(commands.at(-1).body.elevator,10);assert.equal(commands.at(-1).body.second_elevator,11);assert.deepEqual(commands.at(-1).body.extra_elevators,[12]);
+  await prepareSyntheticEntrapment();
+  await form.getByLabel('Описание · необязательно',{exact:true}).fill('Синтетическое событие №2');
+  dropNextSuccessfulCreate=true;
+  await form.getByRole('button',{name:'Создать заявку',exact:true}).click();
+  await form.getByRole('alert').waitFor();
+  const previousEvent=commands.at(-1);
+  assert.equal(tickets.length,5);
+  await form.getByRole('button',{name:'Оформить отдельную заявку',exact:true}).click();
+  await form.getByLabel('Описание · необязательно',{exact:true}).fill('Синтетическое событие №3 — другой вызов');
+  await form.getByRole('button',{name:'Создать заявку',exact:true}).click();
+  await form.waitFor({state:'hidden'});
+  assert.notEqual(commands.at(-1).id,previousEvent.id);
+  assert.equal(commands.at(-1).body.priority,'ENTRAPMENT');
+  assert.equal(tickets.length,6,'an explicitly separate emergency is never blocked');
   assert.deepEqual(errors,[],role+' runtime errors');console.log('PASS ticket creation '+role+': 320–2560, house without lift, exact lift, entrapment, creation and upload replay, identify same ticket');await context.close();
  }
  await browser.close();}catch(e){if(active&&!active.isClosed())await active.screenshot({path:'/tmp/lift-ticket-create-failed.png',fullPage:true});await browser.close();throw e;}
