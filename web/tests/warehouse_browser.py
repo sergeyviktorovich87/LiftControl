@@ -376,7 +376,7 @@ def verify_receiver_permission(browser,base,mechanic_session,admin_session,org):
         receive=page.get_by_role('dialog',name='Принять на склад')
         receive.get_by_label('Количество, шт.',exact=True).fill('3')
         with page.expect_response(lambda response:response.url.endswith('/operations/') and response.request.method=='POST') as added:
-            receive.get_by_role('button',name='Сохранить',exact=True).click()
+            receive.get_by_role('button',name='Принять на склад',exact=True).click()
         assert added.value.ok,added.value.text()
         movement=added.value.json()['movement']
         assert movement['quantity']==3 and movement['kind']=='receive' and movement['created_at']
@@ -385,7 +385,7 @@ def verify_receiver_permission(browser,base,mechanic_session,admin_session,org):
         opened.get_by_role('button',name='Приход',exact=True).click()
         change_permission(False)
         with page.expect_response(lambda response:response.url.endswith('/operations/') and response.request.method=='POST') as refused:
-            receive.get_by_role('button',name='Сохранить',exact=True).click()
+            receive.get_by_role('button',name='Принять на склад',exact=True).click()
         assert refused.value.status==403
         assert page.request.get(f'{base}/api/warehouse/movements/?organization={org}').json()['results'][0]['id']==movement['id']
         expect(card().get_by_role('button',name='Приход',exact=True)).to_have_count(0)
