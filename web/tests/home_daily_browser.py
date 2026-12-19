@@ -315,23 +315,26 @@ async def verify(company,sessions,accepted_time):
             await row.click()
             detail=tab.get_by_role('dialog',name='Заявка #1',exact=True)
             await expect(detail).to_be_visible()
-            failure=503
+            detail_failure=503
+            list_failure=503
+            async def fail_detail(route):
+                await route.fulfill(status=detail_failure,json={'detail':'Card refresh fixture'})
             async def fail_collection(route):
-                await route.fulfill(status=failure,json={'detail':'Refresh gate fixture'})
+                await route.fulfill(status=list_failure,json={'detail':'List refresh fixture'})
+            await tab.route('**/api/tickets/1/',fail_detail)
             await tab.route('**/api/tickets/',fail_collection)
-            await tab.route(re.compile(r'/api/home/feed/\?'),fail_collection)
-            notice=tab.get_by_text('Не удалось обновить: Заявки.',exact=True)
-            async with tab.expect_response(lambda r:r.url.endswith('/api/tickets/') and r.status==503,timeout=14000):
-                await tab.evaluate("window.dispatchEvent(new Event('focus'))")
-            # In the mobile workspace the ticket covers the page-level status.
-            # Assert the 503 was rendered without requiring it to overlay the ticket.
-            await expect(notice).to_have_count(1,timeout=12000)
+            await tab.wait_for_event('response',predicate=lambda r:r.url.endswith('/api/tickets/1/') and r.status==503,timeout=14000)
             await expect(detail).to_be_visible()
             await expect(row).to_have_count(1)
-            failure=403
+            detail_failure=403
+            await tab.wait_for_event('response',predicate=lambda r:r.url.endswith('/api/tickets/1/') and r.status==403,timeout=14000)
+            await expect(detail).to_have_count(0)
+            notice=tab.get_by_text('Не удалось обновить: Заявки.',exact=True)
+            await expect(notice).to_be_visible(timeout=12000)
+            await expect(row).to_be_visible()
+            list_failure=403
             async with tab.expect_response(lambda r:r.url.endswith('/api/tickets/') and r.status==403,timeout=14000):
                 await tab.evaluate("window.dispatchEvent(new Event('focus'))")
-            await expect(detail).to_have_count(0)
             await expect(row).to_have_count(0)
             await revoked.close()
             changed=await browser.new_context(viewport={'width':390,'height':920},service_workers='block')
