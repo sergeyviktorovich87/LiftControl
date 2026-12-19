@@ -85,7 +85,15 @@ const sectionTitles={profile:'Профиль',notifications:'Уведомлен�
   const root=page.locator('.settings-page'),nav=page.getByRole('navigation',{name:'Разделы настроек'});
   const open=async id=>{
    if(!await nav.isVisible())await root.getByRole('button',{name:'Все настройки',exact:true}).click();
-   await nav.getByRole('button').filter({has:page.getByText(sectionTitles[id],{exact:true})}).click();
+   const item=nav.getByRole('button').filter({has:page.getByText(sectionTitles[id],{exact:true})});
+   const geometry=()=>item.evaluate(el=>{
+    const bar=document.querySelector('.topbar').getBoundingClientRect(),r=el.getBoundingClientRect(),n=getComputedStyle(el.closest('nav'));
+    return {header:bar.height,barBottom:bar.bottom,top:r.top,viewport:[innerWidth,innerHeight],sticky:n.position==='sticky'?parseFloat(n.top):null};
+   });
+   const before=await geometry();
+   if(before.sticky!==null)assert(before.sticky>=before.header,'Settings rail starts below sticky header: '+JSON.stringify(before));
+   if(before.top<before.barBottom)await item.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
+   try{await item.click();}catch(e){console.error('Settings row click geometry',role,id,await geometry());throw e;}
    await root.locator(`.settings-section[aria-label="${sectionTitles[id]}"]`).waitFor();
   };
   const layout=async label=>{
