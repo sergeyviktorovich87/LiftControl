@@ -225,7 +225,8 @@ def accept_ticket(user, ticket_id, *, push_context=None):
 def entrapment_acknowledged(ticket):
     if ticket.priority != Ticket.Priority.ENTRAPMENT:
         return False
-    latest = ticket.events.filter(action__in=('created', 'escalated', 'entrapment_acknowledged'))
+    from .ticket_delivery import DISPATCH
+    latest = ticket.events.filter(action__in=(*DISPATCH, 'entrapment_acknowledged'))
     return latest.order_by('-pk').values_list('action', flat=True).first() == 'entrapment_acknowledged'
 
 

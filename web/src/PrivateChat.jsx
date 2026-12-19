@@ -1,3 +1,4 @@
+import {nextReceiptPage} from './liveRecovery.mjs';
 import React,{useCallback,useEffect,useLayoutEffect,useRef,useState,useSyncExternalStore} from 'react';
 import {ArrowLeft,Camera,ChevronRight,FileText,LockKeyhole,Paperclip,Plus,Search,Send,X} from 'lucide-react';
 import ChatMedia from './ChatMedia';
@@ -108,6 +109,7 @@ function PrivateDialog({request,id,user,section,onBack,onRead}){
  const [rows,setRows]=useState([]),[before,setBefore]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const [text,setText]=useState(''),[files,setFiles]=useState([]),[search,setSearch]=useState(false),[query,setQuery]=useState(''),[found,setFound]=useState([]),[searchMore,setSearchMore]=useState(null),[searchPending,setSearchPending]=useState(false);
  const operation=useRef(null),active=useRef(false),read=useRef(new Set()),pending=useRef(false),bottom=useRef(true),cursor=useRef(null),catchingUp=useRef(true);
+ const receiptScan=useRef(0);
  const viewport=useRef(null),tail=useRef(null),history=useRef(null),upload=useRef(null),field=useRef(null);
  const rowsRef=useRef(rows);rowsRef.current=rows;
  const queryRef=useRef(query);queryRef.current=query;
@@ -147,11 +149,13 @@ function PrivateDialog({request,id,user,section,onBack,onRead}){
     }
     // Older outgoing messages can gain a receipt without any new message.
     // Never use a receipt-only response to advance the synchronization cursor.
-    const ownPending=rowsRef.current.find(m=>m.id<=previous&&m.author===user.id&&!m.read_at);
-    if(ownPending&&complete){
+    const receiptAfter=nextReceiptPage(rowsRef.current,user.id,previous,receiptScan.current);
+    if(receiptAfter!==null&&complete){
      try{
-      const receipts=await request(endpoint+'messages/?after='+(ownPending.id-1));
+      const receipts=await request(endpoint+'messages/?after='+receiptAfter);
       if(!active.current)return;
+      const last=receipts.messages.at(-1)?.id;
+      receiptScan.current=last&&last<previous?last:0;
       const known=new Set(rowsRef.current.map(m=>m.id));
       batch.push(...receipts.messages.filter(m=>m.id<=previous&&known.has(m.id)));
      }catch(e){if(isDenied(e))throw e;}
