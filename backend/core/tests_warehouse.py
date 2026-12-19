@@ -101,6 +101,26 @@ class WarehouseTests(Fixtures, TestCase):
         self.assertEqual(self.request(self.first,'patch',self.url,{'name':'Другое'}).status_code,403)
         self.assertEqual(self.request(self.owner,'post','/api/warehouse/',{'name':'Дубль','article':'kn-1'}).status_code,400)
 
+    def test_receipt_authority_never_falls_back_to_another_organization(self):
+        from .warehouse import can_receive
+        # The same mechanic has a warehouse right only in the second company.
+        foreign_tech = Technician.objects.create(organization=self.other, full_name='Персонал другой компании')
+        Membership.objects.create(user=self.first, organization=self.other, technician=foreign_tech,
+                                  role=Membership.Role.MECHANIC, can_warehouse_receive=True)
+        self.first._organization_id = self.other.pk
+        self.assertTrue(can_receive(self.first,self.other.pk))
+        self.assertFalse(can_receive(self.first,self.org.pk))
+
+        # Likewise, being an administrator elsewhere does not authorize receipt.
+        Membership.objects.create(user=self.director, organization=self.other, role=Membership.Role.ADMIN)
+        self.director._organization_id = self.other.pk
+        self.assertTrue(can_receive(self.director,self.other.pk))
+        self.assertFalse(can_receive(self.director,self.org.pk))
+        self.assertTrue(can_receive(self.owner,self.org.pk))
+        self.assertFalse(can_receive(self.owner,self.other.pk))
+        self.owner.is_superuser = True
+        self.assertTrue(can_receive(self.owner,self.other.pk))
+
     def test_admin_can_grant_and_revoke_only_scoped_warehouse_receipt(self):
         member = Membership.objects.get(user=self.first,organization=self.org)
         access = f'/api/organizations/members/{member.pk}/'

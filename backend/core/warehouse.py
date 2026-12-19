@@ -78,9 +78,18 @@ def member_technician(member):
     return None
 
 
-def can_receive(user):
-    member = membership(user)
-    return admin_user(user) or bool(member_technician(member) and member.can_warehouse_receive)
+def can_receive(user, organization_id):
+    """Check receipt permission for this warehouse only, without org fallback."""
+    if not user.is_active:
+        return False
+    if user.is_superuser:
+        return True
+    member = memberships(user).filter(organization_id=organization_id, user__is_active=True).first()
+    if not member or (member.technician_id and member.technician.organization_id != organization_id):
+        return False
+    return member.role == Membership.Role.ADMIN or bool(
+        member_technician(member) and member.can_warehouse_receive
+    )
 
 
 def transfer_targets(organization, sender):
@@ -158,7 +167,7 @@ def items(request):
         reserves = reserves.filter(technician=technician)
     return Response({'items': [item_data(row) for row in item_rows(organization, technician)],
                      'can_self_issue': bool(technician), 'can_manage': can_manage,
-                     'can_receive': can_receive(request.user),
+                     'can_receive': can_receive(request.user, organization.pk),
                      'transfer_targets': (list(transfer_targets(organization, technician).values('id', 'full_name'))
                                           if technician else []),
                      'reservations': [{'request': row.request_id, 'item': row.item_id, 'name': row.item.name,
@@ -450,7 +459,7 @@ def operate(request, code):
             item = get_object_or_404(active_items(organization), code=code)
             # The organization lock also serializes membership updates.
             # Recheck the right before applying or replaying a receipt.
-            if options['kind'] == K.RECEIVE and not can_receive(request.user):
+            if options['kind'] == K.RECEIVE and not can_receive(request.user, organization.pk):
                 raise PermissionDenied()
             row = item.movements.filter(token=token).first()
             if row:
