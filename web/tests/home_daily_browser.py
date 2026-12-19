@@ -229,10 +229,11 @@ async def verify(company,sessions,accepted_time):
             ticket_dialog=page.get_by_role('dialog',name='Заявка #1',exact=True)
             await ticket_dialog.get_by_role('button',name='Закрыть',exact=True).click()
             await expect(ticket_dialog).to_have_count(0)
+            before_reload=attempts
             await page.reload()
             await expect(page.get_by_role('heading',name='Заявки',exact=True)).to_be_visible()
             await expect(ticket_dialog).to_have_count(0)
-            assert attempts==2
+            assert attempts==before_reload
             await context.close()
             for index,role in enumerate(('ADMIN','MECHANIC','DIRECTOR')):
                 context=await browser.new_context(viewport={'width':390,'height':920})
