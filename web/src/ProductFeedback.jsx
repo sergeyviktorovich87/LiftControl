@@ -21,6 +21,7 @@ export default function ProductFeedback({user}){
  const [scope,setScope]=useState('mine'),[result,setResult]=useState(null),[page,setPage]=useState(1),[revision,reload]=useState(0);
  const [kind,setKind]=useState('BUG'),[description,setDescription]=useState(''),[file,setFile]=useState(null);
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[listError,setListError]=useState(''),[notice,setNotice]=useState('');
+ const [reviewed,setReviewed]=useState(null);
  const [pending,setPending]=useState(()=>readPending(storage));
  const input=useRef(null),writing=useRef(false),active=useRef(true);
  const admin=user.role==='ADMIN';
@@ -44,7 +45,7 @@ export default function ProductFeedback({user}){
   const text=description.trim();
   if(!text)return;
   if(file&&(!file.size||file.size>3*1024**2)){setError('Выберите фото размером до 3 МБ.');return;}
-  writing.current=true;setBusy(true);setError('');setNotice('');
+  writing.current=true;setBusy(true);setError('');setNotice('');setReviewed(null);
   let retrying=false;
   try{
    const digest=await sha(new TextEncoder().encode(JSON.stringify([kind,text,file?await sha(await file.arrayBuffer()):null])));
@@ -70,6 +71,26 @@ export default function ProductFeedback({user}){
    if(active.current)setError(recoverable(e)?'Отправка не подтверждена. Проверьте «Мои обращения» или повторите ту же отправку.':e.message);
   }finally{writing.current=false;if(active.current)setBusy(false);}
  }
+ async function inspectPending(){
+  if(writing.current)return;
+  const snapshot=readPending(storage);
+  if(!snapshot)return;
+  writing.current=true;setBusy(true);setError('');setNotice('');setReviewed(null);
+  try{
+   const data=await api('feedback/?scope=mine&page=1',options);
+   if(active.current&&readPending(storage)?.id===snapshot.id){
+    setPage(1);setResult({scope:'mine',page:1,data});setListError('');setReviewed(snapshot.id);
+   }
+  }catch(e){if(active.current){if([401,403].includes(e.status))setResult(null);setError(e.message);}}
+  finally{writing.current=false;if(active.current)setBusy(false);}
+ }
+ function startNew(){
+  if(writing.current||!reviewed||readPending(storage)?.id!==reviewed)return;
+  writePending(storage,null);
+  setPending(null);setReviewed(null);setError('');setKind('BUG');setDescription('');setFile(null);
+  if(input.current)input.current.value='';
+  setNotice('Можно заполнить новое обращение.');
+ }
  async function transition(id,state){
   if(writing.current||!admin)return;
   writing.current=true;setBusy(true);setError('');setNotice('');
@@ -93,6 +114,14 @@ export default function ProductFeedback({user}){
     <button className="primary" type="submit">{pending?'Повторить отправку':'Отправить обращение'}</button>
    </fieldset>
   </form></section>}
+  {scope==='mine'&&pending&&<section className="panel settings-panel" aria-label="Предыдущая отправка">
+   <p>Не удалось подтвердить предыдущую отправку. Можно повторить её с тем же описанием и фото.</p>
+   <button type="button" disabled={busy} onClick={inspectPending}>Проверить «Мои обращения»</button>
+   {reviewed===pending.id&&<>
+    <p>Проверьте список ниже. Прежняя отправка могла успеть сохраниться или ещё завершаться. Новое обращение не отменит её; если отправить те же сведения, может появиться дубль.</p>
+    <button type="button" disabled={busy} onClick={startNew}>Понимаю, начать новое обращение</button>
+   </>}
+  </section>}
   {error&&<p role="alert" className="error">{error}</p>}
   {notice&&<p role="status">{notice}</p>}
   <section className="panel" aria-label={scope==='mine'?'Список моих обращений':'Очередь организации'}>

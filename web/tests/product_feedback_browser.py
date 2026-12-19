@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT / 'backend'))
 ORIGIN = 'http://127.0.0.1:18119'
 
 
-async def verify(company, sessions):
+async def verify(company, other_company, sessions):
     from PIL import Image
     from playwright.async_api import async_playwright, expect
     async with async_playwright() as playwright:
@@ -69,6 +69,62 @@ async def verify(company, sessions):
         await expect(page.get_by_text(description, exact=True)).to_have_count(1)
         link = await page.get_by_role('link', name='Открыть фото').get_attribute('href')
         assert (await page.request.get(ORIGIN+link)).status==200
+        await page.unroute('**/api/feedback/', transport)
+        old_keys = []
+        async def fail_original(route):
+            if route.request.method != 'POST':
+                await route.continue_()
+                return
+            old_keys.append(route.request.headers['idempotency-key'])
+            await route.fulfill(status=503, json={'detail': 'Unavailable'})
+        await page.route('**/api/feedback/', fail_original)
+        await page.get_by_label('Описание', exact=True).fill('Потерянный исходный снимок')
+        await page.get_by_label('Фото (необязательно, до 3 МБ)').set_input_files({
+            'name': 'old.jpg', 'mimeType': 'image/jpeg', 'buffer': photo.getvalue(),
+        })
+        await page.get_by_role('button', name='Отправить обращение').click()
+        await expect(page.get_by_role('alert')).to_contain_text('Отправка не подтверждена')
+        await page.reload()
+        await expect(page.get_by_role('button', name='Повторить отправку')).to_be_visible()
+
+        # Same tab, changed author and then changed organization.
+        await context.add_cookies([{'name':'sessionid','value':sessions[1],'url':ORIGIN}])
+        await page.reload()
+        await expect(page.get_by_role('button', name='Отправить обращение')).to_be_visible()
+        assert await page.locator('input[type=file]').evaluate('(input)=>input.files.length')==0
+        await context.add_cookies([{'name':'sessionid','value':sessions[0],'url':ORIGIN}])
+        await page.goto(f'{ORIGIN}/?organization={other_company}#feedback')
+        await expect(page.get_by_role('button', name='Отправить обращение')).to_be_visible()
+        assert await page.locator('input[type=file]').evaluate('(input)=>input.files.length')==0
+        await page.goto(f'{ORIGIN}/?organization={company}#feedback')
+        await expect(page.get_by_role('button', name='Повторить отправку')).to_be_visible()
+
+        # The previous JPEG is unavailable after reload. A different file cannot
+        # reuse the previous UUID; a deliberate reset after inspection can.
+        different = io.BytesIO()
+        Image.new('RGB',(16,16),'blue').save(different,'JPEG')
+        attachment = {'name':'different.jpg','mimeType':'image/jpeg','buffer':different.getvalue()}
+        await page.get_by_label('Описание', exact=True).fill('Потерянный исходный снимок')
+        await page.locator('input[type=file]').set_input_files(attachment)
+        await page.get_by_role('button', name='Повторить отправку').click()
+        await expect(page.get_by_role('alert')).to_contain_text('Неясно, дошло ли')
+        assert len(old_keys)==1
+        await page.get_by_role('button', name='Проверить «Мои обращения»').click()
+        await page.get_by_role('button', name='Понимаю, начать новое обращение').click()
+        await expect(page.get_by_text('Можно заполнить новое обращение.')).to_be_visible()
+        assert await page.locator('input[type=file]').evaluate('(input)=>input.files.length')==0
+        await page.unroute('**/api/feedback/', fail_original)
+        new_keys=[]
+        async def record_new(route):
+            if route.request.method=='POST':
+                new_keys.append(route.request.headers['idempotency-key'])
+            await route.continue_()
+        await page.route('**/api/feedback/', record_new)
+        await page.get_by_label('Описание', exact=True).fill('Новое с другим фото')
+        await page.locator('input[type=file]').set_input_files(attachment)
+        await page.get_by_role('button', name='Отправить обращение').click()
+        await expect(page.get_by_text('Новое с другим фото',exact=True)).to_be_visible()
+        assert len(new_keys)==1 and new_keys[0]!=old_keys[0]
         await context.close()
 
         other, outsider = await open_actor(sessions[1])
@@ -104,10 +160,13 @@ def main():
         from core.models import Membership, Organization
         call_command('migrate', verbosity=0)
         company=Organization.objects.create(name='Обращения')
+        other_company=Organization.objects.create(name='Другая организация')
         sessions=[]
         for name, role in [('reporter','DISPATCHER'), ('colleague','DIRECTOR'), ('administrator','ADMIN')]:
             user=get_user_model().objects.create_user(name)
             Membership.objects.create(organization=company,user=user,role=role)
+            if name=='reporter':
+                Membership.objects.create(organization=other_company,user=user,role=role)
             client=Client()
             client.force_login(user)
             sessions.append(client.cookies['sessionid'].value)
@@ -125,7 +184,7 @@ def main():
                         time.sleep(.2)
                 else:
                     raise RuntimeError('Server timeout')
-                asyncio.run(verify(company.pk,sessions))
+                asyncio.run(verify(company.pk,other_company.pk,sessions))
             except Exception:
                 log.seek(0)
                 print(log.read(),file=sys.stderr)
