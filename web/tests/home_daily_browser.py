@@ -347,6 +347,7 @@ async def verify(company,sessions,accepted_time):
                     await tab.route('**/api/tickets/1/',fail_card)
                     await tab.route('**/api/tickets/1/history/',fail_card)
                     await tab.route('**/api/tickets/',fail_collection)
+                    await tab.route(re.compile(r'/api/home/feed/\?.*\bview=history\b'),fail_collection)
                     await tab.wait_for_event('response',predicate=lambda r:r.url.endswith('/api/tickets/1/') and r.status==503,timeout=14000)
                     await expect(detail).to_be_visible()
                     await expect(row).to_have_count(1)
@@ -361,8 +362,12 @@ async def verify(company,sessions,accepted_time):
                     await expect(notice).to_be_visible(timeout=12000)
                     await expect(row).to_be_visible()
                     list_failure=403
+                    # This server advertises the paged history API. Its rows
+                    # must react to that endpoint's refusal, not merely the
+                    # independent legacy collection's refusal.
                     async with tab.expect_response(lambda r:r.url.endswith('/api/tickets/') and r.status==403,timeout=14000):
-                        await tab.evaluate("window.dispatchEvent(new Event('focus'))")
+                        async with tab.expect_response(lambda r:'/api/home/feed/?' in r.url and 'view=history' in r.url and r.status==403,timeout=14000):
+                            await tab.evaluate("window.dispatchEvent(new Event('liftcontrol-data-refreshed'));window.dispatchEvent(new Event('focus'))")
                     await expect(row).to_have_count(0)
                 finally:
                     await revoked.close()
