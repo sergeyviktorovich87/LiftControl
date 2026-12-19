@@ -146,8 +146,13 @@ async def verify(company, other_company, sessions):
         manager, admin = await open_actor(sessions[2])
         await admin.get_by_role('button', name='Очередь организации').click()
         await expect(admin.get_by_text(description, exact=True)).to_have_count(1)
-        await admin.get_by_role('button', name='В работе', exact=True).click()
-        await expect(admin.get_by_text('Ошибка · В работе')).to_be_visible()
+        # The queue now has two successful reports. Pick the intended row
+        # and verify that changing it leaves the other report untouched.
+        original_row=admin.locator('article').filter(has_text=description)
+        new_row=admin.locator('article').filter(has_text='Новое с другим фото')
+        await original_row.get_by_role('button', name='В работе', exact=True).click()
+        await expect(original_row.get_by_text('Ошибка · В работе',exact=True)).to_be_visible()
+        await expect(new_row.get_by_text('Ошибка · Новое',exact=True)).to_be_visible()
         await expect(admin.get_by_text('Выпущено', exact=True)).to_have_count(0)
         assert (await admin.request.get(ORIGIN+link)).status==200
         await manager.close()
