@@ -26,7 +26,7 @@ from .models import Membership, Organization, OrganizationInvite, Technician
 
 class WarehouseAccessConflict(APIException):
     status_code = 409
-    default_detail = 'Право кладовщика уже изменилось. Закройте форму и заново откройте доступ сотрудника.'
+    default_detail = 'Право кладовщика уже изменилось. Черновик остался в форме. Перед изменением галочки обновите страницу и заново откройте доступ сотрудника.'
 
 
 def available_organizations(user):
