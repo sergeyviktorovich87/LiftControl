@@ -76,7 +76,7 @@
 
 .topbar.topbar-swipe {
  display: grid;
- grid-template-columns: 40px 40px minmax(0, 1fr) 40px 40px;
+ grid-template-columns: 44px 44px minmax(0, 1fr) 44px 44px;
  grid-template-rows: minmax(44px, auto);
  gap: 7px;
  height: auto;
@@ -108,6 +108,8 @@
  content: '';
 }
 .topbar-swipe .page-back-button { grid-column: 1; grid-row: 1; justify-self: start; min-height: 44px; }
+.topbar-swipe .page-back-button:not(.topbar-home) { display: grid; place-items: center; width: 44px; min-width: 44px; padding: 0; }
+.topbar-swipe .topbar-home + .page-back-button { grid-column: 2; }
 .topbar-swipe .page-back-button span,.topbar-swipe .topbar-spacer { display: none; }
 .topbar-swipe .quick-chat { grid-row: 1; grid-column: 5; }
 .topbar-swipe .quick-chat:not(:last-child) { grid-column: 4; }
