@@ -191,7 +191,10 @@ async def verify(company,sessions,accepted_time):
                         footer_top=await page.locator('.home-list-footer').evaluate('(el) => el.getBoundingClientRect().top + scrollY')
                         await page.evaluate("window.dispatchEvent(new Event('focus'))")
                         await asyncio.wait_for(empty_started.wait(),5)
-                        await expect(page.locator('.daily-list')).to_have_attribute('aria-busy','true')
+                        # A refresh of the current selection must stay quiet.
+                        # Switching filters above still shows a loading state.
+                        await expect(page.locator('.daily-list')).to_have_attribute('aria-busy','false')
+                        await expect(page.get_by_text('Загрузка нового списка…')).to_have_count(0)
                         await expect(empty).to_be_visible()
                         assert await page.locator('.home-list-footer').evaluate('(el) => el.getBoundingClientRect().top + scrollY')==footer_top
                         await expect(page.locator('.home-alarms')).to_be_visible()
