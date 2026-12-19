@@ -1,3 +1,4 @@
+const {dismissWhatsNew}=require('./dismiss-whats-new.cjs');
 const {chromium}=require('playwright');
 const assert=require('node:assert/strict');
 const origin=process.env.COMMISSIONING_ORIGIN||'http://127.0.0.1:5173';
@@ -47,6 +48,7 @@ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42
    await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(value)});
   });
   await page.goto(origin+'/#commissioning');await page.getByRole('heading',{name:'Пусконаладка',exact:true}).waitFor();
+  if(!admin)await dismissWhatsNew(page);
   const workspace=page.locator('.comm-workspace');
   const selectTab=async name=>{
    const back=workspace.getByRole('button',{name:'К списку лифтов',exact:true});
