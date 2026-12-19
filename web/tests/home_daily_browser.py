@@ -218,11 +218,13 @@ async def verify(company,sessions,accepted_time):
                 nonlocal attempts
                 attempts+=1
                 if attempts==1:await route.fulfill(status=503,json={'detail':'Temporary failure'})
-                else:await route.continue_()
+                else:
+                    await asyncio.sleep(9)
+                    await route.continue_()
             await page.route('**/api/tickets/',lambda route:route.fulfill(json=[]))
             await page.route('**/api/tickets/1/',fail_ticket_once)
             await page.goto(f'{ORIGIN}/?organization={company}&ticket=1#tickets')
-            await expect(page.get_by_role('dialog',name='Заявка #1',exact=True)).to_be_visible(timeout=12000)
+            await expect(page.get_by_role('dialog',name='Заявка #1',exact=True)).to_be_visible(timeout=20000)
             await expect(page.get_by_role('dialog',name='Что нового',exact=True)).to_have_count(0)
             assert attempts>=2
             await expect(page).to_have_url(f'{ORIGIN}/?organization={company}#tickets')
@@ -233,7 +235,10 @@ async def verify(company,sessions,accepted_time):
             await page.reload()
             await expect(page.get_by_role('heading',name='Заявки',exact=True)).to_be_visible()
             await expect(ticket_dialog).to_have_count(0)
-            assert attempts==before_reload
+            assert attempts==before_reload==2
+            await page.get_by_role('button',name='Домой',exact=True).click()
+            await expect(page).to_have_url(f'{ORIGIN}/?organization={company}#home')
+            await expect(page.get_by_role('button',name='Домой',exact=True)).to_have_count(0)
             await context.close()
             for index,role in enumerate(('ADMIN','MECHANIC','DIRECTOR')):
                 context=await browser.new_context(viewport={'width':390,'height':920})
