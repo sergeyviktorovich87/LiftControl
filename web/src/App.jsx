@@ -40,6 +40,7 @@ import Tasks from './Tasks';
 import ChatWorkspace from './PrivateChat';
 import useChatOutbox from './useChatOutbox';
 import WhatsNew from './WhatsNew';
+import ProductFeedback from './ProductFeedback';
 import {shouldRetryTicketOpen} from './liveRecovery.mjs';
 const navGroups=[
  [
@@ -47,7 +48,8 @@ const navGroups=[
   ['tickets','Заявки',ClipboardList],
   ['chat','Чат',MessageSquare],
   ['duty','Графики дежурств',CalendarDays],
-  ['tasks','Личные задания',ClipboardList]
+  ['tasks','Личные задания',ClipboardList],
+  ['feedback','Предложения и ошибки',MessageSquare]
  ],
  [
   ['objects','Объекты',Building2],
@@ -310,6 +312,7 @@ export default function App(){
   onClose={()=>setMenu(false)} onNavigate={go}>
   {navGroups.map(group=><div className="drawer-nav-group" key={group[0][0]}>
    {group.filter(([id])=>(
+     (id!=='feedback'||!PREVIEW&&user.role!=='ADJUSTER')&&
      (id!=='lift-documents'||user.can_manage_lift_documents)&&
      (id!=='vacations'||user.vacation_api)&&
      (id==='commissioning'?user.can_commissioning:(id==='vacations'||!user.commissioning_only))
@@ -345,6 +348,7 @@ export default function App(){
       onShareToChat={item=>discuss('warehouse',item)} requests={<PartsList user={user} data={data} embedded onCreate={()=>open('parts')} onOpen={part=>open('parts',part)} onRefresh={load} refreshing={loading}/>}/>
    : <PartsList key={countScope} user={user} data={data} onCreate={()=>open('parts')} onOpen={part=>open('parts',part)} onRefresh={load} refreshing={loading}/>)}
  {page==='chat'&&!user.commissioning_only&&<ChatWorkspace key={countScope} user={user} onBack={pageBack} openPrivate={id=>go('chat',id===false?'chat':'chat/private'+(id?'/'+id:''))} onOpenMenu={swipeMenu?undefined:()=>setMenu(true)} menuButton={menuButton} drafts={chatDrafts.current} outbox={outbox} onRead={countsChanged} data={data} initialMessage={notificationTarget?.type==='chat'?notificationTarget.id:null} onMessageOpened={()=>setNotificationTarget(null)} initialReference={chatQuote?.scope===countScope?chatQuote.reference:null} onReferenceChange={changeChatQuote} onOpenReference={openReference}/>}
+ {page==='feedback'&&!PREVIEW&&user.role!=='ADJUSTER'&&!user.commissioning_only&&<ProductFeedback key={user.id+':'+user.organization_id+':'+user.role} user={user}/>}
  {page==='tasks'&&<Tasks data={data} user={user} initialTask={notificationTarget?.type==='task'?notificationTarget.id:null} onTaskOpened={()=>setNotificationTarget(null)} onChanged={load} createRequested={taskCreateRequested} onCreateHandled={()=>setTaskCreateRequested(false)}/>}
  {page==='technicians'&&user.mechanics_api===1&&<Mechanics key={user.organization_id} user={user} data={data} onAdd={()=>{go('settings');location.hash='settings/team/add';}} onEdit={t=>open('technicians',t)} onArchive={t=>open('archive-technicians',t)} onOpenLift={lift=>open('lift',lift)} onChanged={refreshAssignments}/>}
  {page==='technicians'&&user.mechanics_api!==1&&<><Heading kicker="КОМАНДА" title="Сотрудники" description="Команда организации и роли"><label><input type="checkbox" checked={showArchived} onChange={e=>setShowArchived(e.target.checked)}/>Показывать архив</label>{user.can_manage_access&&<button onClick={()=>{go('settings');location.hash='settings/team/add';}}><Plus size={17}/>Добавить сотрудника</button>}</Heading><StaffDirectory technicians={data.technicians.filter(t=>(showArchived||t.active)&&matches(t.full_name))} elevators={data.elevators} canManage={user.can_manage_access} onEdit={t=>open('technicians',t)} onArchive={t=>open('archive-technicians',t)}/></>}
