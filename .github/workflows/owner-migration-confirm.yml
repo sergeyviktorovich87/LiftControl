@@ -1,0 +1,21 @@
+name: Owner migration approval host tests
+on:
+  pull_request:
+    paths:
+      - deploy/offline/**
+      - backend/core/system_updates.py
+      - web/src/UpdateControls.jsx
+      - tests/owner_migration_bridge.py
+      - .github/workflows/owner-migration-confirm.yml
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python tests/owner_migration_bridge.py

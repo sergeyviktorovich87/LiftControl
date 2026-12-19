@@ -86,13 +86,13 @@ def get_request(after):
 
 
 def tick():
-    cursor = get_cursor()
     # The same flock protects CLI, nightly timer and panel operations.
     with (u.STATE/'lock').open('a') as lock:
         try:
             fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:
             return
+        cursor = get_cursor()
         request = get_request(cursor)
         if not request:
             try:
@@ -102,7 +102,10 @@ def tick():
                     state = 'failed'  # lock was released without terminal status
                 if state == 'available' and u.version(target) <= u.version(u.health()):
                     state,target = 'current',''
-                write_status(state,target,cursor,previous.get('migration_challenge'))
+                challenge = previous.get('migration_challenge')
+                if state=='migration_approval' and challenge and not valid_challenge(challenge):
+                    state = 'deferred'
+                write_status(state,target,cursor,challenge)
             except (FileNotFoundError,ValueError,KeyError,TypeError):
                 write_status('idle','',cursor)
             return
