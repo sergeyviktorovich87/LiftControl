@@ -208,9 +208,22 @@ def exercise_home_navigation(browser, base, company, accounts):
 
 
 def exercise_presence(browser, base, company, accounts):
+    from concurrent.futures import ThreadPoolExecutor
     from datetime import timedelta
+    from django.contrib.auth import get_user_model
+    from django.db import connections
     from django.utils import timezone
-    from core.models import MemberPresence
+    from core.models import MemberPresence, Membership
+
+    def db_fixture(operation):
+        # Playwright's sync API owns a running event loop on this thread.
+        def run():
+            try:
+                return operation()
+            finally:
+                connections.close_all()
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            return executor.submit(run).result()
 
     with browser_context(browser, base, accounts[0]) as a, browser_context(browser, base, accounts[1]) as b:
         watcher=a.new_page(); colleague=b.new_page()
@@ -267,8 +280,9 @@ def exercise_presence(browser, base, company, accounts):
             document.dispatchEvent(new Event('visibilitychange'));window.dispatchEvent(new Event('online'));""")
         colleague.wait_for_timeout(350)
         assert not received
-        now=timezone.now()
-        MemberPresence.objects.filter(member__user__username='private-browser-1').update(last_seen=now-timedelta(seconds=125))
+        updated=db_fixture(lambda: MemberPresence.objects.filter(member__user__username='private-browser-1').update(
+            last_seen=timezone.now()-timedelta(seconds=125)))
+        assert updated==1
         with watcher.expect_response(pulse) as aged:
             watcher.evaluate("window.dispatchEvent(new Event('online'))")
         assert aged.value.ok
@@ -280,10 +294,11 @@ def exercise_presence(browser, base, company, accounts):
             watcher.evaluate("window.dispatchEvent(new Event('online'))")
         assert fresh.value.ok
         expect(label).to_have_text('● В сети')
-        from django.contrib.auth import get_user_model
-        from core.models import Membership
-        never=get_user_model().objects.create_user('never-present-'+uuid4().hex,first_name='Сотрудник без сигнала')
-        Membership.objects.create(user=never,organization_id=company,role='DISPATCHER')
+        def create_unseen_staff():
+            never=get_user_model().objects.create_user('never-present-'+uuid4().hex,first_name='Сотрудник без сигнала')
+            Membership.objects.create(user=never,organization_id=company,role='DISPATCHER')
+            return never.pk
+        never_id=db_fixture(create_unseen_staff)
         try:
             with watcher.expect_response(pulse) as staff:
                 watcher.goto(f'{base}/?organization={company}#technicians')
@@ -291,7 +306,7 @@ def exercise_presence(browser, base, company, accounts):
             row=watcher.locator('.mech-person').filter(has_text='Сотрудник без сигнала')
             expect(row.locator('.presence-mark')).to_have_text('Нет данных')
         finally:
-            never.delete()
+            db_fixture(lambda: get_user_model().objects.filter(pk=never_id).delete())
         print('PWA presence: two sessions, real respondent, no background heartbeat, expired, restored and unknown staff')
 
 
