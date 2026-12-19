@@ -31,3 +31,17 @@ export function refreshSections(page,modals,commissioningOnly){
  const extra=modals.flatMap(m=>m.type==='lift'?sections.objects:m.type==='tickets'?sections.tickets:[]);
  return [...new Set([...(sections[page]||[]),...extra])];
 }
+
+/** A sync barrier for snapshots shared by background reads and interactive refreshes. */
+export function createRefreshBarrier(){
+ let generation=0,readEpoch=0;
+ const pending=new Set();
+ return {
+  beginWrite(){const id=++generation;readEpoch++;pending.add(id);return id;},
+  endWrite(id){if(pending.delete(id))readEpoch++;},
+  canWrite(id){return pending.has(id)&&generation===id;},
+  beginRead(){return pending.size?null:readEpoch;},
+  canRead(epoch){return epoch!==null&&pending.size===0&&epoch===readEpoch;},
+  invalidate(){generation++;readEpoch++;},
+ };
+}
