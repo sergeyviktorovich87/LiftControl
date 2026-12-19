@@ -1,3 +1,4 @@
+import {shareSnapshot} from './refreshSnapshots.mjs';
 import {backNavigation} from './useBackLayer';
 import React,{useCallback,useEffect,useRef,useState} from 'react';
 import {ArrowLeft,MoreHorizontal,Camera,Clock,TriangleAlert,Send,Paperclip,CheckCircle2,Play,Plus,MessageSquare,Wrench} from 'lucide-react';
@@ -23,13 +24,15 @@ function TicketDetail({item,data,user,onClose,onSaved,onOpenLift,onDiscuss}){
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[info,setInfo]=useState(''),[mediaError,setMediaError]=useState(''),[refreshError,setRefreshError]=useState(false),[mediaBusy,setMediaBusy]=useState(false),[action,setAction]=useState(null),[menu,setMenu]=useState(false),[note,setNote]=useState(''),[files,setFiles]=useState([]);
  const [values,setValues]=useState({repair:'',reason:'',stopReason:'',delayReason:'',expectedDate:'',assigned:item.assigned_to||'',assignReason:'',elevator:'',priority:item.priority||'NORMAL',typeReason:'',remaining:'',peopleReleased:false});
  const working=useRef(false),uploads=useRef(new Map()),sequence=useRef(0),mounted=useRef(true),mediaPending=useRef(null),mediaPages=useRef(1);
+ const onDenied=useRef(onClose);
+ onDenied.current=onClose;
  const request=useCallback((path,options={})=>api(path,{...options,organization:user.organization_id}),[user.organization_id]);
  const date=value=>value?new Date(value).toLocaleString('ru-RU',{timeZone:user.timezone,dateStyle:'short',timeStyle:'short'}):'—';
  const set=(key,value)=>setValues(old=>({...old,[key]:value}));
- const loadMedia=useCallback((signal,more=false)=>{
-  if(mediaPending.current)return mediaPending.current;
+ const loadMedia=useCallback((signal,more=false,silent=false)=>{
+  if(mediaPending.current)return more?mediaPending.current.then(()=>{if(mounted.current&&!signal?.aborted)return loadMedia(signal,true,silent);}):mediaPending.current;
   const pages=mediaPages.current+(more?1:0);
-  setMediaBusy(true);
+  if(!silent)setMediaBusy(true);
   const pending=(async()=>{
    try{
     let result,offset=null;
@@ -42,22 +45,31 @@ function TicketDetail({item,data,user,onClose,onSaved,onOpenLift,onDiscuss}){
     }
     if(!mounted.current||signal?.aborted)return;
     mediaPages.current=pages;
-    setMedia({results:[...rows.values()],count:result.count||0,next:offset,loaded:true});
+    setMedia(old=>shareSnapshot(old,{results:[...rows.values()],count:result.count||0,next:offset,loaded:true}));
     setMediaError('');
-   }catch(e){if(!signal?.aborted&&mounted.current)setMediaError('Не удалось загрузить медиатеку. '+e.message);}
+   }catch(e){if(!silent&&!signal?.aborted&&mounted.current)setMediaError('Не удалось загрузить медиатеку. '+e.message);}
   })();
   mediaPending.current=pending;
-  pending.finally(()=>{mediaPending.current=null;if(mounted.current)setMediaBusy(false);});
+  pending.finally(()=>{mediaPending.current=null;if(!silent&&mounted.current)setMediaBusy(false);});
   return pending;
  },[request,item.id]);
  const refresh=useCallback(async signal=>{
   const id=++sequence.current;
-  const [row,log]=await Promise.all([request(`tickets/${item.id}/`,{signal}),request(`tickets/${item.id}/history/`,{signal})]);
+  let denied=false;
+  // Observe each endpoint independently: an earlier transient error must
+  // not hide access denial, and denial must not wait on a stalled sibling.
+  const check=path=>request(path,{signal}).catch(error=>{
+   if(!denied&&mounted.current&&!signal?.aborted&&id===sequence.current&&[401,403].includes(error.status)){
+    denied=true;onDenied.current();
+   }
+   throw error;
+  });
+  const [row,log]=await Promise.all([check(`tickets/${item.id}/`),check(`tickets/${item.id}/history/`)]);
   if(!mounted.current||signal?.aborted||id!==sequence.current)return;
-  setTicket(row);setHistory({events:log.events||[],comments:log.comments||[]});
+  setTicket(old=>shareSnapshot(old,row));setHistory(old=>shareSnapshot(old,{events:log.events||[],comments:log.comments||[]}));
   if(user.message_receipts_api){request('notifications/receipts/',{method:'POST',signal,body:{target:'ticket',ids:[item.id]}}).catch(()=>{});if(log.comments?.length)request('notifications/receipts/',{method:'POST',signal,body:{target:'ticket_comment',ids:log.comments.slice(-200).map(c=>c.id)}}).catch(()=>{});}
  },[request,item.id,user.message_receipts_api]);
- useEffect(()=>{mounted.current=true;const abort=new AbortController();refresh(abort.signal).catch(e=>{if(!abort.signal.aborted)setError(e.message);});loadMedia(abort.signal);const timer=setInterval(()=>{if(!document.hidden&&!working.current){refresh(abort.signal).catch(()=>{});loadMedia(abort.signal);}},10000);return()=>{mounted.current=false;abort.abort();clearInterval(timer);};},[refresh,loadMedia]);
+ useEffect(()=>{mounted.current=true;const abort=new AbortController();refresh(abort.signal).catch(e=>{if(!abort.signal.aborted)setError(e.message);});loadMedia(abort.signal);const timer=setInterval(()=>{if(!document.hidden&&!working.current){refresh(abort.signal).catch(()=>{});loadMedia(abort.signal,false,true);}},10000);return()=>{mounted.current=false;abort.abort();clearInterval(timer);};},[refresh,loadMedia]);
  const canComment=openStates.has(ticket.status)&&(user.can_manage||user.on_duty||ticket.can_complete);
  const canUpload=!!(user.can_manage||ticket.can_complete||(ticket.status==='NEW'&&ticket.created_by===user.id&&user.can_create_ticket));
  const permissions={markRepair:ticket.can_mark_repair,correct:ticket.can_correct,repair:ticket.priority==='ENTRAPMENT'&&openStates.has(ticket.status)&&ticket.can_change_type,type:ticket.can_change_type,result:ticket.can_complete,attachments:canUpload,stop:ticket.can_stop,delay:ticket.can_record_work??ticket.can_complete,assign:ticket.can_assign??(ticket.status==='NEW'&&(user.can_manage||user.on_duty)),cancel:ticket.can_cancel,identify:ticket.can_identify_lift};

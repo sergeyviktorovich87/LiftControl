@@ -54,7 +54,7 @@ export default function TicketsList({data,user,search,setSearch,canCreate,onCrea
   try{
    const result=await api('home/feed/?'+params,{organization:user.organization_id,signal});
    if(!signal.aborted&&id===sequence.current){setRemote({key,result});setError(null);}
-  }catch(e){if(!signal.aborted&&id===sequence.current)setError({key,message:e.message});}
+  }catch(e){if(!signal.aborted&&id===sequence.current){if([401,403].includes(e.status))setRemote(null);setError({key,message:e.message});}}
  };
  useEffect(()=>{
   if(!server)return;

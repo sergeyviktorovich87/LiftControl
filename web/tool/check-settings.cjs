@@ -1,3 +1,5 @@
+const {dismissWhatsNew}=require('./dismiss-whats-new.cjs');
+const {version}=require('../package.json');
 const {chromium}=require('playwright');
 const assert=require('node:assert/strict');
 const origin=process.env.SETTINGS_TEST_ORIGIN||'http://127.0.0.1:5173';
@@ -83,7 +85,15 @@ const sectionTitles={profile:'Профиль',notifications:'Уведомлен�
   const root=page.locator('.settings-page'),nav=page.getByRole('navigation',{name:'Разделы настроек'});
   const open=async id=>{
    if(!await nav.isVisible())await root.getByRole('button',{name:'Все настройки',exact:true}).click();
-   await nav.getByRole('button').filter({has:page.getByText(sectionTitles[id],{exact:true})}).click();
+   const item=nav.getByRole('button').filter({has:page.getByText(sectionTitles[id],{exact:true})});
+   const geometry=()=>item.evaluate(el=>{
+    const bar=document.querySelector('.topbar').getBoundingClientRect(),r=el.getBoundingClientRect(),n=getComputedStyle(el.closest('nav'));
+    return {header:bar.height,barBottom:bar.bottom,top:r.top,viewport:[innerWidth,innerHeight],sticky:n.position==='sticky'?parseFloat(n.top):null};
+   });
+   const before=await geometry();
+   if(before.sticky!==null)assert(before.sticky>=before.header,'Settings rail starts below sticky header: '+JSON.stringify(before));
+   if(before.top<before.barBottom)await item.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
+   try{await item.click();}catch(e){console.error('Settings row click geometry',role,id,await geometry());throw e;}
    await root.locator(`.settings-section[aria-label="${sectionTitles[id]}"]`).waitFor();
   };
   const layout=async label=>{
@@ -256,9 +266,15 @@ const sectionTitles={profile:'Профиль',notifications:'Уведомлен�
   }
   if(role==='MECHANIC'){
    await page.setViewportSize({width:390,height:844});
+   // Clear the flags before entering Home: showing notes there can claim the
+   // flag again in the interval before reload and consume the test dialog.
+   await page.evaluate(current=>{
+    localStorage.removeItem('liftcontrol:pwa-swipe-hint-seen');
+    localStorage.removeItem('liftcontrol-whats-new:'+current);
+   },version);
+   await page.goto('about:blank');
    await page.goto(origin+'/#home');
-   await page.evaluate(()=>localStorage.removeItem('liftcontrol:pwa-swipe-hint-seen'));
-   await page.reload();
+   await dismissWhatsNew(page);
    const hint=page.locator('.pwa-swipe-hint');
    await hint.waitFor();
    await page.getByRole('button',{name:'Открыть боковое меню'}).waitFor();

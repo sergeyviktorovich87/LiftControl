@@ -25,8 +25,14 @@ export default function PwaSwipeHint({enabled}){
  useEffect(()=>{
   if(!enabled)return;
   let hide;
-  const show=window.setTimeout(()=>{
+  let show;
+  const reveal=()=>{
    if(seenInSession)return;
+   // Do not consume the one-time hint behind the release-notes dialog.
+   if(document.querySelector('[aria-modal="true"][aria-label="Что нового"]')){
+    show=window.setTimeout(reveal,300);
+    return;
+   }
    try{
     if(localStorage.getItem(seenKey))return;
     localStorage.setItem(seenKey,'1');
@@ -35,7 +41,8 @@ export default function PwaSwipeHint({enabled}){
    setVisible(true);
    record('pwa','swipe-menu-hint','shown');
    hide=window.setTimeout(()=>setVisible(false),2600);
-  },300);
+  };
+  show=window.setTimeout(reveal,300);
   return()=>{window.clearTimeout(show);window.clearTimeout(hide);setVisible(false);};
  },[enabled]);
  return enabled&&visible?<div className="pwa-swipe-hint" role="status"><ArrowRight size={17} aria-hidden="true"/>Смахните вправо от левого края, чтобы открыть меню</div>:null;
