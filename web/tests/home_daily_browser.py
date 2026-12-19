@@ -304,6 +304,37 @@ async def verify(company,sessions,accepted_time):
             await expect(page).to_have_url(f'{ORIGIN}/?organization={company}#home')
             await expect(page.get_by_role('button',name='Домой',exact=True)).to_have_count(0)
             await context.close()
+            for installed in (True,False):
+                controls=await browser.new_context(viewport={'width':320,'height':920},service_workers='block')
+                await controls.add_cookies([{'name':'sessionid','value':sessions[0],'url':ORIGIN}])
+                tab=await controls.new_page()
+                if installed:await tab.add_init_script("Object.defineProperty(navigator,'standalone',{value:true})")
+                for width in (320,390):
+                    await tab.set_viewport_size({'width':width,'height':920})
+                    # A clean navigation avoids a same-document pop from a prior iteration.
+                    section=f'{ORIGIN}/?organization={company}#technicians'
+                    await tab.goto('about:blank')
+                    await tab.goto(section)
+                    home=tab.get_by_role('button',name='Домой',exact=True)
+                    back=tab.get_by_role('button',name='Назад к предыдущему разделу',exact=True)
+                    await expect(home).to_be_visible()
+                    a,b,title,bar=await asyncio.gather(home.bounding_box(),back.bounding_box(),tab.locator('.topbar-organization').bounding_box(),tab.locator('.topbar').bounding_box())
+                    assert a and b and title and bar
+                    assert a['width']>=43 and a['height']>=43 and b['height']>=43
+                    assert a['x']+a['width']<=b['x'] and b['x']+b['width']<=title['x']
+                    if installed:
+                        assert b['width']>=43
+                        assert abs(title['x']+title['width']/2-(bar['x']+bar['width']/2))<=1
+                        for tool in await tab.locator('.topbar .quick-chat').all():
+                            hit=await tool.bounding_box()
+                            assert hit and title['x']+title['width']<=hit['x']
+                    await back.click()
+                    await expect(tab).to_have_url(f'{ORIGIN}/?organization={company}#home')
+                    await tab.goto('about:blank')
+                    await tab.goto(section)
+                    await home.click()
+                    await expect(tab).to_have_url(f'{ORIGIN}/?organization={company}#home')
+                await controls.close()
             for index,role in enumerate(('ADMIN','MECHANIC','DIRECTOR')):
                 context=await browser.new_context(viewport={'width':390,'height':920})
                 await context.add_cookies([{'name':'sessionid','value':sessions[index],'url':ORIGIN}])
