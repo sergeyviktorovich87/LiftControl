@@ -214,14 +214,35 @@ async def verify(company,sessions,accepted_time):
             page=await context.new_page()
             await page.add_init_script("Object.defineProperty(navigator,'standalone',{value:true})")
             attempts=0
+            reload_started=False
+            requests_after_reload=0
+            refresh_during_lookup=asyncio.Event()
+            lookup_in_flight=False
+            async def ticket_list(route):
+                if lookup_in_flight:refresh_during_lookup.set()
+                await route.fulfill(json=[])
             async def fail_ticket_once(route):
-                nonlocal attempts
-                attempts+=1
-                if attempts==1:await route.fulfill(status=503,json={'detail':'Temporary failure'})
-                else:
-                    await asyncio.sleep(9)
+                nonlocal attempts,lookup_in_flight,requests_after_reload
+                if reload_started:
+                    requests_after_reload+=1
+                if 'ticket=1' not in route.request.frame.url:
+                    # TicketWorkflow refreshes its detail immediately on mount.
                     await route.continue_()
-            await page.route('**/api/tickets/',lambda route:route.fulfill(json=[]))
+                    return
+                attempts+=1
+                if attempts==1:
+                    await route.fulfill(status=503,json={'detail':'Temporary failure'})
+                elif attempts==2:
+                    lookup_in_flight=True
+                    try:
+                        await asyncio.wait_for(refresh_during_lookup.wait(),13)
+                        await asyncio.sleep(1)
+                        await route.continue_()
+                    finally:
+                        lookup_in_flight=False
+                else:
+                    await route.continue_()
+            await page.route('**/api/tickets/',ticket_list)
             await page.route('**/api/tickets/1/',fail_ticket_once)
             await page.goto(f'{ORIGIN}/?organization={company}&ticket=1#tickets')
             await expect(page.get_by_role('dialog',name='Заявка #1',exact=True)).to_be_visible(timeout=20000)
@@ -231,11 +252,12 @@ async def verify(company,sessions,accepted_time):
             ticket_dialog=page.get_by_role('dialog',name='Заявка #1',exact=True)
             await ticket_dialog.get_by_role('button',name='Закрыть',exact=True).click()
             await expect(ticket_dialog).to_have_count(0)
-            before_reload=attempts
+            reload_started=True
             await page.reload()
             await expect(page.get_by_role('heading',name='Заявки',exact=True)).to_be_visible()
             await expect(ticket_dialog).to_have_count(0)
-            assert attempts==before_reload==2
+            assert refresh_during_lookup.is_set()
+            assert attempts==2 and requests_after_reload==0
             await page.get_by_role('button',name='Домой',exact=True).click()
             await expect(page).to_have_url(f'{ORIGIN}/?organization={company}#home')
             await expect(page.get_by_role('button',name='Домой',exact=True)).to_have_count(0)
