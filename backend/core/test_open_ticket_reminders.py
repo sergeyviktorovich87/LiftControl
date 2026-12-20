@@ -5,6 +5,7 @@ from django.test import TestCase
 
 from .models import (Membership, NotificationInbox, NotificationPreference, Organization,
                      PlanningPushDelivery, PushSubscription, Technician, Ticket)
+from .planning_push import target
 from .open_ticket_reminders import TARGET, allowed, process_reminders
 
 
@@ -42,6 +43,7 @@ class OpenTicketRemindersTests(TestCase):
         item = NotificationInbox.objects.get(event_type=TARGET)
         self.assertEqual(item.user_id, self.mechanic.pk)
         self.assertFalse(item.is_entrapment)
+        self.assertEqual(target(item), f'/?organization={self.company.pk}#tickets/open-mine')
         self.assertEqual(PlanningPushDelivery.objects.filter(notification=item).count(), 1)
         self.assertTrue(allowed(item, self.start + timedelta(minutes=1)))
 
@@ -68,3 +70,19 @@ class OpenTicketRemindersTests(TestCase):
         self.membership.active = False
         self.membership.save(update_fields=['active'])
         self.assertFalse(allowed(item, self.start))
+
+    def test_same_user_reminders_are_distinct_per_organization(self):
+        another = Organization.objects.create(name='Другая организация', timezone='Asia/Yakutsk')
+        tech = Technician.objects.create(organization=another, full_name='Механик 2')
+        Membership.objects.create(
+            organization=another, user=self.mechanic, technician=tech, role='MECHANIC',
+        )
+        self.ticket()
+        Ticket.objects.create(
+            organization=another, created_by=self.mechanic, title='Другая заявка', assigned_to=tech,
+        )
+        self.assertEqual(process_reminders(self.start), 2)
+        self.assertEqual(process_reminders(self.start), 0)
+        rows = NotificationInbox.objects.filter(user=self.mechanic, event_type=TARGET)
+        self.assertEqual(set(rows.values_list('organization_id', flat=True)), {self.company.pk, another.pk})
+        self.assertEqual(rows.values('event_id').distinct().count(), 2)
