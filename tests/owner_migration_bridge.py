@@ -107,14 +107,20 @@ class HostApproval(unittest.TestCase):
         data=[b'approved synthetic file']
         commit=['b'*40]
         applied=['applied-old']
+        installed=['0.13.120']
         commands=[]
         def download(url,path,limit):
             path.write_bytes((hashlib.sha256(data[0]).hexdigest()+'  '+name).encode()
                              if path.name.endswith('.sha256') else data[0])
         def run(args,**kw):
             commands.append(args[0])
+            if args[0]=='bash':
+                self.assertEqual(len(args),2)
+                self.assertEqual(Path(args[1]).name,'update-panel.sh')
+                self.assertEqual(kw['env']['LIFTCONTROL_AUTO_EXPECTED_VERSION'],installed[0])
+                installed[0]=self.target
         with ExitStack() as stack:
-            for name_,kw in {'health':{'return_value':'0.13.120'},
+            for name_,kw in {'health':{'side_effect':lambda: installed[0]},
                              'select_release':{'return_value':(self.target,name,{name:100,name+'.sha256':100,name+'.intoto.jsonl':100})},
                              'get_json':{'side_effect':lambda url,*a: {'sha':commit[0]} if '/commits/' in url else {}},
                              'download':{'side_effect':download}, 'run':{'side_effect':run},
@@ -135,6 +141,24 @@ class HostApproval(unittest.TestCase):
             applied[0]='applied-changed-at-same-version'
             self.assertEqual(updater.update(required_candidate=candidates[0]),('changed',self.target))
             self.assertEqual(commands,['gh','gh','gh','gh'])  # no bash installer
+
+            # Real broker tick -> verified updater -> installation boundary.
+            applied[0]='applied-old'
+            self.request.return_value={'id':1,'target':self.target,'action':'install'}
+            bridge.tick()
+            self.assertEqual(self.status()['state'],'migration_approval')
+            issued=self.status()['migration_challenge']['token']
+            self.assertNotIn('bash',commands)
+            self.confirm(issued,2)
+            bridge.tick()
+            self.assertEqual(self.status()['state'],'installed')
+            self.assertEqual(bridge.get_cursor(),2)
+            self.assertNotIn('migration_challenge',self.status())
+            self.assertEqual(commands[-3:],['gh','gh','bash'])
+            self.confirm(issued,3)
+            bridge.tick()
+            self.assertEqual(self.status()['state'],'changed')
+            self.assertEqual(commands.count('bash'),1)
 
 
 if __name__=='__main__':
