@@ -1,6 +1,7 @@
 import React,{useEffect,useState} from 'react';
 import {Wrench,TriangleAlert,ChevronRight} from 'lucide-react';
 import {api} from './api';
+import MonthlyLiftTickets from './MonthlyLiftTickets';
 import {Badge,Dialog} from './components';
 import './home-condition.css';
 const daysLabel=value=>new Intl.NumberFormat('ru-RU',{style:'unit',unit:'day',unitDisplay:'long'}).format(value);
@@ -21,7 +22,7 @@ export default function HomeSidebar({user,state,error,onRetry,onOpen,onLift,data
  const [selection,setSelection]=useState(null),[history,setHistory]=useState(null),[historyError,setHistoryError]=useState('');
  const days=history?.preferences?.attention_days||state?.preferences?.attention_days||7;
  useEffect(()=>{const home=()=>setSelection(null);window.addEventListener('liftcontrol-home-requested',home);return()=>window.removeEventListener('liftcontrol-home-requested',home);},[]);
- useEffect(()=>{if(!selection)return;const abort=new AbortController();setHistory(null);setHistoryError('');api(`home/attention/${selection.id}/`,{signal:abort.signal}).then(value=>{if(!abort.signal.aborted)setHistory(value);}).catch(err=>{if(!abort.signal.aborted)setHistoryError(err.message);});return()=>abort.abort();},[selection]);
+ useEffect(()=>{if(!selection||user.monthly_lift_tickets_api)return;const abort=new AbortController();setHistory(null);setHistoryError('');api(`home/attention/${selection.id}/`,{organization:user.organization_id,signal:abort.signal}).then(value=>{if(!abort.signal.aborted)setHistory(value);}).catch(err=>{if(!abort.signal.aborted)setHistoryError(err.message);});return()=>abort.abort();},[selection,user.organization_id,user.monthly_lift_tickets_api]);
  const repair=async row=>{try{if(row.ticket_id){const ticket=data.tickets.find(t=>t.id===row.ticket_id)||await api(`tickets/${row.ticket_id}/`);onOpen(ticket);}else onLift?.(row.id);}catch(err){setHistoryError(err.message);}};
  return <aside className="daily-sidebar" aria-label="Состояние лифтов">
   {error&&<p className="error" role="alert">{error}<button onClick={onRetry}>Повторить</button></p>}
@@ -29,6 +30,6 @@ export default function HomeSidebar({user,state,error,onRetry,onOpen,onLift,data
   <Block title="В ремонте" description="Пока ремонт не завершён" rows={state?.repairs} repair onOpen={repair} zone={user.timezone}/>
   <Block title="Лифты с повторными заявками" description={`От ${state?.preferences?.attention_count||6} заявок за ${daysLabel(state?.preferences?.attention_days||7)}`} rows={state?.attention} onOpen={setSelection}/>
   {historyError&&!selection&&<p className="error" role="alert">{historyError}</p>}
-  {selection&&<Dialog title={`Заявки за ${daysLabel(days)}`} onClose={()=>setSelection(null)}><div className="home-attention-heading"><h3>{selection.address}</h3><p>{where(selection)}</p><small>По этому лифту, без отменённых заявок.</small></div>{!history&&!historyError&&<p role="status">Загрузка заявок…</p>}{historyError&&<p className="error" role="alert">{historyError}</p>}{history?.tickets.map(ticket=><button type="button" className="home-attention-ticket" key={ticket.id} onClick={()=>onOpen(ticket)}><span><b>№{ticket.id} · {ticket.title}</b><small>{new Date(ticket.created_at).toLocaleString('ru-RU',{timeZone:user.timezone})}</small></span><Badge value={ticket.status}/><ChevronRight size={16}/></button>)}</Dialog>}
+  {selection&&(user.monthly_lift_tickets_api?<MonthlyLiftTickets key={user.organization_id+':'+user.id+':'+selection.id} lift={selection} user={user} onClose={()=>setSelection(null)}/>:<Dialog title={`Заявки за ${daysLabel(days)}`} onClose={()=>setSelection(null)}><div className="home-attention-heading"><h3>{selection.address}</h3><p>{where(selection)}</p><small>По этому лифту, без отменённых заявок.</small></div>{!history&&!historyError&&<p role="status">Загрузка заявок…</p>}{historyError&&<p className="error" role="alert">{historyError}</p>}{history?.tickets.map(ticket=><button type="button" className="home-attention-ticket" key={ticket.id} onClick={()=>onOpen(ticket)}><span><b>№{ticket.id} · {ticket.title}</b><small>{new Date(ticket.created_at).toLocaleString('ru-RU',{timeZone:user.timezone})}</small></span><Badge value={ticket.status}/><ChevronRight size={16}/></button>)}</Dialog>)}
  </aside>;
 }

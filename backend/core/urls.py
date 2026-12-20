@@ -70,6 +70,7 @@ urlpatterns += [
     path('notifications/receipts/', message_receipts.acknowledge),
     path('notifications/receipts/details/', receipt_details.details),
     path('home/condition/', home_condition.condition),
+    path('home/attention/<int:pk>/monthly/', home_condition.monthly_lift_tickets),
     path('home/attention/<int:pk>/', home_condition.attention_tickets),
     path('mobile/push/content/', notification_content.fetch_content),
     path('push/ticket/<int:pk>/', notification_content.web_ticket),
