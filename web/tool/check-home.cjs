@@ -16,6 +16,7 @@ const origin=process.env.HOME_TEST_ORIGIN||'http://127.0.0.1:5173';
   const profile={id:manager?10:mechanic?1:3,name:'Сергей Александрович',role:off?'MECHANIC':role,organization:'Мегаполис',organization_id:1,organizations:[],timezone:'Asia/Chita',csrf:'home-test',can_manage:manager,can_manage_access:manager,can_create_ticket:manager||mechanic,on_duty:mechanic,technician:manager?null:mechanic?1:3,duty_shift:{id:7,technician:1,technician_name:'Александр Александрович Константинопольский',start:'2026-11-25T00:00:00Z',end:'2099-11-26T00:00:00Z',acknowledged_at:null}};
   const technicians=[{id:1,full_name:profile.duty_shift.technician_name,active:true,role:'MECHANIC'},{id:2,full_name:'Игорь Кантемиров',active:true,role:'MECHANIC'},{id:3,full_name:'Механик без дежурства',active:true,role:'MECHANIC'}];
   const elevators=[{id:1,building:1,entrance:'2',entrance_kind:'ENTRANCE',assigned_technician:1,active:true},{id:2,building:1,entrance:'20',entrance_kind:'LIFT',assigned_technician:2,active:true}];
+  let meUnavailable=false;
   let tickets=[{id:248,address:'Ленина, 12',elevator:1,title:'Люди в кабине',priority:'ENTRAPMENT',status:'NEW',assigned_to:1,created_at:'2026-11-25T00:00:00Z',elevator_label:'Лифт №1'},
    {id:247,address:'50 лет Октября, 265',elevator:2,title:'Не закрываются двери',priority:'NORMAL',status:'NEW',assigned_to:2,created_at:'2026-11-25T00:02:00Z'},
    {id:246,address:'Игнатьевское шоссе, 14',elevator:1,title:'Не работает вызов с первого этажа',priority:'NORMAL',status:'IN_PROGRESS',assigned_to:1,created_at:'2026-11-24T23:00:00Z'},
@@ -26,6 +27,7 @@ const origin=process.env.HOME_TEST_ORIGIN||'http://127.0.0.1:5173';
   await page.route('**/api/**',async route=>{
    const request=route.request(),path=new URL(request.url()).pathname.replace('/api/','');let value=[];
    if(request.method()!=='GET')posts.push(path);
+   if(path==='me/'&&meUnavailable)return route.fulfill({status:503,contentType:'application/json',body:'{}'});
    if(path==='me/')value=profile;
    else if(path==='tickets/')value=tickets;
    else if(path==='elevators/')value=elevators;
@@ -99,6 +101,26 @@ const origin=process.env.HOME_TEST_ORIGIN||'http://127.0.0.1:5173';
   tickets=[];await home.getByRole('button',{name:'Обновить заявки',exact:true}).click();
   await home.getByRole('heading',{name:'Активных заявок нет',exact:true}).waitFor();
   if(manager)assert.equal(await filters.getByRole('button',{name:'Мои',exact:true}).count(),0);
+  if(manager){
+   profile.server_time=new Date().toISOString();
+   profile.duty_shift={...profile.duty_shift,monthly_ticket_leader:{month:'2026-12',count:0}};
+   await home.getByRole('button',{name:'Обновить заявки',exact:true}).click();
+   await page.locator('.topbar-duty-medal').waitFor();
+   assert.match(await page.locator('.topbar-duty').getAttribute('title'),/Лидер месяца/);
+   profile.duty_shift={...profile.duty_shift,id:8,technician:2,technician_name:'Игорь Кантемиров',monthly_ticket_leader:null};
+   await home.getByRole('button',{name:'Обновить заявки',exact:true}).click();
+   await page.locator('.topbar-duty').getByText('Игорь Кантемиров',{exact:true}).waitFor();
+   assert.equal(await page.locator('.topbar-duty-medal').count(),0);
+   profile.server_time=new Date().toISOString();
+   profile.duty_shift={...profile.duty_shift,end:new Date(Date.parse(profile.server_time)+3000).toISOString(),
+     acknowledged_at:profile.server_time,monthly_ticket_leader:{month:'2026-12',count:0}};
+   await home.getByRole('button',{name:'Обновить заявки',exact:true}).click();
+   await page.locator('.topbar-duty-medal').waitFor();
+   meUnavailable=true;
+   await page.locator('.topbar-duty').getByText('Статус не подтверждён',{exact:true}).waitFor();
+   assert.equal(await page.locator('.topbar-duty-medal, .topbar-duty .duty-acceptance.accepted').count(),0);
+   meUnavailable=false;
+  }
   profile.duty_shift=null;await home.getByRole('button',{name:'Обновить заявки',exact:true}).click();
   await page.locator('.topbar-duty').getByText('Не назначен',{exact:true}).waitFor();
   assert.equal(await page.locator('.topbar-duty .duty-acceptance').count(),0);

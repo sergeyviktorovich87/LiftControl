@@ -24,6 +24,22 @@ class MechanicDirectoryTests(TestCase):
  def call(self,user,path,body=None,method='get',header=None):
   self.client.force_authenticate(user);return getattr(self.client,method)('/api/'+path,body,format='json',**(header or self.header))
  def changes(self,*items,user=None):return self.call(user or self.admin,f'mechanics/{self.a.pk}/assignments/',{'changes':list(items)},method='post')
+ def test_me_exposes_only_eligible_current_duty_medal(self):
+  from django.core.cache import cache
+  cache.clear()
+  self.addCleanup(cache.clear)
+  now=timezone.now()
+  shift=DutyShift.objects.create(organization=self.org,technician=self.a,start=now-timedelta(hours=1),end=now+timedelta(hours=1))
+  profile=self.call(self.dispatcher,'me/').data
+  rows={row['id']:row.get('monthly_ticket_leader') for row in self.call(self.dispatcher,'staff/').data}
+  self.assertEqual(profile['duty_shift']['monthly_ticket_leader'],rows[self.a.pk])
+  self.assertEqual(rows[self.a.pk]['count'],0)
+  DutyShift.objects.filter(pk=shift.pk).update(technician=self.b)
+  self.assertIsNone(self.call(self.dispatcher,'me/').data['duty_shift']['monthly_ticket_leader'])
+  DutyShift.objects.filter(pk=shift.pk).update(technician=self.a)
+  Membership.objects.filter(user=self.worker,organization=self.org).update(active=False)
+  self.assertIsNone(self.call(self.dispatcher,'me/').data['duty_shift']['monthly_ticket_leader'])
+  self.assertNotEqual(self.call(self.dispatcher,'me/',header={'HTTP_X_ORGANIZATION_ID':str(self.other.pk)}).status_code,200)
  def test_counts_use_only_real_current_duty_approved_vacation_and_in_work(self):
   now=timezone.now();DutyShift.objects.create(organization=self.org,technician=self.a,start=now-timedelta(hours=1),end=now+timedelta(hours=1))
   day=now.astimezone(__import__('zoneinfo').ZoneInfo(self.org.timezone)).date()
