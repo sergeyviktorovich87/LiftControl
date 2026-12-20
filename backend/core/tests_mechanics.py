@@ -1,4 +1,5 @@
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone as utc
+from unittest.mock import patch
 from uuid import uuid4
 from django.contrib.auth import get_user_model
 from django.test import TestCase
@@ -62,3 +63,53 @@ class MechanicDirectoryTests(TestCase):
   self.assertEqual(self.changes({'elevator':self.free.pk,'previous':None,'technician':self.a.pk}).status_code,200)
   self.assertEqual(self.changes({'elevator':self.free.pk,'previous':self.a.pk,'technician':None}).status_code,200)
   result=self.call(self.worker,f'mechanics/{self.a.pk}/lifts/export/?q=LC-1');self.assertEqual(result.status_code,200);self.assertTrue(result.content.startswith(b'%PDF'));self.assertEqual(result['Cache-Control'],'private, no-store');self.assertEqual(Elevator.objects.filter(organization=self.org,assigned_technician=self.a).count(),27)
+
+ def test_assigned_lift_open_counts_include_secondary_and_additional_without_duplicates(self):
+  target = self.lifts[0]
+  first = Ticket.objects.create(organization=self.org, elevator=self.lifts[1], second_elevator=target, title='Два лифта')
+  first.extra_elevators.add(target)
+  extra = Ticket.objects.create(organization=self.org, elevator=self.lifts[1], title='Дополнительный лифт')
+  extra.extra_elevators.add(target)
+  Ticket.objects.create(organization=self.org, elevator=target, title='Отмена', status='CANCELED')
+  result = self.call(self.worker, f'mechanics/{self.a.pk}/lifts/').data
+  by = {row['id']: row['open_tickets'] for row in result['items']}
+  self.assertEqual(by[target.pk], 2)
+
+ def test_monthly_avatar_metric_local_boundary_portfolio_exact_ids_and_eligibility(self):
+  self.org.timezone = 'Asia/Yakutsk'
+  self.org.save(update_fields=['timezone'])
+  b_user = get_user_model().objects.create_user('monthly-b')
+  Membership.objects.create(user=b_user, organization=self.org, technician=self.b, role='MECHANIC')
+  self.free.assigned_technician = self.b
+  self.free.save(update_fields=['assigned_technician'])
+  no_lifts = Technician.objects.create(organization=self.org, full_name='Без лифтов')
+  no_lifts_user = get_user_model().objects.create_user('monthly-no-lifts')
+  Membership.objects.create(user=no_lifts_user, organization=self.org, technician=no_lifts, role='MECHANIC')
+  boundary = datetime(2026, 11, 30, 15, 0, tzinfo=utc.utc)
+  now = boundary + timedelta(minutes=5)
+  with patch('core.mechanics.timezone.now', return_value=now):
+   primary = Ticket.objects.create(organization=self.org, elevator=self.lifts[0],
+                                   second_elevator=self.lifts[1], title='Одна заявка, два лифта')
+   primary.extra_elevators.add(self.lifts[2])
+   Ticket.objects.filter(pk=primary.pk).update(created_at=boundary)
+   earlier = Ticket.objects.create(organization=self.org, elevator=self.free, title='Предыдущий месяц')
+   Ticket.objects.filter(pk=earlier.pk).update(created_at=boundary-timedelta(microseconds=1))
+   future = Ticket.objects.create(organization=self.org, elevator=self.free, title='Будущее')
+   Ticket.objects.filter(pk=future.pk).update(created_at=now+timedelta(seconds=1))
+   Ticket.objects.create(organization=self.org, elevator=self.free, title='Отмена', status='CANCELED')
+   Ticket.objects.create(organization=self.org, building=self.building, title='Только адрес')
+   Ticket.objects.create(organization=self.other, elevator=self.foreign_lift, title='Чужой вызов')
+   self.assertEqual(self.call(self.adjuster, 'staff/').status_code, 403)
+   rows = {r['id']:r.get('monthly_ticket_leader') for r in self.call(self.worker, 'staff/').data}
+   self.assertEqual(rows[self.b.pk], {'month':'2026-12', 'count':0})
+   self.assertIsNone(rows[self.a.pk])
+   self.assertIsNone(rows[no_lifts.pk])
+   other_portfolio = Ticket.objects.create(organization=self.org, elevator=self.free, title='Закрытая заявка', status='DONE')
+   rows = {r['id']:r.get('monthly_ticket_leader') for r in self.call(self.worker, 'staff/').data}
+   self.assertEqual(rows[self.a.pk], {'month':'2026-12', 'count':1})
+   self.assertEqual(rows[self.b.pk], {'month':'2026-12', 'count':1})
+   b_user.is_active = False
+   b_user.save(update_fields=['is_active'])
+   rows = {r['id']:r.get('monthly_ticket_leader') for r in self.call(self.worker, 'staff/?include_archived=1').data}
+   self.assertEqual(rows[self.a.pk], {'month':'2026-12', 'count':1})
+   self.assertIsNone(rows.get(self.b.pk))

@@ -2,6 +2,8 @@
 import io
 import logging
 import re
+from collections import defaultdict
+from datetime import datetime, time, timezone as utc
 from html import escape
 from zoneinfo import ZoneInfo
 from django.db import transaction
@@ -73,6 +75,45 @@ def technician_rows(company, workers):
     return rows
 
 
+def linked_ticket_ids(rows, lift_ids):
+    """Yield every requested (ticket, lift) association, regardless of its position."""
+    selected = set(lift_ids)
+    if not selected:
+        return
+    matches = Q(elevator_id__in=selected) | Q(second_elevator_id__in=selected) | Q(extra_elevators__in=selected)
+    for ticket_id, first, second, extra in rows.filter(matches).order_by().values_list(
+            'pk', 'elevator_id', 'second_elevator_id', 'extra_elevators').iterator(chunk_size=1000):
+        for lift_id in selected.intersection((first, second, extra)):
+            yield ticket_id, lift_id
+
+
+def monthly_ticket_leaders(company, now):
+    """Minimum distinct tickets for today's lift portfolios, not past responsibility."""
+    zone = ZoneInfo(company.timezone)
+    local_today = now.astimezone(zone).date()
+    start = datetime.combine(local_today.replace(day=1), time.min, zone).astimezone(utc.utc)
+    eligible = Membership.objects.filter(
+        organization=company, role='MECHANIC', active=True, user__is_active=True,
+        technician__organization=company, technician__active=True, technician__role='MECHANIC',
+    ).values('technician_id')
+    portfolio = dict(Elevator.objects.filter(
+        organization=company, building__organization=company, active=True,
+        deleted_at__isnull=True, building__deleted_at__isnull=True,
+        assigned_technician_id__in=eligible,
+    ).values_list('pk', 'assigned_technician_id'))
+    if not portfolio:
+        return {}
+    counts = {worker: set() for worker in portfolio.values()}
+    rows = Ticket.objects.filter(organization=company, created_at__gte=start, created_at__lte=now).exclude(
+        status=Ticket.Status.CANCELED,
+    )
+    for ticket_id, lift_id in linked_ticket_ids(rows, portfolio):
+        counts[portfolio[lift_id]].add(ticket_id)
+    minimum = min(map(len, counts.values()))
+    badge = {'month': local_today.strftime('%Y-%m'), 'count': minimum}
+    return {worker: badge for worker, tickets in counts.items() if len(tickets) == minimum}
+
+
 @api_view(['GET'])
 @permission_classes([MemberAccess])
 def staff(request):
@@ -81,6 +122,7 @@ def staff(request):
     technicians = Technician.objects.filter(organization=company)
     cards = {row['id']: row for row in technician_rows(company, technicians)}
     people = []
+    leaders = monthly_ticket_leaders(company, timezone.now())
     members = Membership.objects.filter(organization=company).filter(
         Q(technician__isnull=True) | Q(technician__organization=company)
     ).values(
@@ -102,6 +144,8 @@ def staff(request):
             'id': None, 'full_name': name or member['user__username'], 'status': 'ACTIVE',
             'on_duty': False, 'leave_until': None, 'in_work': 0, 'lift_count': 0, 'addresses': [],
         }
+        row['monthly_ticket_leader'] = (leaders.get(member['technician_id'])
+                                        if account_active and member['role'] == 'MECHANIC' else None)
         row.update(member_id=member['id'], roles=roles, active=account_active, avatar_url=avatar_url(
             member['user_id'], company.pk, member['user__useravatar__revision'] if account_active else None,
         ))
@@ -148,13 +192,16 @@ def lifts(request,pk):
     pages = max(1,(count+24)//25)
     page = min(page,pages)
     selected = rows[(page-1)*25:page*25]
-    counts = dict(Ticket.objects.filter(organization=company,elevator__in=selected,status__in=OPEN).values('elevator_id').annotate(count=Count('pk')).values_list('elevator_id','count'))
+    counts = defaultdict(set)
+    for ticket_id, lift_id in linked_ticket_ids(Ticket.objects.filter(organization=company, status__in=OPEN),
+                                               (lift.pk for lift in selected)):
+        counts[lift_id].add(ticket_id)
     building_counts = {}
     for row in rows:
         building_counts[row.building_id] = building_counts.get(row.building_id,0)+1
     items = ElevatorSerializer(selected,many=True,context={'request':request}).data
     for item in items:
-        item['open_tickets'] = counts.get(item['id'],0)
+        item['open_tickets'] = len(counts[item['id']])
         item['building_lift_count'] = building_counts[item['building']]
     return Response({'employee':{'id':worker.pk,'full_name':worker.full_name,'active':worker.active},'total':total,
         'buildings':buildings,'matched':count,'page':page,'pages':pages,'items':items},headers={'Cache-Control':'private, no-store'})
