@@ -49,3 +49,31 @@ class PrebuiltTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'IMAGE_IDENTITY_MISMATCH'):
                 release_image.load(self.package, '0.13.64', self.commit, self.candidate)
             docker.assert_not_called()
+
+    def test_signed_id_selected_by_storage_not_by_loose_fallback(self):
+        manifest=self.package/'SERVER_IMAGE.json'
+        data=json.loads(manifest.read_text())
+        config='sha256:'+'c'*64
+        data['config_id']=config
+        manifest.write_text(json.dumps(data))
+        classic={'Driver':'overlay2','DriverStatus':[]}
+        containerd={'Driver':'overlayfs','DriverStatus':[['driver-type','io.containerd.snapshotter.v1']]}
+        unsupported={'Driver':'overlayfs','DriverStatus':[]}
+        record={'Id':config,'Os':'linux','Architecture':'amd64',
+                'Config':{'User':'10001:10001','Env':[f'BUILD_COMMIT={self.commit}']}}
+        with patch.object(release_image,'docker') as docker, patch.object(release_image,'inspect',return_value=record) as inspect:
+            docker.return_value.stdout=json.dumps(classic)
+            release_image.load(self.package,'0.13.64',self.commit,self.candidate)
+            inspect.assert_called_once_with(config)
+            docker.assert_any_call('image','tag',config,self.candidate)
+        with patch.object(release_image,'docker') as docker, patch.object(release_image,'inspect',return_value=record) as inspect:
+            docker.return_value.stdout=json.dumps(containerd)
+            with self.assertRaisesRegex(ValueError,'IMAGE_IDENTITY_MISMATCH'):
+                release_image.load(self.package,'0.13.64',self.commit,self.candidate)
+            inspect.assert_called_once_with(self.image_id)
+            self.assertEqual(docker.call_count,1)
+        with patch.object(release_image,'docker') as docker, patch.object(release_image,'inspect') as inspect:
+            docker.return_value.stdout=json.dumps(unsupported)
+            with self.assertRaisesRegex(ValueError,'UNSUPPORTED_DOCKER_STORAGE'):
+                release_image.load(self.package,'0.13.64',self.commit,self.candidate)
+            inspect.assert_not_called()
