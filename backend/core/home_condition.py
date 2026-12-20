@@ -90,3 +90,42 @@ def attention_tickets(request, pk):
     rows = recent(company, now, config['attention_days']).filter(Q(elevator=lift) | Q(second_elevator=lift) | Q(extra_elevators=lift)).distinct().select_related('elevator', 'second_elevator').prefetch_related('extra_elevators').order_by('-created_at','-pk')
     return Response({'lift':lift_data(lift), 'since':now-timedelta(days=config['attention_days']), 'preferences':config, 'tickets':TicketSerializer(rows,many=True,context={'request':request}).data},
         headers={'Cache-Control':'private, no-store'})
+
+
+@api_view(['GET'])
+@permission_classes([MemberAccess])
+def monthly_lift_tickets(request, pk):
+    from datetime import datetime, time, timezone as utc
+    from zoneinfo import ZoneInfo
+    from rest_framework.exceptions import ValidationError
+
+    company, now = org(request.user), timezone.now()
+    lift = get_object_or_404(current_lifts(company), pk=pk)
+    zone = ZoneInfo(company.timezone)
+    through = now.astimezone(zone).date()
+    since = through - timedelta(days=29)
+    start = datetime.combine(since, time.min, zone).astimezone(utc.utc)
+    rows = Ticket.objects.filter(
+        Q(elevator_id=lift.pk) | Q(second_elevator_id=lift.pk) | Q(extra_elevators=lift),
+        organization=company, created_at__gte=start, created_at__lte=now,
+    ).exclude(status=Ticket.Status.CANCELED).order_by('-created_at', '-pk').distinct()
+    total = rows.count()
+    if (before := request.query_params.get('before')) is not None:
+        if not before.isascii() or not before.isdecimal() or len(before) > 18:
+            raise ValidationError({'before': 'Некорректная страница.'})
+        cursor = get_object_or_404(rows.values('created_at', 'pk'), pk=int(before))
+        rows = rows.filter(Q(created_at__lt=cursor['created_at'])
+                           | Q(created_at=cursor['created_at'], pk__lt=cursor['pk']))
+    page = list(rows.values('pk', 'created_at', 'title', 'description', 'priority', 'status', 'repair')[:21])
+    has_more = len(page) > 20
+    tickets = []
+    for row in page[:20]:
+        tickets.append({
+            'id': row['pk'], 'created_at': row['created_at'], 'title': row['title'],
+            'description': row['description'][:600], 'priority': row['priority'], 'status': row['status'],
+            'resolution': row['repair'][:500] if row['status'] == Ticket.Status.DONE else '',
+        })
+    return Response({
+        'lift': lift_data(lift), 'since': since.isoformat(), 'through': through.isoformat(), 'total': total,
+        'tickets': tickets, 'next_before': tickets[-1]['id'] if has_more else None,
+    }, headers={'Cache-Control': 'private, no-store'})

@@ -82,7 +82,7 @@ def me(request):
         'commissioning_only':False, 'can_commissioning':has_commissioning, 'commissioning_sync_api':1,
         'private_chat_api': int(private_chat_enabled), 'presence_api':1,
         'notification_live_api':1, 'notification_counts_api':1, 'notification_push_read_api':1, 'lift_documents_api':1, 'commissioning_notification_tabs':1,
-        'chat_design_api':1, 'nameplates_api':1, 'home_condition_api':1, 'message_receipts_api':1, 'notification_content_api':1, 'ticket_delivery_api':1, 'duty_analytics_api':1, 'mechanics_api':1, 'warehouse_api':1, 'can_manage_part_requests':admin_user(request.user),
+        'chat_design_api':1, 'nameplates_api':1, 'home_condition_api':1, 'monthly_lift_tickets_api':1, 'message_receipts_api':1, 'notification_content_api':1, 'ticket_delivery_api':1, 'duty_analytics_api':1, 'mechanics_api':1, 'warehouse_api':1, 'can_manage_part_requests':admin_user(request.user),
         'can_manage_lift_documents': admin_user(request.user),
         'home_feed_api':1, 'ticket_history_api':1, 'can_configure_home':admin_user(request.user),
         'media_api':1,'offline_sync_api':1,'self_push_api':1, 'offline_grant':offline_grant(request.user),

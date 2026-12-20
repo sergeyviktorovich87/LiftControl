@@ -1,5 +1,6 @@
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone as utc
+from unittest.mock import patch
 from django.test import TestCase
 from django.utils import timezone
 from . import tests_message_receipts as fixture
@@ -127,3 +128,39 @@ class HomeConditionTests(TestCase):
         ticket=self.ticket(status='IN_PROGRESS')
         TicketEvent.objects.create(organization=self.org,ticket=ticket,action='type_changed',before='ENTRAPMENT',after='NORMAL',reason='Люди освобождены. Требуется дальнейший ремонт.')
         self.assertEqual(self.condition().data['repairs'][0]['ticket_id'],ticket.pk)
+
+
+    def test_monthly_contains_distinct_eligible_calls_and_uses_local_dates(self):
+        self.org.timezone = 'Asia/Yakutsk'
+        self.org.save(update_fields=['timezone'])
+        path = f'/api/home/attention/{self.lift.pk}/monthly/'
+        headers = {'HTTP_X_ORGANIZATION_ID': str(self.org.pk)}
+        now = datetime(2026, 12, 20, 15, 5, tzinfo=utc.utc)  # 21 Dec locally.
+        start = datetime(2026, 11, 21, 15, 0, tzinfo=utc.utc)  # 22 Nov locally.
+        with patch('core.home_condition.timezone.now', return_value=now):
+            self.assertEqual(self.client.get(path, **headers).data['total'], 0)
+            both = self.ticket(status='DONE', repair='Заменён датчик', contact_phone='+70000000000')
+            both.extra_elevators.add(self.lift)
+            another = Elevator.objects.create(organization=self.org, building=self.building, entrance='3')
+            second = self.ticket(lift=another, second_elevator=self.lift)
+            self.ticket(status='CANCELED')
+            before = self.ticket()
+            Ticket.objects.filter(pk=both.pk).update(created_at=start)
+            Ticket.objects.filter(pk=before.pk).update(created_at=start-timedelta(microseconds=1))
+            for _ in range(19):
+                self.ticket()
+            first = self.client.get(path, **headers)
+            self.assertEqual(first.status_code, 200)
+            self.assertEqual((first.data['since'], first.data['through'], first.data['total']), ('2026-11-22', '2026-12-21', 21))
+            self.assertEqual(len(first.data['tickets']), 20)
+            second_page = self.client.get(path, {'before': first.data['next_before']}, **headers)
+            self.assertEqual([row['id'] for row in second_page.data['tickets']], [both.pk])
+            self.assertEqual(second_page.data['tickets'][0]['resolution'], 'Заменён датчик')
+            self.assertNotIn('contact_phone', second_page.data['tickets'][0])
+            self.assertIn(second.pk, [row['id'] for row in first.data['tickets']])
+            self.assertEqual(first['Cache-Control'], 'private, no-store')
+        foreign = Building.objects.create(organization=self.other,name='Другой дом',address='Чужой адрес')
+        foreign_lift = Elevator.objects.create(organization=self.other,building=foreign)
+        self.assertEqual(self.client.get(f'/api/home/attention/{foreign_lift.pk}/monthly/', **headers).status_code, 404)
+        Membership.objects.filter(user=self.sender).update(role='ADJUSTER',can_commissioning=True)
+        self.assertEqual(self.client.get(path, **headers).status_code, 403)
