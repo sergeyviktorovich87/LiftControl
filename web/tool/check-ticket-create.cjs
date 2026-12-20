@@ -58,8 +58,10 @@ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42
    const house=page.getByRole('button',{name:/^Игнатьевское шоссе, 14/});
    await house.waitFor();
    if(await house.getAttribute('aria-expanded')==='false')await house.click();
-   await page.getByRole('button',{name:/АМ-123|AM-123/}).click();
-   await page.getByRole('button',{name:/^Обслуживание/}).click();
+   const liftTile=page.locator('button.object-lift-name').filter({hasText:/[AА][MМ]-123/});
+   await liftTile.click();
+   const liftCard=page.getByRole('dialog',{name:'Карточка лифта',exact:true});
+   await liftCard.getByRole('button',{name:/^Обслуживание/}).click();
    const service=page.getByRole('dialog',{name:'Обслуживание',exact:true});
    await service.getByRole('button',{name:/^План ТО/}).waitFor();
    assert.equal(await service.getByRole('button',{name:/^Журнал ТО/}).count(),0);
