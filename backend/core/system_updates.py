@@ -26,6 +26,7 @@ VERSION_RE = re.compile(r'(?:0|[1-9][0-9]{0,5})\.(?:0|[1-9][0-9]{0,5})\.(?:0|[1-
 CHALLENGE_RE = re.compile(r'[0-9a-f]{64}')
 STATES = frozenset(('idle','checking','available','current','installing','installed',
                     'deferred','migration_approval','blocked','failed','changed'))
+REQUEST_WINDOW = timedelta(minutes=10)
 ACTIVE = frozenset(('checking','installing'))
 
 
@@ -62,7 +63,7 @@ def read_status():
             time.time() <= challenge['expires'] <= time.time()+360 and
             isinstance(challenge.get('token'),str) and CHALLENGE_RE.fullmatch(challenge['token'])):
         token = challenge['token']
-    return {'migration_challenge':token, 'state':raw['state'], 'target':target, 'updated':updated,
+    return {'migration_challenge':token, 'migration_confirm_api':raw.get('migration_confirm_api') == 1, 'state':raw['state'], 'target':target, 'updated':updated,
             'request_id':request_id, 'auto_enabled':raw.get('auto_enabled') is True,
             'reachable':time.time()-updated < (3600 if raw['state'] in ACTIVE else 120)}
 
@@ -93,7 +94,7 @@ def read_worker_status():
 
 def recent_request(after=0):
     return AuditEvent.objects.filter(action=ACTION, pk__gt=after,
-        created_at__gte=timezone.now()-timedelta(minutes=10),
+        created_at__gte=timezone.now()-REQUEST_WINDOW,
         actor__is_active=True, actor__is_superuser=True).order_by('pk').first()
 
 
@@ -107,7 +108,18 @@ def system_update(request):
     current = read_status()
     if request.method == 'GET':
         pending = recent_request(current['request_id'] if current else 0)
-        return Response({'installed':VERSION, 'host':current, 'worker_status':read_worker_status(),
+        observed = request.query_params.get('request_id','')
+        request_state = None
+        if re.fullmatch(r'[1-9][0-9]{0,17}', observed):
+            row = AuditEvent.objects.filter(action=ACTION, pk=int(observed), actor=request.user).first()
+            if row:
+                if current and current['request_id'] >= row.pk:
+                    request_state = 'received'
+                elif current and current['reachable'] and current['state'] not in ACTIVE and row.created_at < timezone.now()-REQUEST_WINDOW:
+                    request_state = 'expired'
+                else:
+                    request_state = 'pending'
+        return Response({'request_state':request_state, 'installed':VERSION, 'host':current, 'worker_status':read_worker_status(),
                          'pending':pending.pk if pending else None})
     if not current or not current['reachable']:
         raise ValidationError('Служба обновления VPS недоступна.')
