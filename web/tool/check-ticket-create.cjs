@@ -51,6 +51,18 @@ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42
    assert.equal(await menu.getByRole('button',{name:/^(Склад|Запчасти|Документы|Документация)$/}).count(),0);
    assert.equal(paths.some(path=>/^(parts|documents)\//.test(path)),false);
    await page.getByRole('button',{name:'Закрыть боковое меню',exact:true}).click();
+   await page.goto(root+'/#reports');
+   await page.getByRole('heading',{name:'Отчёты',exact:true}).waitFor();
+   assert.equal(await page.getByText('Журнал отдельного лифта',{exact:false}).count(),0);
+   await page.goto(root+'/#objects');
+   const house=page.getByRole('button',{name:/Игнатьевское шоссе, 14/});
+   await house.waitFor();
+   if(await house.getAttribute('aria-expanded')==='false')await house.click();
+   await page.getByRole('button',{name:/АМ-123|AM-123/}).click();
+   await page.getByRole('button',{name:/^Обслуживание/}).click();
+   const service=page.getByRole('dialog',{name:'Обслуживание',exact:true});
+   await service.getByRole('button',{name:/^План ТО/}).waitFor();
+   assert.equal(await service.getByRole('button',{name:/^Журнал ТО/}).count(),0);
   }
   await page.goto((process.env.TICKET_ORIGIN||'http://127.0.0.1:5173')+'/#tickets');await page.getByRole('heading',{name:'Заявки',exact:true}).waitFor();await open();let form=page.locator('.ticket-create-form');
   assert.equal(await form.getByText('Где нужна помощь',{exact:true}).count(),0);assert.equal(await form.getByText('Заявка на дом',{exact:true}).count(),0);

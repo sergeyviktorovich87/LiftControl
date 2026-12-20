@@ -42,7 +42,7 @@ function MaintenancePlan({lift,rows,onEdit}){
 }
 export default function LiftCard({lift,data,user,onClose,onEdit,onInspectionDateChanged,initialTab,backLabel='Объекты'}){
  const mayDocs=canAccessDocumentation(user),mayWarehouse=canAccessWarehouse(user);
- const allowed=screen=>((!['documents','technical','legal'].includes(screen)||mayDocs)&&(screen!=='stock'||mayWarehouse));
+ const allowed=screen=>((!['documents','technical','legal','journal'].includes(screen)||mayDocs)&&(screen!=='stock'||mayWarehouse));
  const initial={ 'lift-files':'legal',documents:'technical'}[initialTab]||initialTab;
  const [screens,setScreens]=useState(['overview',...(initial&&initial!=='overview'&&allowed(initial)?[initial]:[])]),[error,setError]=useState('');
  const open=screen=>allowed(screen)&&setScreens(old=>[...old,screen]);
@@ -63,7 +63,7 @@ export default function LiftCard({lift,data,user,onClose,onEdit,onInspectionDate
    {lift.deleted_at&&<p className="notice">Лифт удалён из объектов. Сохранённая история доступна.</p>}
    <nav className="lift-menu" aria-label="Разделы карточки лифта">
     <MenuRow icon={ClipboardList} title="Заявки" description="Открытые и история" count={activeTickets.length} onClick={()=>open('tickets')}/>
-    <MenuRow icon={Wrench} title="Обслуживание" description="План и журнал ТО" onClick={()=>open('service')}/>
+    <MenuRow icon={Wrench} title="Обслуживание" description={mayDocs?"План и журнал ТО":"План ТО"} onClick={()=>open('service')}/>
     {mayDocs&&<MenuRow icon={FileText} title="Документы" description="Акты, паспорт и инструкции" onClick={()=>open('documents')}/>}
     <MenuRow icon={Camera} title="Фото и видео" description="Материалы по лифту" onClick={()=>open('media')}/>
     {mayWarehouse&&user.warehouse_api===1&&<MenuRow icon={Package} title="Установленные запчасти" description="Расходы по заявкам" onClick={()=>open('stock')}/>}
@@ -74,7 +74,7 @@ export default function LiftCard({lift,data,user,onClose,onEdit,onInspectionDate
   </>:<>{screen!=='inspections'&&<p className="lift-screen-context">{lift.address} · {entranceLabel(lift)}</p>}
    {screen==='stock'&&<WarehouseHistory user={user} elevator={lift.id}/>}
    {screen==='tickets'&&<>{!lift.deleted_at&&lift.active&&(PREVIEW||user.can_create_ticket)&&<button type="button" className="primary" onClick={()=>onEdit('tickets',{building:lift.building,elevator:lift.id})}><Plus size={18}/>Новая заявка</button>}{tickets.map(ticket=><LiftTicketRow key={ticket.id} ticket={ticket} zone={user.timezone} onOpen={onEdit}/>)}{!tickets.length&&<p className="empty">Заявок по этому лифту пока нет.</p>}</>}
-   {screen==='service'&&<div className="lift-menu"><MenuRow icon={CalendarDays} title="План ТО" description="Предстоящие работы" count={maintenance.filter(row=>!row.completed_at).length} onClick={()=>open('plan')}/><MenuRow icon={ClipboardList} title="Журнал ТО" description="Выполненные работы и печать PDF" onClick={()=>open('journal')}/></div>}
+   {screen==='service'&&<div className="lift-menu"><MenuRow icon={CalendarDays} title="План ТО" description="Предстоящие работы" count={maintenance.filter(row=>!row.completed_at).length} onClick={()=>open('plan')}/>{mayDocs&&<MenuRow icon={ClipboardList} title="Журнал ТО" description="Выполненные работы и печать PDF" onClick={()=>open('journal')}/>}</div>}
    {screen==='documents'&&<><div className="lift-menu"><MenuRow icon={CalendarDays} title="Освидетельствование" description="Дата и акты" onClick={()=>open('inspections')}/><MenuRow icon={BookOpen} title="Паспорт и инструкции" description="Схемы и документация по оборудованию" onClick={()=>open('technical')}/><MenuRow icon={Folder} title="Акты, договоры и приказы" description="Документы, прикреплённые к этому лифту" onClick={()=>open('legal')}/></div><p className="lift-doc-hint">Управление файлами — в разделе «Документы» бокового меню.</p></>}
    {screen==='plan'&&<MaintenancePlan lift={lift} rows={maintenance.filter(row=>!row.completed_at)} onEdit={onEdit}/>}
    {screen==='journal'&&<MaintenanceJournal lift={lift} onOpenSource={openJournalSource}/>}
