@@ -35,7 +35,7 @@ def target(item):
     if item.target_type=='commissioning_private_chat':return base+f'#commissioning-chat/private/{item.target_id}'
     if item.target_type=='commissioning':return base+f'#commissioning/project/{item.target_id}'
     if item.target_type=='part':return base+'#parts'
-    if item.target_type=='open_ticket_reminder':return base+'#tickets'
+    if item.target_type=='open_ticket_reminder':return base+'#tickets/open-mine'
     return base+'#notifications'
 
 def allowed(item,now):

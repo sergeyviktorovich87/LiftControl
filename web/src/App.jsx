@@ -69,7 +69,8 @@ const commissioningPages=['commissioning','commissioning-chat'];
 function UnreadBadge({count}){
  return count>0?<span className="unread-count" aria-label={count+' непрочитанных'}>{count>99?'99+':count}</span>:null;
 }
-const pageFromHash=()=>location.hash.startsWith('#chat/private')?'chat':location.hash.startsWith('#commissioning-chat/private')?'commissioning-chat':location.hash.startsWith('#technicians/')?'technicians':location.hash.startsWith('#vacations/')?'vacations':location.hash.startsWith('#duty/')?'duty':location.hash.startsWith('#commissioning/')?'commissioning':location.hash.startsWith('#settings/')?'settings':location.hash==='#maintenance'?'objects':location.hash.slice(1);
+const mineReminderRoute=()=>location.hash==='#tickets/open-mine';
+const pageFromHash=()=>mineReminderRoute()?'tickets':location.hash.startsWith('#chat/private')?'chat':location.hash.startsWith('#commissioning-chat/private')?'commissioning-chat':location.hash.startsWith('#technicians/')?'technicians':location.hash.startsWith('#vacations/')?'vacations':location.hash.startsWith('#duty/')?'duty':location.hash.startsWith('#commissioning/')?'commissioning':location.hash.startsWith('#settings/')?'settings':location.hash==='#maintenance'?'objects':location.hash.slice(1);
 const initialData={buildings:[],elevators:[],technicians:[],tickets:[],maintenance:[],documents:[],parts:[],tasks:[]};
 const inventoryLabel=lift=>lift.inventory_number_missing?'Нет':lift.inventory_number;
 function permittedModals(rows,denied){
@@ -90,6 +91,7 @@ const fmt=d=>d?new Date(d.length===10?d+'T12:00:00Z':d).toLocaleDateString('ru-R
 function Heading({kicker,title,description,children}){return <div className="page-heading"><div><span className="eyebrow">{kicker}</span><h1>{title}</h1><p>{description}</p></div><div className="actions">{children}</div></div>;}
 function MenuBackLayer({onClose}){useBackLayer(onClose);return null;}
 export default function App(){
+ const [reminderView,setReminderView]=useState(mineReminderRoute);
  const [user,setUser]=useState(null),[data,setData]=useState(initialData),[page,setPage]=useState(nav.some(n=>n[0]===pageFromHash())?pageFromHash():'home'),[menu,setMenu]=useState(false),[search,setSearch]=useState(''),[error,setError]=useState(''),[loading,setLoading]=useState(true),[modals,setModals]=useState([]),[notice,setNotice]=useState('');
  const [appearance,saveAppearance]=useAppearance(user);
  const swipeMenu=usePwaSwipeMenu();
@@ -183,7 +185,7 @@ export default function App(){
   if(touchIcon)touchIcon.href=user?.pwa_icon_url||'/pwa-icon-192.png';
   let apple=document.querySelector('meta[name="apple-mobile-web-app-title"]');if(!apple){apple=document.createElement('meta');apple.name='apple-mobile-web-app-title';document.head.append(apple);}apple.content=user?.organization||'Рабочая панель';
  },[user?.organization,user?.organization_id,user?.pwa_icon_url]);
- useEffect(()=>{const handler=()=>{if(backNavigation.hasLayers()){if(backNavigation.isRestoring()||backNavigation.currentUrl()===location.href)return;backNavigation.clear();}const next=pageFromHash();if(nav.some(n=>n[0]===next)&&(!commissioningPages.includes(next)||user?.can_commissioning)&&(next!=='lift-documents'||user?.can_manage_lift_documents)&&(!user?.commissioning_only||[...commissioningPages,'notifications','settings','vacations'].includes(next))){setPage(next);setSearch('');setMenu(false);setModal(null);}};window.addEventListener('hashchange',handler);return()=>window.removeEventListener('hashchange',handler);},[user?.commissioning_only,user?.can_commissioning,user?.can_manage_lift_documents]);
+ useEffect(()=>{const handler=()=>{if(backNavigation.hasLayers()){if(backNavigation.isRestoring()||backNavigation.currentUrl()===location.href)return;backNavigation.clear();}const next=pageFromHash();if(nav.some(n=>n[0]===next)&&(!commissioningPages.includes(next)||user?.can_commissioning)&&(next!=='lift-documents'||user?.can_manage_lift_documents)&&(!user?.commissioning_only||[...commissioningPages,'notifications','settings','vacations'].includes(next))){setReminderView(mineReminderRoute());setPage(next);setSearch('');setMenu(false);setModal(null);}};window.addEventListener('hashchange',handler);return()=>window.removeEventListener('hashchange',handler);},[user?.commissioning_only,user?.can_commissioning,user?.can_manage_lift_documents]);
  useEffect(()=>{if(!menu)return;record('navigation','sidebar','opened');const prev=document.activeElement;sidebar.current?.querySelector('.active')?.focus();const unlock=lockBodyScroll();return()=>{unlock();prev?.focus();};},[menu]);
  useEffect(()=>{
   if(!user?.id||modal)return;
@@ -321,7 +323,7 @@ export default function App(){
     history.pushState({lcPage:true},'','#'+target);
     if(target!==p||leavingPrivate)window.dispatchEvent(new HashChangeEvent('hashchange'));
   }
-  setPage(p);setMenu(false);setSearch('');setModal(null);window.scrollTo({top:0});};
+  setReminderView(target==='tickets/open-mine');setPage(p);setMenu(false);setSearch('');setModal(null);window.scrollTo({top:0});};
  const landing=user?.commissioning_only?'commissioning':'home';
  const goHome=()=>{
   if(backNavigation.hasLayers()){backNavigation.back();return;}
@@ -418,7 +420,7 @@ export default function App(){
  {page==='objects'&&<Objects key={user.organization_id} {...{data,user,search,setSearch}} onEdit={open} onLift={lift=>open('lift',lift)} onTickets={scope=>open('object-tickets',scope)}/>}
  {page==='vacations'&&user.vacation_api&&<Vacations key={user.organization_id} user={user}/>}
  {page==='duty'&&<Duty key={user.organization_id} data={data} user={user} onChanged={load}/>}
- {page==='tickets'&&<TicketsList key={countScope+':'+user.role} {...{data,user,search,setSearch}} canCreate={PREVIEW||user.can_create_ticket} onCreate={()=>open('tickets')} onOpen={item=>open('tickets',item)}/>}
+ {page==='tickets'&&<TicketsList key={countScope+':'+user.role+':'+reminderView} initialOpenMine={reminderView&&user.role==='MECHANIC'} {...{data,user,search,setSearch}} canCreate={PREVIEW||user.can_create_ticket} onCreate={()=>open('tickets')} onOpen={item=>open('tickets',item)}/>}
  {page==='parts'&&(user.warehouse_api
    ? <Warehouse key={countScope} user={user} data={data} onRequestsChanged={load}
       initialCode={warehouseTarget?.scope===countScope?warehouseTarget.code:null} onInitialOpen={clearWarehouseTarget}
@@ -432,7 +434,7 @@ export default function App(){
  {page==='commissioning-chat'&&user.can_commissioning&&<ChatWorkspace key={'commissioning-'+countScope} user={user} commissioning openPrivate={id=>go('commissioning-chat',id===false?'commissioning-chat':'commissioning-chat/private'+(id?'/'+id:''))} onHome={goHome} onOpenMenu={swipeMenu?undefined:()=>setMenu(true)} menuButton={menuButton} drafts={chatDrafts.current} outbox={commissioningOutbox} onRead={countsChanged} onBack={pageBack} initialMessage={notificationTarget?.type==='commissioning_chat'?notificationTarget.id:null} onMessageOpened={()=>setNotificationTarget(null)}/>}
   {page==='notifications'&&<Notifications key={user.organization_id} user={user} onRead={countsChanged} onOpen={async(type,id)=>{
    if(type==='open_ticket_reminder'){
-     go('tickets');
+     go('tickets','tickets/open-mine');
    }else if(type==='ticket'||type==='ticket_delivery'){
      go('tickets');setModal({type:'tickets',item:data.tickets.find(t=>t.id===id)||{id}});
    }else if(type==='inspection'){
