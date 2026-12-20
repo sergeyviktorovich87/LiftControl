@@ -347,13 +347,261 @@ def exercise_owner_migration_ui(browser, base, company, owner_cookie, staff_cook
     path=f'{base}/?organization={company}#settings/application'
     with browser_context(browser,base,staff_cookie,service_workers='block') as context:
         page=context.new_page()
-        page.route('**/api/updates/system/',state)
+        page.route(re.compile(r'/api/updates/system/(?:\?.*)?
         page.goto(path)
         expect(page.get_by_text('Обновлением всей системы управляет владелец сервера.',exact=True)).to_be_visible()
         expect(page.get_by_role('button',name='Подтвердить изменение базы',exact=True)).to_have_count(0)
     with browser_context(browser,base,owner_cookie,service_workers='block') as context:
         page=context.new_page()
         page.route('**/api/updates/system/',state)
+        page.goto(path)
+        button=page.get_by_role('button',name='Подтвердить изменение базы',exact=True)
+        expect(page.get_by_text('Изменение базы: требуется подтверждение через терминал',exact=True)).to_be_visible()
+        expect(button).to_have_count(0)
+        mode['challenge']=token
+        page.reload()
+        expect(button).to_be_enabled()
+        prompts=[]
+        def cancel(dialog):
+            prompts.append(dialog.message)
+            dialog.dismiss()
+        page.once('dialog',cancel)
+        button.click()
+        assert len(prompts)==1 and target in prompts[0] and 'базы' in prompts[0]
+        assert not calls
+        page.once('dialog',lambda dialog:dialog.accept())
+        with page.expect_event('requestfailed',lambda req:req.method=='POST' and req.url.endswith('/api/updates/system/')):
+            button.click()
+        alert=page.locator('.update-layout [role=alert]')
+        expect(alert).to_be_visible()
+        with page.expect_response(lambda res:res.request.method=='GET' and '/api/updates/system/' in res.url,timeout=8000):
+            pass  # the real five-second successful status poll must not clear POST error
+        expect(alert).to_be_visible()
+        expect(button).to_be_enabled()
+        assert calls==[{'action':'confirm_migration','target':target,'challenge':token}]
+        mode['post']='confirmed'
+        page.once('dialog',lambda dialog:dialog.accept())
+        with page.expect_response(lambda res:res.request.method=='POST' and res.url.endswith('/api/updates/system/')) as posted:
+            button.click()
+        assert posted.value.status==202
+        expect(page.get_by_role('button',name='Проверить обновления',exact=True)).to_be_disabled()
+        expect(button).to_have_count(0)
+        assert calls==[{'action':'confirm_migration','target':target,'challenge':token}]*2
+        mode.update(state='migration_approval',challenge=token,post='queued',request_id=1,observed='pending')
+        page.reload()
+        expect(button).to_be_enabled()
+        page.once('dialog',lambda dialog:dialog.accept())
+        button.click()
+        check=page.get_by_role('button',name='Проверить обновления',exact=True)
+        expect(check).to_be_disabled()
+        expect(page.get_by_text('Запрос отправлен',exact=True)).to_be_visible()
+        mode.update(state='deferred',challenge='',observed='expired')
+        expect(page.get_by_text('Служба не приняла запрос в срок. Проверьте обновления заново.',exact=True)).to_be_visible(timeout=9000)
+        expect(check).to_be_enabled()
+        assert len(calls)==3  # timed-out request did not retry automatically
+    print('Owner migration settings PWA: legacy fallback, owner only, cancel, network error and in-progress')
+
+
+def main():
+    with tempfile.TemporaryDirectory(prefix='lc-private-chat-browser-') as name:
+        temp = Path(name)
+        os.environ.update({'DJANGO_DEBUG':'True','DB_ENGINE':'sqlite','DJANGO_SQLITE_PATH':str(temp/'test.sqlite3'),
+                           'DJANGO_MEDIA_ROOT':str(temp/'media'),'DJANGO_SETTINGS_MODULE':'liftcontrol.settings'})
+        import django
+        django.setup()
+        from django.contrib.auth import get_user_model
+        from django.core.management import call_command
+        from django.test import Client
+        from core.models import Membership, Organization
+
+        call_command('migrate',verbosity=0)
+        company = Organization.objects.create(name='ООО с очень длинным названием для проверки интерфейса')
+        cookies = []
+        for i,name in enumerate(('Первый сотрудник','Тестовый диспетчер с очень длинным именем','Приглашённый наладчик')):
+            user = get_user_model().objects.create_user(f'private-browser-{i}',first_name=name)
+            Membership.objects.create(user=user,organization=company,role='ADJUSTER' if i==2 else 'DISPATCHER',can_commissioning=True)
+            client = Client()
+            client.force_login(user)
+            cookies.append(client.cookies['sessionid'].value)
+        owner = get_user_model().objects.create_superuser('synthetic-update-owner', password='synthetic-only')
+        Membership.objects.create(user=owner,organization=company,role='ADMIN')
+        owner_client=Client();owner_client.force_login(owner)
+        owner_cookie=owner_client.cookies['sessionid'].value
+        with socket.socket() as available:
+            available.bind(('127.0.0.1',0))
+            port=available.getsockname()[1]
+        address = f'127.0.0.1:{port}'
+        base = f'http://{address}'
+        with (temp/'server.log').open('w+') as log:
+            server = subprocess.Popen([sys.executable,'manage.py','runserver',address,'--noreload'],
+                                      cwd=ROOT/'backend',env=os.environ,stdout=log,stderr=subprocess.STDOUT)
+            try:
+                for _ in range(60):
+                    try:
+                        with urlopen(f'{base}/login/',timeout=0.25):
+                            break
+                    except OSError:
+                        if server.poll() is not None:
+                            raise RuntimeError('Django server stopped')
+                        time.sleep(0.25)
+                else:
+                    raise RuntimeError('Django startup timed out')
+                with sync_playwright() as playwright:
+                    browser = playwright.chromium.launch(executable_path=os.getenv('LIFTCONTROL_CHROMIUM_PATH'))
+                    try:
+                        exercise(browser,base,company.pk,cookies)
+                        exercise_catch_up(browser,base,company.pk,cookies)
+                        exercise_home_navigation(browser,base,company.pk,cookies)
+                        exercise_presence(browser,base,company.pk,cookies)
+                        exercise_owner_migration_ui(browser,base,company.pk,owner_cookie,cookies[0])
+                    finally:
+                        browser.close()
+                    browser = playwright.webkit.launch()
+                    try:
+                        exercise_home_navigation(browser,base,company.pk,cookies)
+                        exercise_presence(browser,base,company.pk,cookies)
+                        exercise_owner_migration_ui(browser,base,company.pk,owner_cookie,cookies[0])
+                    finally:
+                        browser.close()
+            except Exception:
+                log.seek(0)
+                print(log.read()[-5000:])
+                raise
+            finally:
+                server.terminate()
+                server.wait(timeout=10)
+
+
+if __name__ == '__main__':
+    main()
+),state)
+        page.goto(path)
+        expect(page.get_by_text('Обновлением всей системы управляет владелец сервера.',exact=True)).to_be_visible()
+        expect(page.get_by_role('button',name='Подтвердить изменение базы',exact=True)).to_have_count(0)
+    with browser_context(browser,base,owner_cookie,service_workers='block') as context:
+        page=context.new_page()
+        page.route(re.compile(r'/api/updates/system/(?:\?.*)?
+        page.goto(path)
+        button=page.get_by_role('button',name='Подтвердить изменение базы',exact=True)
+        expect(page.get_by_text('Изменение базы: требуется подтверждение через терминал',exact=True)).to_be_visible()
+        expect(button).to_have_count(0)
+        mode['challenge']=token
+        page.reload()
+        expect(button).to_be_enabled()
+        prompts=[]
+        def cancel(dialog):
+            prompts.append(dialog.message)
+            dialog.dismiss()
+        page.once('dialog',cancel)
+        button.click()
+        assert len(prompts)==1 and target in prompts[0] and 'базы' in prompts[0]
+        assert not calls
+        page.once('dialog',lambda dialog:dialog.accept())
+        with page.expect_event('requestfailed',lambda req:req.method=='POST' and req.url.endswith('/api/updates/system/')):
+            button.click()
+        alert=page.locator('.update-layout [role=alert]')
+        expect(alert).to_be_visible()
+        with page.expect_response(lambda res:res.request.method=='GET' and '/api/updates/system/' in res.url,timeout=8000):
+            pass  # the real five-second successful status poll must not clear POST error
+        expect(alert).to_be_visible()
+        expect(button).to_be_enabled()
+        assert calls==[{'action':'confirm_migration','target':target,'challenge':token}]
+        mode['post']='confirmed'
+        page.once('dialog',lambda dialog:dialog.accept())
+        with page.expect_response(lambda res:res.request.method=='POST' and res.url.endswith('/api/updates/system/')) as posted:
+            button.click()
+        assert posted.value.status==202
+        expect(page.get_by_role('button',name='Проверить обновления',exact=True)).to_be_disabled()
+        expect(button).to_have_count(0)
+        assert calls==[{'action':'confirm_migration','target':target,'challenge':token}]*2
+        mode.update(state='migration_approval',challenge=token,post='queued',request_id=1,observed='pending')
+        page.reload()
+        expect(button).to_be_enabled()
+        page.once('dialog',lambda dialog:dialog.accept())
+        button.click()
+        check=page.get_by_role('button',name='Проверить обновления',exact=True)
+        expect(check).to_be_disabled()
+        expect(page.get_by_text('Запрос отправлен',exact=True)).to_be_visible()
+        mode.update(state='deferred',challenge='',observed='expired')
+        expect(page.get_by_text('Служба не приняла запрос в срок. Проверьте обновления заново.',exact=True)).to_be_visible(timeout=9000)
+        expect(check).to_be_enabled()
+        assert len(calls)==3  # timed-out request did not retry automatically
+    print('Owner migration settings PWA: legacy fallback, owner only, cancel, network error and in-progress')
+
+
+def main():
+    with tempfile.TemporaryDirectory(prefix='lc-private-chat-browser-') as name:
+        temp = Path(name)
+        os.environ.update({'DJANGO_DEBUG':'True','DB_ENGINE':'sqlite','DJANGO_SQLITE_PATH':str(temp/'test.sqlite3'),
+                           'DJANGO_MEDIA_ROOT':str(temp/'media'),'DJANGO_SETTINGS_MODULE':'liftcontrol.settings'})
+        import django
+        django.setup()
+        from django.contrib.auth import get_user_model
+        from django.core.management import call_command
+        from django.test import Client
+        from core.models import Membership, Organization
+
+        call_command('migrate',verbosity=0)
+        company = Organization.objects.create(name='ООО с очень длинным названием для проверки интерфейса')
+        cookies = []
+        for i,name in enumerate(('Первый сотрудник','Тестовый диспетчер с очень длинным именем','Приглашённый наладчик')):
+            user = get_user_model().objects.create_user(f'private-browser-{i}',first_name=name)
+            Membership.objects.create(user=user,organization=company,role='ADJUSTER' if i==2 else 'DISPATCHER',can_commissioning=True)
+            client = Client()
+            client.force_login(user)
+            cookies.append(client.cookies['sessionid'].value)
+        owner = get_user_model().objects.create_superuser('synthetic-update-owner', password='synthetic-only')
+        Membership.objects.create(user=owner,organization=company,role='ADMIN')
+        owner_client=Client();owner_client.force_login(owner)
+        owner_cookie=owner_client.cookies['sessionid'].value
+        with socket.socket() as available:
+            available.bind(('127.0.0.1',0))
+            port=available.getsockname()[1]
+        address = f'127.0.0.1:{port}'
+        base = f'http://{address}'
+        with (temp/'server.log').open('w+') as log:
+            server = subprocess.Popen([sys.executable,'manage.py','runserver',address,'--noreload'],
+                                      cwd=ROOT/'backend',env=os.environ,stdout=log,stderr=subprocess.STDOUT)
+            try:
+                for _ in range(60):
+                    try:
+                        with urlopen(f'{base}/login/',timeout=0.25):
+                            break
+                    except OSError:
+                        if server.poll() is not None:
+                            raise RuntimeError('Django server stopped')
+                        time.sleep(0.25)
+                else:
+                    raise RuntimeError('Django startup timed out')
+                with sync_playwright() as playwright:
+                    browser = playwright.chromium.launch(executable_path=os.getenv('LIFTCONTROL_CHROMIUM_PATH'))
+                    try:
+                        exercise(browser,base,company.pk,cookies)
+                        exercise_catch_up(browser,base,company.pk,cookies)
+                        exercise_home_navigation(browser,base,company.pk,cookies)
+                        exercise_presence(browser,base,company.pk,cookies)
+                        exercise_owner_migration_ui(browser,base,company.pk,owner_cookie,cookies[0])
+                    finally:
+                        browser.close()
+                    browser = playwright.webkit.launch()
+                    try:
+                        exercise_home_navigation(browser,base,company.pk,cookies)
+                        exercise_presence(browser,base,company.pk,cookies)
+                        exercise_owner_migration_ui(browser,base,company.pk,owner_cookie,cookies[0])
+                    finally:
+                        browser.close()
+            except Exception:
+                log.seek(0)
+                print(log.read()[-5000:])
+                raise
+            finally:
+                server.terminate()
+                server.wait(timeout=10)
+
+
+if __name__ == '__main__':
+    main()
+),state)
         page.goto(path)
         button=page.get_by_role('button',name='Подтвердить изменение базы',exact=True)
         expect(page.get_by_text('Изменение базы: требуется подтверждение через терминал',exact=True)).to_be_visible()
