@@ -1,0 +1,53 @@
+name: Diagnose official image identity across Docker backends
+on:
+  push:
+    branches: ['verify/prebuilt-docker-identity-121']
+permissions:
+  contents: read
+jobs:
+  identity:
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [stock, deployment-parity]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Match deployment Docker and image identity
+        if: matrix.backend == 'deployment-parity'
+        uses: docker/setup-docker-action@3f1ab1ab0e29231562e4db4ca600c1a49653bac6
+        with:
+          version: v29.9.3
+          set-host: true
+          daemon-config: |
+            {"features":{"containerd-snapshotter":true}}
+      - name: Verify official release and compare stored identity
+        run: |
+          set -euo pipefail
+          docker version --format '{{json .Server}}'
+          docker info --format 'driver={{.Driver}} driver_status={{json .DriverStatus}}'
+          cd "$(mktemp -d)"
+          repo=sergeyviktorovich87/LiftControl
+          tag=v0.13.121
+          commit=1bf93f35f8045d25522ee71ff33f6287b3fda60c
+          archive="LiftControl-$tag-update.zip"
+          image="LiftControl-$tag-server-image.tar.gz"
+          for name in "$archive" "$archive.sha256" "$archive.intoto.jsonl" "$image"; do
+            curl --disable -fSLsS --proto '=https' --proto-redir '=https' --max-time 180 --retry 2 -o "$name" "https://github.com/$repo/releases/download/$tag/$name"
+          done
+          sha256sum -c "$archive.sha256"
+          gh attestation verify "$archive" --bundle "$archive.intoto.jsonl" --repo "$repo" --signer-workflow "$repo/.github/workflows/offline-patch.yml" --source-ref refs/heads/main --source-digest "$commit" --deny-self-hosted-runners
+          unzip -p "$archive" "LiftControl-$tag-update/SERVER_IMAGE.json" > expected.json
+          printf '%s  %s\n' "$(jq -er .sha256 expected.json)" "$image" | sha256sum -c
+          test "$(stat -c %s "$image")" = "$(jq -er .bytes expected.json)"
+          jq '{image_id}' expected.json
+          tar -xOzf "$image" manifest.json | jq 'map({Config,RepoTags})'
+          (tar -xOzf "$image" index.json | jq '{oci_manifests:[.manifests[].digest]}') || true
+          docker image load --input "$image"
+          ref="liftcontrol-api:prebuilt-$commit"
+          expected="$(jq -er .image_id expected.json)"
+          docker image inspect "$ref" | jq '.[0]|{Id,Os,Architecture,User:.Config.User,BuildCommit:(.Config.Env|map(select(startswith("BUILD_COMMIT="))))}'
+          if docker image inspect "$expected" --format '{{.Id}}'; then echo expected_id_resolves=yes; else echo expected_id_resolves=no; fi
+          test "$(docker image inspect "$ref" --format '{{.Os}}/{{.Architecture}}/{{.Config.User}}')" = 'linux/amd64/10001:10001'
+          docker image inspect "$ref" | jq -e --arg c "BUILD_COMMIT=$commit" '.[0].Config.Env|index($c)!=null'
+          test "$(docker image inspect "$ref" --format '{{.Id}}')" = "$expected"
