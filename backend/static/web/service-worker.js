@@ -12,7 +12,7 @@ function safeURL(raw){
  if(typeof raw!=='string'||!raw.startsWith('/?organization='))return false;
  try{const u=new URL(raw,self.location.origin);
   if(/^#(?:chat|commissioning-chat)\/private\/[1-9][0-9]*$/.test(u.hash))return u.origin===self.location.origin&&u.pathname==='/'&&[...u.searchParams].length===1&&/^[1-9][0-9]*$/.test(u.searchParams.get('organization')||'');
-  return u.origin===self.location.origin&&/^[1-9][0-9]*$/.test(u.searchParams.get('organization')||'')&&[...u.searchParams].every(([key,value])=>['organization','ticket','task'].includes(key)&&/^[1-9][0-9]*$/.test(value))&&/^#(?:tickets|tasks|notifications|parts|chat|commissioning-chat|commissioning\/project\/[1-9][0-9]*|vacations\/request\/[1-9][0-9]*|duty)$/.test(u.hash);}catch{return false;}
+  return u.origin===self.location.origin&&/^[1-9][0-9]*$/.test(u.searchParams.get('organization')||'')&&[...u.searchParams].every(([key,value])=>['organization','ticket','task'].includes(key)&&/^[1-9][0-9]*$/.test(value))&&/^#(?:tickets(?:\/open-mine)?|tasks|notifications|parts|chat|commissioning-chat|commissioning\/project\/[1-9][0-9]*|vacations\/request\/[1-9][0-9]*|duty)$/.test(u.hash);}catch{return false;}
 }
 function cursor(key,value){return new Promise(resolve=>{
  const fallback=()=>{if(value!==undefined)memoryCursors.set(key,Math.max(memoryCursors.get(key)||0,value));resolve(memoryCursors.get(key)||0);};
@@ -33,7 +33,7 @@ async function foreground(company){
 function compact(text){return String(text||'').replace(/\s+/g,' ').trim();}
 function notificationActions(url,commands){
  const route=new URL(url,self.location.origin);
- const labels={'#chat':'Открыть чат','#commissioning-chat':'Открыть чат','#tickets':'Открыть заявку','#tasks':'К заданию','#duty':'К графику','#parts':'К запчастям'};
+ const labels={'#chat':'Открыть чат','#commissioning-chat':'Открыть чат','#tickets':'Открыть заявку','#tickets/open-mine':'Открыть мои заявки','#tasks':'К заданию','#duty':'К графику','#parts':'К запчастям'};
  const actions=commands.map(command=>({action:command.name,title:command.label}));
  if(actions.length<2)actions.push({action:'open',title:/^#(?:chat|commissioning-chat)\/private\//.test(route.hash)?'Открыть чат':labels[route.hash]||'Открыть'});
  return actions;

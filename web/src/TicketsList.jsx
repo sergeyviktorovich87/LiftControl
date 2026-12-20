@@ -39,8 +39,8 @@ function localHistory(data,user,{search,state,assignee,priority,mine,page}){
  return {count,page,page_size:PAGE_SIZE,results:results.slice((page-1)*PAGE_SIZE,page*PAGE_SIZE)};
 }
 
-export default function TicketsList({data,user,search,setSearch,canCreate,onCreate,onOpen}){
- const [state,setState]=useState('all'),[filters,setFilters]=useState(false),[assignee,setAssignee]=useState(''),[priority,setPriority]=useState(''),[mine,setMine]=useState(false);
+export default function TicketsList({data,user,search,setSearch,canCreate,onCreate,onOpen,initialOpenMine=false}){
+ const [state,setState]=useState(initialOpenMine?'open':'all'),[filters,setFilters]=useState(false),[assignee,setAssignee]=useState(''),[priority,setPriority]=useState(''),[mine,setMine]=useState(initialOpenMine);
  const [page,setPage]=useState(1),[remote,setRemote]=useState(null),[error,setError]=useState(null);
  const sequence=useRef(0);
  const server=!!user.ticket_history_api;
