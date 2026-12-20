@@ -1,3 +1,4 @@
+import {canAccessWarehouse} from './workspaceAccess.mjs';
 import {ticketDeliveryLabel} from './ticketDeliveryLabel.mjs';
 import {shareSnapshot} from './refreshSnapshots.mjs';
 import {backNavigation} from './useBackLayer';
@@ -148,7 +149,7 @@ function TicketDetail({item,data,user,onClose,onSaved,onOpenLift,onDiscuss}){
      {(ticket.contact_name||ticket.contact_phone)&&<details className="ticket-contact"><summary>Контакт заявителя</summary><p>{ticket.contact_name} {ticket.contact_phone}</p></details>}
     </section>
     {ticket.repair&&<section className="ticket-detail-section ticket-result"><h2><CheckCircle2 size={19}/>Выполненные работы</h2><p className="ticket-description">{ticket.repair}</p><small>{history.events.find(e=>e.action==='completed')?.actor&&'Выполнил: '+history.events.find(e=>e.action==='completed').actor+' · '}{date(ticket.completed_at)}</small></section>}
-    {user.warehouse_api===1&&<TicketStock key={ticket.id} {...{user,ticket}}/>}
+    {canAccessWarehouse(user)&&user.warehouse_api===1&&<TicketStock key={ticket.id} {...{user,ticket}}/>}
     {ticket.stopped_at&&<section className="ticket-detail-section ticket-stopped"><h2>{ticket.status==='DONE'?'Остановка в истории':'Лифт остановлен'}</h2><p className="ticket-description">{ticket.stop_reason}</p><small>{date(ticket.stopped_at)}</small></section>}
     {ticket.status==='LONG_REPAIR'&&<section className="ticket-detail-section"><h2>Длительный ремонт</h2><p className="ticket-description">{ticket.long_repair_reason}</p>{ticket.expected_repair_date&&<small>Ожидаемая дата: {ticket.expected_repair_date.split('-').reverse().join('.')}</small>}</section>}
     {ticket.cancellation_reason&&<section className="ticket-detail-section"><h2>Причина отмены</h2><p className="ticket-description">{ticket.cancellation_reason}</p></section>}
