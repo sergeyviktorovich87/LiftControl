@@ -10,15 +10,16 @@ export default function UpdateControls({user}){
  const host=value?.host;
  const running=busy||!!value?.pending||!!sent||['checking','installing'].includes(host?.state);
  const ready=host?.reachable&&!running;
- const send=async(action,target='')=>{
+ const send=async(action,target='',challenge='')=>{
+  if(action==='confirm_migration'&&!window.confirm('Обновить до версии '+target+' и применить изменения базы данных? Сохраните рабочие данные. Отмена не запустит установку.'))return;
   if(action==='install'&&!window.confirm('Установить версию '+target+'? Панель ненадолго будет недоступна. Сохраните рабочие данные.'))return;
   setBusy(true);setError('');
-  try{const response=await api('updates/system/',{method:'POST',body:{action,target}});setSent(response.request_id);await refresh();}
+  try{const response=await api('updates/system/',{method:'POST',body:{action,target,...(challenge?{challenge}:{})}});setSent(response.request_id);await refresh();}
   catch(e){setError(e.message);}finally{setBusy(false);}
  };
  const installed=value?.installed||legacy?.installed?.panel||'—';
  const status=!host?.reachable?'Служба VPS недоступна или ещё не настроена.'
-  :sent||value?.pending?'Запрос отправлен':labels[host.state];
+  :sent||value?.pending?'Запрос отправлен':host.migration_challenge?'Изменение базы: подтвердите установку проверенного релиза.':labels[host.state];
  return <section className="update-layout" aria-label="Обновление системы">
   <h2>Обновление системы</h2>
   <div className="update-panel">
@@ -33,6 +34,7 @@ export default function UpdateControls({user}){
     <p className="update-state" role="status">{status}</p>
     <div className="update-buttons">
      <button className="primary" type="button" disabled={!ready||host?.state!=='available'} onClick={()=>send('install',host.target)}>Установить обновление</button>
+     {host?.state==='migration_approval'&&host.migration_challenge&&<button className="primary" type="button" disabled={!ready} onClick={()=>send('confirm_migration',host.target,host.migration_challenge)}>Подтвердить изменение базы</button>}
      <button type="button" disabled={!ready} onClick={()=>send('check')}>Проверить обновления</button>
     </div>
    </> : <small>Обновлением всей системы управляет владелец сервера.</small>}

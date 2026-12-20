@@ -170,7 +170,22 @@ def installed_migrations():
                           capture_output=True).stdout)
 
 
-def update(allow_migrations=False, retry=False, check_only=False, expected_target=None):
+def applied_migrations():
+    # Match the actual applied migration inventory, not just files in the image.
+    script = ("import json; from django.db import connection; "
+              "from django.db.migrations.recorder import MigrationRecorder; "
+              "print(json.dumps(sorted(MigrationRecorder(connection).applied_migrations())))")
+    result = run(['docker', 'exec', api_container(), 'python', 'manage.py', 'shell',
+                  '--verbosity', '0', '-c', script], capture_output=True, timeout=20)
+    rows = json.loads(result.stdout)
+    if not isinstance(rows,list) or any(not isinstance(row,list) or len(row)!=2 or
+                                        not all(isinstance(value,str) for value in row) for row in rows):
+        raise ValueError('INVALID_APPLIED_MIGRATION_SNAPSHOT')
+    return hashlib.sha256(json.dumps(sorted(rows),separators=(',',':')).encode()).hexdigest()
+
+
+def update(allow_migrations=False, retry=False, check_only=False, expected_target=None,
+           migration_challenge=None, required_candidate=None):
     installed = health()
     print('INSTALLED', installed, flush=True)
     with tempfile.TemporaryDirectory(prefix='download-', dir=STATE) as temp:
@@ -212,7 +227,16 @@ def update(allow_migrations=False, retry=False, check_only=False, expected_targe
         candidate = migration_map(package / 'payload/core/migrations')
         if not candidate:
             raise ValueError('MIGRATIONS_MISSING')
-        if not allow_migrations and candidate != installed_migrations():
+        installed_map = installed_migrations() if required_candidate is not None or not allow_migrations else None
+        identity = {'target':target, 'commit':commit, 'digest':digest, 'installed':installed,
+                    'installed_migrations':hashlib.sha256(json.dumps(installed_map,sort_keys=True).encode()).hexdigest()}
+        if required_candidate is not None or (migration_challenge is not None and candidate != installed_map):
+            identity['applied_migrations'] = applied_migrations()
+        if required_candidate is not None and (identity != required_candidate or candidate == installed_map):
+            return ('changed', target)
+        if not allow_migrations and required_candidate is None and candidate != installed_map:
+            if migration_challenge is not None:
+                migration_challenge(identity)
             print('REQUIRES_MANUAL_MIGRATION_APPROVAL', target,
                   'run updater --allow-migrations after reviewing release', flush=True)
             return ('migration_approval', target)
@@ -220,6 +244,8 @@ def update(allow_migrations=False, retry=False, check_only=False, expected_targe
         # automatically restore a database snapshot over newly written data.
         if health() != installed:
             raise ValueError('VERSION_CHANGED_BEFORE_INSTALL')
+        if required_candidate is not None and applied_migrations() != identity['applied_migrations']:
+            return ('changed', target)
         env = dict(os.environ, LIFTCONTROL_AUTO_EXPECTED_VERSION=installed)
         try:
             run(['bash', str(package / 'update-panel.sh')], cwd=package, env=env)
