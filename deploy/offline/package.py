@@ -19,6 +19,91 @@ WHEELS = {
 FONT_DIR = Path('/usr/share/fonts/truetype/dejavu')
 
 
+OCI_INDEX = 'application/vnd.oci.image.index.v1+json'
+OCI_MANIFEST = 'application/vnd.oci.image.manifest.v1+json'
+OCI_CONFIG = 'application/vnd.oci.image.config.v1+json'
+DOCKER_INDEX = 'application/vnd.docker.distribution.manifest.list.v2+json'
+DOCKER_MANIFEST = 'application/vnd.docker.distribution.manifest.v2+json'
+DOCKER_CONFIG = 'application/vnd.docker.container.image.v1+json'
+MAX_JSON_BLOB = 1024**2
+
+
+def exported_config_id(archive, image_id):
+    """Bind the classic config ID to the verified OCI descriptor chain."""
+    with tarfile.open(archive, 'r:gz') as exported:
+        members = {}
+        for member in exported:
+            if member.name in members:
+                raise ValueError('PREBUILT_EXPORT_DUPLICATE_MEMBER')
+            members[member.name] = member
+
+        def read(name):
+            item = members.get(name)
+            if not item or not item.isfile() or not 0 < item.size <= MAX_JSON_BLOB:
+                raise ValueError('PREBUILT_EXPORT_JSON_BLOB_INVALID')
+            with exported.extractfile(item) as source:
+                return source.read(MAX_JSON_BLOB+1)
+
+        def descriptor(row):
+            digest, size = row.get('digest'), row.get('size')
+            if (not isinstance(digest,str) or not re.fullmatch(r'sha256:[a-f0-9]{64}',digest)
+                    or type(size) is not int or not 0 < size <= MAX_JSON_BLOB):
+                raise ValueError('PREBUILT_EXPORT_INVALID_DESCRIPTOR')
+            payload = read('blobs/sha256/'+digest.split(':',1)[1])
+            if len(payload) != size or hashlib.sha256(payload).hexdigest() != digest.split(':',1)[1]:
+                raise ValueError('PREBUILT_EXPORT_DESCRIPTOR_MISMATCH')
+            return json.loads(payload)
+
+        def single_platform(row, depth=0):
+            if depth > 4:
+                raise ValueError('PREBUILT_EXPORT_INDEX_DEPTH')
+            expected = row.get('platform')
+            if expected is not None and (expected.get('os'),expected.get('architecture')) != ('linux','amd64'):
+                raise ValueError('PREBUILT_EXPORT_WRONG_PLATFORM')
+            body=descriptor(row)
+            kind=row.get('mediaType')
+            if body.get('schemaVersion') != 2 or body.get('mediaType',kind) != kind:
+                raise ValueError('PREBUILT_EXPORT_WRONG_MEDIA')
+            if kind in (OCI_INDEX,DOCKER_INDEX):
+                children=body['manifests']
+                executable=[]; attestations=[]
+                for child in children:
+                    annotation=child.get('annotations',{})
+                    platform=child.get('platform',{})
+                    if (annotation.get('vnd.docker.reference.type')=='attestation-manifest'
+                            and child.get('mediaType')==OCI_MANIFEST
+                            and (platform.get('os'),platform.get('architecture'))==('unknown','unknown')):
+                        evidence=descriptor(child)
+                        if (evidence.get('schemaVersion')!=2 or not evidence.get('layers') or
+                                any(layer.get('mediaType')!='application/vnd.in-toto+json' for layer in evidence['layers'])):
+                            raise ValueError('PREBUILT_EXPORT_INVALID_ATTESTATION')
+                        attestations.append(annotation.get('vnd.docker.reference.digest'))
+                    else:
+                        executable.append(child)
+                if len(executable)!=1 or any(ref!=executable[0].get('digest') for ref in attestations):
+                    raise ValueError('PREBUILT_EXPORT_AMBIGUOUS_INDEX')
+                return single_platform(executable[0],depth+1)
+            if kind not in (OCI_MANIFEST,DOCKER_MANIFEST):
+                raise ValueError('PREBUILT_EXPORT_WRONG_MEDIA')
+            config=body['config']
+            if config.get('mediaType') not in (OCI_CONFIG,DOCKER_CONFIG):
+                raise ValueError('PREBUILT_EXPORT_WRONG_CONFIG_TYPE')
+            payload=descriptor(config)
+            if (payload.get('os'),payload.get('architecture')) != ('linux','amd64'):
+                raise ValueError('PREBUILT_EXPORT_WRONG_PLATFORM')
+            return config['digest']
+
+        legacy = json.loads(read('manifest.json'))
+        outer = json.loads(read('index.json'))
+        rows = outer['manifests']
+        if outer.get('schemaVersion')!=2 or len(legacy)!=1 or len(rows)!=1 or rows[0].get('digest')!=image_id:
+            raise ValueError('PREBUILT_EXPORT_MANIFEST_MISMATCH')
+        config_id = single_platform(rows[0])
+        if legacy[0].get('Config') != 'blobs/sha256/'+config_id.split(':',1)[1]:
+            raise ValueError('PREBUILT_EXPORT_CONFIG_MISMATCH')
+        return config_id
+
+
 def copy_tree(source, target):
     shutil.copytree(source,target,ignore=shutil.ignore_patterns('__pycache__','*.pyc','*.sqlite3'))
 
@@ -70,22 +155,7 @@ def main():
         (package/'SOURCE_COMMIT.txt').write_text(args.commit+'\n')
         (package/'VERSION.txt').write_text(version+'\n')
         if args.image_archive:
-            with tarfile.open(args.image_archive, 'r:gz') as exported:
-                rows = json.load(exported.extractfile('manifest.json'))
-                index = json.load(exported.extractfile('index.json'))
-                if len(rows) != 1 or len(index['manifests']) != 1 or index['manifests'][0]['digest'] != args.image_id:
-                    raise ValueError('PREBUILT_EXPORT_MANIFEST_MISMATCH')
-                config_path = rows[0]['Config']
-                if not re.fullmatch(r'blobs/sha256/[0-9a-f]{64}', config_path):
-                    raise ValueError('PREBUILT_EXPORT_CONFIG_PATH')
-                manifest_path = 'blobs/sha256/' + args.image_id.split(':', 1)[1]
-                manifest_bytes = exported.extractfile(manifest_path).read(1048577)
-                config_bytes = exported.extractfile(config_path).read(1048577)
-                manifest_id = 'sha256:' + hashlib.sha256(manifest_bytes).hexdigest()
-                config_id = 'sha256:' + hashlib.sha256(config_bytes).hexdigest()
-                if (manifest_id != args.image_id or config_id != 'sha256:' + config_path.rsplit('/',1)[1]
-                        or json.loads(manifest_bytes)['config']['digest'] != config_id):
-                    raise ValueError('PREBUILT_EXPORT_CONFIG_MISMATCH')
+            config_id = exported_config_id(args.image_archive, args.image_id)
             with args.image_archive.open('rb') as stream:
                 checksum = hashlib.file_digest(stream, 'sha256').hexdigest()
             (package/'SERVER_IMAGE.json').write_text(json.dumps({
