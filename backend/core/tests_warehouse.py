@@ -251,7 +251,7 @@ class WarehouseTests(Fixtures, TestCase):
         self.assertNotEqual(replacement.json()['code'],str(self.item.code))
 
     def test_only_admin_changes_catalog_counts_and_request_statuses(self):
-        for staff in (self.first, self.dispatcher, self.director):
+        for staff in (self.first, self.director):
             stock = self.request(staff,'get','/api/warehouse/').json()
             self.assertFalse(stock['can_manage'])
             self.assertFalse(self.request(staff,'get','/api/me/').json()['can_manage_part_requests'])

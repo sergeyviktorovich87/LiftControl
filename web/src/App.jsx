@@ -43,6 +43,7 @@ import ChatWorkspace from './PrivateChat';
 import useChatOutbox from './useChatOutbox';
 import WhatsNew from './WhatsNew';
 import {PresenceProvider} from './Presence';
+import {canAccessDocumentation,canAccessWarehouse,canOpenWorkspace} from './workspaceAccess.mjs';
 import {shouldRetryTicketOpen} from './liveRecovery.mjs';
 const navGroups=[
  [
@@ -79,7 +80,7 @@ function permittedModals(rows,denied){
    ||type.replace(/^archive-/,'')
  ));
 }
-const profileScope=profile=>profile?[profile.id,profile.organization_id,profile.role,!!profile.commissioning_only,!!profile.can_commissioning,!!profile.can_manage_lift_documents].join(':'):null;
+const profileScope=profile=>profile?[profile.id,profile.organization_id,profile.role,!!profile.commissioning_only,!!profile.can_commissioning,!!profile.can_manage_lift_documents,profile.can_access_warehouse,profile.can_access_documentation].join(':'):null;
 async function loadSections(names,signal){
  const results=await Promise.allSettled(names.map(async name=>[name,await api(name+'/',{signal})]));
  return {values:Object.fromEntries(results.filter(r=>r.status==='fulfilled').map(r=>r.value)),
@@ -146,6 +147,9 @@ export default function App(){
    setData(initialData);setModals([]);setNotice('');setStaleSections([]);setMenu(false);
   }
   setUser(current=>same?shareSnapshot(current,profile):profile);
+  if(profile&&!canOpenWorkspace(profile,pageFromHash())){
+   history.replaceState(null,'','#home');setReminderView(false);setPage('home');setModal(null);
+  }
   if(profile?.commissioning_only)setPage(current=>profile.can_commissioning?(['commissioning-chat','vacations','settings'].includes(current)?current:'commissioning'):'settings');
   return same;
  },[]);
@@ -160,7 +164,7 @@ export default function App(){
    const profile=knownProfile||await api('me/',{signal:abort.signal});
    if(!current())return;
    const same=applyProfile(profile);
-   const names=profile.commissioning_only?[]:Object.keys(initialData).filter(name=>name!=='tickets'||pageFromHash()!=='chat');
+   const names=profile.commissioning_only?[]:Object.keys(initialData).filter(name=>canOpenWorkspace(profile,name)&&(name!=='tickets'||pageFromHash()!=='chat'));
    const result=await loadSections(names,abort.signal);
    if(!current())return;
    if(result.values.tickets&&(!same||!ticketIds.current))ticketIds.current=new Set(result.values.tickets.map(t=>t.id));
@@ -185,7 +189,7 @@ export default function App(){
   if(touchIcon)touchIcon.href=user?.pwa_icon_url||'/pwa-icon-192.png';
   let apple=document.querySelector('meta[name="apple-mobile-web-app-title"]');if(!apple){apple=document.createElement('meta');apple.name='apple-mobile-web-app-title';document.head.append(apple);}apple.content=user?.organization||'Рабочая панель';
  },[user?.organization,user?.organization_id,user?.pwa_icon_url]);
- useEffect(()=>{const handler=()=>{if(backNavigation.hasLayers()){if(backNavigation.isRestoring()||backNavigation.currentUrl()===location.href)return;backNavigation.clear();}const next=pageFromHash();if(nav.some(n=>n[0]===next)&&(!commissioningPages.includes(next)||user?.can_commissioning)&&(next!=='lift-documents'||user?.can_manage_lift_documents)&&(!user?.commissioning_only||[...commissioningPages,'notifications','settings','vacations'].includes(next))){setReminderView(mineReminderRoute());setPage(next);setSearch('');setMenu(false);setModal(null);}};window.addEventListener('hashchange',handler);return()=>window.removeEventListener('hashchange',handler);},[user?.commissioning_only,user?.can_commissioning,user?.can_manage_lift_documents]);
+ useEffect(()=>{const handler=()=>{if(backNavigation.hasLayers()){if(backNavigation.isRestoring()||backNavigation.currentUrl()===location.href)return;backNavigation.clear();}const next=pageFromHash();if(user&&!canOpenWorkspace(user,next)){history.replaceState(null,'','#home');setReminderView(false);setPage('home');setSearch('');setMenu(false);setModal(null);return;}if(nav.some(n=>n[0]===next)&&(!commissioningPages.includes(next)||user?.can_commissioning)&&(next!=='lift-documents'||user?.can_manage_lift_documents)&&(!user?.commissioning_only||[...commissioningPages,'notifications','settings','vacations'].includes(next))){setReminderView(mineReminderRoute());setPage(next);setSearch('');setMenu(false);setModal(null);}};window.addEventListener('hashchange',handler);return()=>window.removeEventListener('hashchange',handler);},[user?.id,user?.role,user?.commissioning_only,user?.can_commissioning,user?.can_manage_lift_documents,user?.can_access_warehouse,user?.can_access_documentation]);
  useEffect(()=>{if(!menu)return;record('navigation','sidebar','opened');const prev=document.activeElement;sidebar.current?.querySelector('.active')?.focus();const unlock=lockBodyScroll();return()=>{unlock();prev?.focus();};},[menu]);
  useEffect(()=>{
   if(!user?.id||modal)return;
@@ -219,7 +223,7 @@ export default function App(){
    document.removeEventListener('touchcancel',end);
   };
  },[menu,modal,user?.id]);
- const pollNames=refreshSections(page,modals,user?.commissioning_only);
+ const pollNames=refreshSections(page,modals,user?.commissioning_only).filter(name=>canOpenWorkspace(user,name));
  const pollScope=countScope+':'+pollNames.join(',');
  useLiveRefresh(async signal=>{
    const read=barrier.beginRead();
@@ -319,7 +323,7 @@ export default function App(){
    url.searchParams.delete('pushResult');history.replaceState(history.state,'',url);
  },[]);
  useEffect(()=>{if(!notice)return;const timer=setTimeout(()=>setNotice(''),6500);return()=>clearTimeout(timer);},[notice]);
- const go=(p,target=p)=>{backNavigation.clear();if(p==='home')window.dispatchEvent(new Event('liftcontrol-home-requested'));const leavingPrivate=/^#(?:chat|commissioning-chat)\/private(?:\/|$)/.test(location.hash);if(location.hash!=='#'+target&&(target!==p||pageFromHash()!==p||leavingPrivate)){
+ const go=(p,target=p)=>{if(!canOpenWorkspace(user,p)){p='home';target='home';}backNavigation.clear();if(p==='home')window.dispatchEvent(new Event('liftcontrol-home-requested'));const leavingPrivate=/^#(?:chat|commissioning-chat)\/private(?:\/|$)/.test(location.hash);if(location.hash!=='#'+target&&(target!==p||pageFromHash()!==p||leavingPrivate)){
     history.pushState({lcPage:true},'','#'+target);
     if(target!==p||leavingPrivate)window.dispatchEvent(new HashChangeEvent('hashchange'));
   }
@@ -347,6 +351,7 @@ export default function App(){
  const referenceRequest=useRef(null);
  useEffect(()=>()=>{referenceRequest.current?.abort();},[countScope,page]);
  const openReference=async ref=>{
+  if(['warehouse','part'].includes(ref?.kind)&&!canAccessWarehouse(user)){setNotice('Этот раздел недоступен.');return;}
   if(ref?.kind==='warehouse'&&user.warehouse_api){
    setWarehouseTarget({scope:countScope,code:ref.code});go('parts');return;
   }
@@ -381,7 +386,7 @@ export default function App(){
    if(sub)await sub.unsubscribe().catch(()=>{});
    location.href='/login/';
  }catch(e){setError(e.message);}};
- const open=(type,item={})=>setModals(old=>[...old,{type,item,viewKey:crypto.randomUUID()}]);
+ const open=(type,item={})=>canOpenWorkspace(user,type)&&setModals(old=>[...old,{type,item,viewKey:crypto.randomUUID()}]);
  const refreshAssignments=async()=>{const write=barrier.beginWrite();const scope=loadedScope.current;try{const [technicians,elevators]=await Promise.all([api('technicians/'),api('elevators/')]);if(barrier.canWrite(write)&&loadedScope.current===scope)setData(current=>shareSnapshot(current,{...current,technicians,elevators}));}finally{barrier.endWrite(write);}};const q=search.toLocaleLowerCase('ru').trim();const matches=(...texts)=>!q||texts.some(t=>String(t||'').toLocaleLowerCase('ru').includes(q));
 
  const employee=id=>data.technicians.find(t=>t.id===Number(id))?.full_name||'Не назначен';const elevator=id=>data.elevators.find(e=>e.id===Number(id));
@@ -392,6 +397,7 @@ export default function App(){
   onClose={()=>setMenu(false)} onNavigate={go} onReleaseHistory={PREVIEW?null:()=>{setMenu(false);setReleaseHistoryOpen(true);}}>
   {navGroups.map(group=><div className="drawer-nav-group" key={group[0][0]}>
    {group.filter(([id])=>(
+     canOpenWorkspace(user,id)&&
      (id!=='lift-documents'||user.can_manage_lift_documents)&&
      (id!=='vacations'||user.vacation_api)&&
      (id==='commissioning'?user.can_commissioning:(id==='vacations'||!user.commissioning_only))
@@ -421,7 +427,7 @@ export default function App(){
  {page==='vacations'&&user.vacation_api&&<Vacations key={user.organization_id} user={user}/>}
  {page==='duty'&&<Duty key={user.organization_id} data={data} user={user} onChanged={load}/>}
  {page==='tickets'&&<TicketsList key={countScope+':'+user.role+':'+reminderView} initialOpenMine={reminderView&&user.role==='MECHANIC'} {...{data,user,search,setSearch}} canCreate={PREVIEW||user.can_create_ticket} onCreate={()=>open('tickets')} onOpen={item=>open('tickets',item)}/>}
- {page==='parts'&&(user.warehouse_api
+ {page==='parts'&&canAccessWarehouse(user)&&(user.warehouse_api
    ? <Warehouse key={countScope} user={user} data={data} onRequestsChanged={load}
       initialCode={warehouseTarget?.scope===countScope?warehouseTarget.code:null} onInitialOpen={clearWarehouseTarget}
       onShareToChat={item=>discuss('warehouse',item)} requests={<PartsList user={user} data={data} embedded onCreate={()=>open('parts')} onOpen={part=>open('parts',part)} onRefresh={load} refreshing={loading}/>}/>
@@ -441,7 +447,7 @@ export default function App(){
      try{const lift=elevator(id)||await api('elevators/'+id+'/');
        go('objects');setModal({type:'lift',item:lift,initialTab:'inspections'});}
      catch(error){setError(error.message);}
-   }else if(type==='part'){
+   }else if(type==='part'&&canAccessWarehouse(user)){
      try{const part=await api('parts/'+id+'/');go('parts');setModal({type:'parts',item:part});}
      catch(error){setError(error.message);}
    }else if(type==='vacation'){
@@ -459,10 +465,10 @@ export default function App(){
      go(type==='task'?'tasks':type);setNotificationTarget({type,id});
    }
  }}/>}
- {page==='lift-documents'&&user.can_manage_lift_documents&&<LiftDocuments key={user.organization_id} user={user} lifts={data.elevators} data={data}/>}
- {page==='documents'&&<Documentation key={user.organization_id} user={user} data={data}/>}
+ {page==='lift-documents'&&canOpenWorkspace(user,'lift-documents')&&user.can_manage_lift_documents&&<LiftDocuments key={user.organization_id} user={user} lifts={data.elevators} data={data}/>}
+ {page==='documents'&&canOpenWorkspace(user,'documents')&&<Documentation key={user.organization_id} user={user} data={data}/>}
  {page==='media'&&<MediaLibrary key={user.organization_id} user={user} onTicket={id=>open('tickets',data.tickets.find(t=>t.id===id)||{id})}/>}
- {page==='reports'&&<><Heading kicker="АНАЛИТИКА" title="Отчёты" description="Показатели по загруженным данным организации"><button onClick={()=>csv('requests.csv',[['Заявка','Адрес','Лифт','Статус','Выполненные работы'],...data.tickets.map(t=>[t.id,t.address,(t.elevator_label||t.elevator_factory_number||'Лифт не уточнён'),t.status,t.repair])])}><Download size={17}/>Выгрузить заявки</button></Heading><div className="metrics">{[['Лифтов на обслуживании',data.elevators.filter(e=>e.active).length],['Механиков',data.technicians.filter(t=>t.active).length],['Всего заявок',data.tickets.length],['Выполнено',data.tickets.filter(t=>t.status==='DONE').length],['Работ ТО выполнено',data.maintenance.filter(t=>t.completed_at).length],['Запчастей ожидается',data.parts.filter(t=>['NEW','APPROVED','ORDERED'].includes(t.status)).length]].map(([n,v])=><div key={n}><small>{n}</small><strong>{v}</strong></div>)}</div><p className="notice">Журнал отдельного лифта доступен в его карточке. Для печати выберите нужный период.</p></>}
+ {page==='reports'&&<><Heading kicker="АНАЛИТИКА" title="Отчёты" description="Показатели по загруженным данным организации"><button onClick={()=>csv('requests.csv',[['Заявка','Адрес','Лифт','Статус','Выполненные работы'],...data.tickets.map(t=>[t.id,t.address,(t.elevator_label||t.elevator_factory_number||'Лифт не уточнён'),t.status,t.repair])])}><Download size={17}/>Выгрузить заявки</button></Heading><div className="metrics">{[['Лифтов на обслуживании',data.elevators.filter(e=>e.active).length],['Механиков',data.technicians.filter(t=>t.active).length],['Всего заявок',data.tickets.length],['Выполнено',data.tickets.filter(t=>t.status==='DONE').length],['Работ ТО выполнено',data.maintenance.filter(t=>t.completed_at).length],...(canAccessWarehouse(user)?[['Запчастей ожидается',data.parts.filter(t=>['NEW','APPROVED','ORDERED'].includes(t.status)).length]]:[])].map(([n,v])=><div key={n}><small>{n}</small><strong>{v}</strong></div>)}</div>{canAccessDocumentation(user)&&<p className="notice">Журнал отдельного лифта доступен в его карточке. Для печати выберите нужный период.</p>}</>}
  {page==='settings'&&<SettingsPage key={user.organization_id} user={user} data={data} onChanged={load} onAvatarChange={avatar_url=>setUser(current=>current?.id===user.id?{...current,avatar_url}:current)} appearance={appearance} onAppearance={saveAppearance} onNotice={setNotice} onLogout={logoutNow} onPreviewRole={value=>setUser(previewRole(value))}/>}
  <footer className="page-footer">{PREVIEW?'Макет интерфейса · демоданные · изменения до перезагрузки':user.organization} <span>Web {webPackage.version}</span></footer></main></PresenceProvider></div>
  <WhatsNew manual={releaseHistoryOpen&&!menu&&!modal} onManualClose={()=>setReleaseHistoryOpen(false)} ready={!PREVIEW&&!loading&&!menu&&!modal&&(page==='home'||page==='commissioning')&&(!new URLSearchParams(location.search).has('ticket')||openedTicket.current)}/>

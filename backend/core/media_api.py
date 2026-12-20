@@ -169,6 +169,8 @@ def upload(request):
     if request.data.get('reply_to'):
         fields['reply_to'] = str(request.data['reply_to'])
     fields['kind'] = kind
+    if kind == 'chat' and fields['linked_part'] and role(request.user) == 'DISPATCHER':
+        raise PermissionDenied('Раздел склада недоступен для этой роли.')
     if len(fields['body']) > 4000:
         raise ValidationError('Сообщение — до 4000 символов.')
     file = request.FILES.get('file')
