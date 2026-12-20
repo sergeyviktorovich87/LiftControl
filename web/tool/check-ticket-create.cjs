@@ -39,6 +39,11 @@ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42
    for(const forbidden of ['parts','documents','lift-documents']){
     await page.goto(root+'/#'+forbidden);await page.waitForURL(/#home$/);
     await page.getByRole('button',{name:'Новая заявка',exact:true}).waitFor();
+    if(forbidden==='parts'){
+     const release=page.getByRole('dialog',{name:'Что нового',exact:true});
+     await release.getByRole('button',{name:'Понятно',exact:true}).click();
+     await release.waitFor({state:'hidden'});
+    }
    }
    await page.getByRole('button',{name:'Открыть боковое меню',exact:true}).click();
    const menu=page.getByRole('navigation',{name:'Разделы',exact:true});
