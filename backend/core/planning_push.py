@@ -89,6 +89,16 @@ def deliver(row,config):
         return 'DISABLED'
     from .webpush_health import receipt_token
     payload={'target':'planning' if item.target_type in ('vacation','duty') else 'inbox','organization_id':item.organization_id,'inbox_id':item.pk,'event_id':item.pk,'urgent':delivery_urgent(item),'receipt_token':receipt_token('inbox',row)}
+    if item.event_type=='open_ticket_reminder':
+        from .open_ticket_reminders import expires_at
+        # Re-read wall time after the authorization and ticket checks.
+        sent_at=timezone.now()
+        deadline=expires_at(item,sent_at)
+        ttl=int((deadline-sent_at).total_seconds()) if deadline else 0
+        if ttl<1:
+            return 'DISABLED'
+        payload.update(target='open-ticket-reminder', reminder_until=int(deadline.timestamp()))
+        return send(sub,payload,config,ttl=ttl,urgent=False,minimum_ttl=1)
     return send(sub,payload,config,ttl=86400-(now-item.created_at).total_seconds(),urgent=item.is_entrapment)
 
 def process_batch(limit=20, *, parallel=False):

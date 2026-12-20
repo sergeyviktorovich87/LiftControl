@@ -13,7 +13,7 @@ def confirmation_delay(attempt):
     # A provider ACK is not a display receipt. Retry soon, at most three sends.
     return timedelta(seconds=30 if attempt<=1 else 90)
 
-def send(sub,payload,config,ttl=1800,urgent=False):
+def send(sub,payload,config,ttl=1800,urgent=False,*,minimum_ttl=60):
     import json
     from pywebpush import webpush,WebPushException
     payload=dict(payload)
@@ -22,7 +22,7 @@ def send(sub,payload,config,ttl=1800,urgent=False):
     while len(json.dumps(payload,ensure_ascii=False).encode('utf-8'))>3000 and payload['body']:
         payload['body']=payload['body'][:-80]
     try:
-        webpush(subscription_info={'endpoint':sub.endpoint,'keys':{'p256dh':sub.p256dh,'auth':sub.auth}},data=json.dumps(payload,ensure_ascii=False),vapid_private_key=config['private_file'],vapid_claims={'sub':config['subject']},ttl=max(60,int(ttl)),headers={'Urgency':'high' if urgent else 'normal'},timeout=8)
+        webpush(subscription_info={'endpoint':sub.endpoint,'keys':{'p256dh':sub.p256dh,'auth':sub.auth}},data=json.dumps(payload,ensure_ascii=False),vapid_private_key=config['private_file'],vapid_claims={'sub':config['subject']},ttl=max(minimum_ttl,int(ttl)),headers={'Urgency':'high' if urgent else 'normal'},timeout=8)
     except WebPushException as exc:
         code=getattr(exc,'status_code',None) or getattr(getattr(exc,'response',None),'status_code',None)
         if code in (404,410):sub.delete();return 'EXPIRED'

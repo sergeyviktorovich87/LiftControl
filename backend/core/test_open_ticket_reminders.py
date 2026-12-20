@@ -1,11 +1,13 @@
 from datetime import datetime, timedelta, timezone
 
+from unittest.mock import patch
+
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 
 from .models import (Membership, NotificationInbox, NotificationPreference, Organization,
                      PlanningPushDelivery, PushSubscription, Technician, Ticket)
-from .planning_push import target
+from .planning_push import deliver, target
 from .open_ticket_reminders import TARGET, allowed, process_reminders
 
 
@@ -86,3 +88,20 @@ class OpenTicketRemindersTests(TestCase):
         rows = NotificationInbox.objects.filter(user=self.mechanic, event_type=TARGET)
         self.assertEqual(set(rows.values_list('organization_id', flat=True)), {self.company.pk, another.pk})
         self.assertEqual(rows.values('event_id').distinct().count(), 2)
+
+    def test_provider_ttl_ends_at_wall_clock_boundary_without_sixty_second_floor(self):
+        self.ticket()
+        self.assertEqual(process_reminders(self.start),1)
+        row=PlanningPushDelivery.objects.get(notification__event_type=TARGET)
+        # Keep the actual inbox visibility/assignment logic; freeze only clock and provider send.
+        NotificationInbox.objects.filter(pk=row.notification_id).update(created_at=self.start)
+        row.refresh_from_db()
+        with patch('core.planning_push.timezone.now',return_value=self.start+timedelta(minutes=14,seconds=57,microseconds=100000)), patch('core.planning_push.send',return_value='SENT') as send:
+            self.assertEqual(deliver(row,{}),'SENT')
+            self.assertEqual(send.call_args.kwargs,{'ttl':2,'urgent':False,'minimum_ttl':1})
+            payload=send.call_args.args[1]
+            self.assertEqual(payload['target'],'open-ticket-reminder')
+            self.assertEqual(payload['reminder_until'],int((self.start+timedelta(minutes=15)).timestamp()))
+        with patch('core.planning_push.timezone.now',return_value=self.start+timedelta(minutes=15)), patch('core.planning_push.send') as send:
+            self.assertEqual(deliver(row,{}),'DISABLED')
+            send.assert_not_called()

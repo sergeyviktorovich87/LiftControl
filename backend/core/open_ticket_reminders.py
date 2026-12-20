@@ -1,5 +1,5 @@
 """One non-critical PWA reminder at the organization's working-day start."""
-from datetime import time, timedelta
+from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from django.db import transaction
@@ -15,13 +15,24 @@ TARGET = 'open_ticket_reminder'
 WINDOW = timedelta(minutes=15)
 
 
-def reminder_day(company, policy, now):
+def reminder_window(company, policy, now):
     zone = ZoneInfo(company.timezone)
     day, start, _ = workday_period(now, zone, time.fromisoformat(policy['start']))
     if (day == now.astimezone(zone).date() and not is_day_off(policy, day)
             and now < start + WINDOW and now.astimezone(zone).strftime('%H:%M') < policy['end']):
-        return day
+        end=datetime.combine(day,time.fromisoformat(policy['end']),tzinfo=zone).astimezone(start.tzinfo)
+        return day,min(start+WINDOW,end)
     return None
+
+
+def reminder_day(company, policy, now):
+    window=reminder_window(company,policy,now)
+    return window[0] if window else None
+
+
+def expires_at(item, now):
+    window=reminder_window(item.organization,policy_for(item.organization),now)
+    return window[1] if window and item.event_id==day_event_id(item.organization_id,window[0]) else None
 
 
 def day_event_id(organization_id, day):
