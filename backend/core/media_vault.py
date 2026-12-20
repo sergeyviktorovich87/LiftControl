@@ -16,7 +16,7 @@ from django.db import transaction
 from django.utils import timezone
 from PIL import Image, ImageOps
 from rest_framework.exceptions import PermissionDenied, ValidationError
-from .access import org, manager, technician_id, audit
+from .access import org, manager, role, technician_id, audit
 from .models import MediaAsset, MediaLink, Organization, Ticket, Elevator, PersonalTask, TicketPhoto, PersonalTaskAttachment
 from .media import normalize, video_path
 from .uploads import MAX_FILE_BYTES, MAX_FILE_MB
@@ -175,6 +175,10 @@ def visible_assets(user):
     rows = MediaAsset.objects.filter(organization=org(user), state='READY').exclude(
         commissioning_photos__isnull=False, links__isnull=True,
     )
+    if role(user) == 'DISPATCHER':
+        # The generic media catalogue must not bypass private part attachments.
+        # An explicit ticket/chat/etc. link is still an authorized attachment.
+        rows = rows.exclude(part_photos__isnull=False, links__isnull=True)
     if manager(user):
         return rows
     # A personal task may be private; another public relationship grants access.

@@ -1,8 +1,9 @@
 from django.utils import timezone
 from rest_framework import serializers
+from rest_framework.exceptions import PermissionDenied
 from .models import Building, Elevator, Maintenance, Technician, Ticket, DutyShift, PartRequest, ChatMessage, Document
 from .document_files import is_pdf_document, validate_document_upload
-from .access import admin_user, org, manager, technician_id
+from .access import admin_user, org, manager, role, technician_id
 
 
 class TenantSerializer(serializers.ModelSerializer):
@@ -370,7 +371,7 @@ class ChatSerializer(serializers.ModelSerializer):
         if not row or row.organization_id != obj.organization_id:
             return None
         return {'id': row.pk, 'author_name': (row.author.get_full_name() or row.author.username) if row.author else 'Удалённый пользователь',
-                'body': row.text_summary[:500] or 'Вложение'}
+                'body': (row.text_summary if self._warehouse_visible() else row.body)[:500] or 'Вложение'}
 
     def get_receipt(self, obj):
         if obj.author_id != self.context['request'].user.pk:
@@ -403,15 +404,28 @@ class ChatSerializer(serializers.ModelSerializer):
             self._author_avatars = member_avatar_urls(obj.organization_id, {row.author_id for row in rows})
         return self._author_avatars.get(obj.author_id)
 
+    def _warehouse_visible(self):
+        if not hasattr(self, '_warehouse_visible_cache'):
+            self._warehouse_visible_cache = role(self.context['request'].user) != 'DISPATCHER'
+        return self._warehouse_visible_cache
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if not self._warehouse_visible():
+            data['linked_part'] = None
+        return data
+
     def get_reference(self, obj):
         if obj.warehouse_snapshot:
+            if not self._warehouse_visible():
+                return None
             return {'kind': 'warehouse', **obj.warehouse_snapshot}
         if obj.linked_ticket_id and obj.linked_ticket and obj.linked_ticket.organization_id == obj.organization_id:
             ticket = obj.linked_ticket
             return {'kind': 'ticket', 'id': ticket.pk, 'title': ticket.title,
                     'status': ticket.status, 'address': ticket.location_address,
                     'elevator': ticket.location_label}
-        if obj.linked_part_id and obj.linked_part and obj.linked_part.organization_id == obj.organization_id:
+        if self._warehouse_visible() and obj.linked_part_id and obj.linked_part and obj.linked_part.organization_id == obj.organization_id:
             part = obj.linked_part
             return {'kind': 'part', 'id': part.pk, 'title': part.part,
                     'status': part.status, 'address': part.elevator.building.address if part.elevator_id else 'Без привязки к лифту',
@@ -421,6 +435,8 @@ class ChatSerializer(serializers.ModelSerializer):
     def validate(self, attrs):
         ticket = attrs.get('linked_ticket')
         part = attrs.get('linked_part')
+        if not self._warehouse_visible() and (part is not None or attrs.get('warehouse_item') is not None):
+            raise PermissionDenied('Раздел склада недоступен для этой роли.')
         reply = attrs.get('reply_to')
         if sum(value is not None for value in (ticket, part, attrs.get('warehouse_item'))) > 1:
             raise serializers.ValidationError('Укажите одну связанную запись.')
