@@ -3,14 +3,14 @@ const assert=require('node:assert/strict');
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aV1cAAAAASUVORK5CYII=','base64');
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.TICKET_CHROME||'/usr/bin/chromium',args:['--no-sandbox']});let active;
- try{for(const role of ['ADMIN','MECHANIC']){
-  const context=await browser.newContext({viewport:{width:1440,height:1000},locale:'ru-RU'});await context.addInitScript(()=>Object.defineProperty(navigator,'standalone',{get:()=>true}));const page=await context.newPage();active=page;const errors=[];page.on('pageerror',e=>errors.push(e.message));
-  const tickets=[],commands=[],uploads=[],identified=[], operations=new Map();let lostCreate=false,lostUpload=false,dropNextSuccessfulCreate=false;
+ try{for(const role of ['ADMIN','MECHANIC','DISPATCHER']){
+  const context=await browser.newContext({viewport:{width:role==='DISPATCHER'?390:1440,height:1000},locale:'ru-RU'});await context.addInitScript(()=>Object.defineProperty(navigator,'standalone',{get:()=>true}));const page=await context.newPage();active=page;const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  const paths=[];const tickets=[],commands=[],uploads=[],identified=[], operations=new Map();let lostCreate=false,lostUpload=false,dropNextSuccessfulCreate=false;
   const buildings=[{id:1,address:'Игнатьевское шоссе, 14',name:'Дом'},{id:2,address:'Другая улица, 1',name:'Другой дом'}];
   const lifts=[{id:10,building:1,active:true,factory_number:'AM-123',display_number:'Лифт №1',entrance:'2 (левый)',assigned_technician:null},{id:11,building:1,active:true,display_number:'Лифт №2',entrance:'2 (грузовой)',assigned_technician:null},{id:12,building:1,active:true,display_number:'Лифт №3',entrance:'3 (правый)',assigned_technician:null},{id:20,building:2,active:true,factory_number:'OTHER',display_number:'Другой лифт',entrance:'1'}];
   await page.route('**/api/**',async route=>{
-   const req=route.request(),path=new URL(req.url()).pathname.replace('/api/','');let value=[];const post=req.method()==='POST',body=post&&req.headers()['content-type']?.includes('application/json')?req.postDataJSON():post?req.postData():null;
-   if(path==='me/')value={id:1,name:'Сергей',role,organization:'Эверест',organization_id:1,organizations:[],timezone:'Asia/Chita',csrf:'ticket-test',can_create_ticket:true,can_manage:role==='ADMIN',can_manage_access:role==='ADMIN',on_duty:role==='MECHANIC',technician:role==='MECHANIC'?1:null,notification_counts_api:1};
+   const req=route.request(),path=new URL(req.url()).pathname.replace('/api/','');paths.push(path);let value=[];const post=req.method()==='POST',body=post&&req.headers()['content-type']?.includes('application/json')?req.postDataJSON():post?req.postData():null;
+   if(path==='me/')value={id:1,name:'Сергей',role,organization:'Эверест',organization_id:1,organizations:[],timezone:'Asia/Chita',csrf:'ticket-test',can_create_ticket:true,can_manage:role!=='MECHANIC',warehouse_api:1,can_manage_access:role==='ADMIN',on_duty:role==='MECHANIC',technician:role==='MECHANIC'?1:null,notification_counts_api:1};
    else if(path==='notifications/counts/')value={unread:0,sections:{}};
    else if(path==='buildings/')value=buildings;
    else if(path==='elevators/')value=lifts;
@@ -34,6 +34,36 @@ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42
    await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(value)});
   });
   const open=async()=>{await page.getByRole('button',{name:'Новая заявка',exact:true}).click();await page.getByRole('dialog',{name:'Новая заявка',exact:true}).waitFor();};
+  if(role==='DISPATCHER'){
+   const root=process.env.TICKET_ORIGIN||'http://127.0.0.1:5173';
+   for(const forbidden of ['parts','documents','lift-documents']){
+    await page.goto(root+'/#'+forbidden);await page.waitForURL(/#home$/);
+    await page.getByRole('button',{name:'Новая заявка',exact:true}).waitFor();
+    if(forbidden==='parts'){
+     const release=page.getByRole('dialog',{name:'Что нового',exact:true});
+     await release.getByRole('button',{name:'Понятно',exact:true}).click();
+     await release.waitFor({state:'hidden'});
+    }
+   }
+   await page.getByRole('button',{name:'Открыть боковое меню',exact:true}).click();
+   const menu=page.getByRole('navigation',{name:'Разделы',exact:true});
+   await menu.getByRole('button',{name:'Графики дежурств',exact:true}).waitFor();
+   assert.equal(await menu.getByRole('button',{name:/^(Склад|Запчасти|Документы|Документация)$/}).count(),0);
+   assert.equal(paths.some(path=>/^(parts|documents)\//.test(path)),false);
+   await page.getByRole('button',{name:'Закрыть боковое меню',exact:true}).click();
+   await page.goto(root+'/#reports');
+   await page.getByRole('heading',{name:'Отчёты',exact:true}).waitFor();
+   assert.equal(await page.getByText('Журнал отдельного лифта',{exact:false}).count(),0);
+   await page.goto(root+'/#objects');
+   const house=page.getByRole('button',{name:/Игнатьевское шоссе, 14/});
+   await house.waitFor();
+   if(await house.getAttribute('aria-expanded')==='false')await house.click();
+   await page.getByRole('button',{name:/АМ-123|AM-123/}).click();
+   await page.getByRole('button',{name:/^Обслуживание/}).click();
+   const service=page.getByRole('dialog',{name:'Обслуживание',exact:true});
+   await service.getByRole('button',{name:/^План ТО/}).waitFor();
+   assert.equal(await service.getByRole('button',{name:/^Журнал ТО/}).count(),0);
+  }
   await page.goto((process.env.TICKET_ORIGIN||'http://127.0.0.1:5173')+'/#tickets');await page.getByRole('heading',{name:'Заявки',exact:true}).waitFor();await open();let form=page.locator('.ticket-create-form');
   assert.equal(await form.getByText('Где нужна помощь',{exact:true}).count(),0);assert.equal(await form.getByText('Заявка на дом',{exact:true}).count(),0);
   const address=form.getByLabel('Адрес дома *',{exact:true});
