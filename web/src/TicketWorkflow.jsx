@@ -1,3 +1,4 @@
+import {ticketDeliveryLabel} from './ticketDeliveryLabel.mjs';
 import {shareSnapshot} from './refreshSnapshots.mjs';
 import {backNavigation} from './useBackLayer';
 import React,{useCallback,useEffect,useRef,useState} from 'react';
@@ -143,7 +144,7 @@ function TicketDetail({item,data,user,onClose,onSaved,onOpenLift,onDiscuss}){
    {refreshError?<p className="ticket-detail-notice" role="status">Сохранено, не удалось обновить карточку <button onClick={retryCard} disabled={busy}>Повторить загрузку карточки</button></p>:info&&<p className="ticket-detail-notice" role="status">{info}</p>}{error&&!action&&<p role="alert" className="error">{error}</p>}
    <div className="ticket-detail-columns"><div className="ticket-detail-main">
     <section className="ticket-detail-section"><h2>{ticket.title}</h2><p className="ticket-description">{ticket.description||'Описание не указано.'}</p><small>Создана {date(ticket.created_at)} · {ticket.created_by_name||'Ранее созданная заявка'}</small>
-     <MessageReceipt user={user} target="ticket" id={ticket.id} own={false}>{ticket.delivery&&<p className="ticket-delivery">{{pending:'Ожидает подтверждения доставки',no_recipient:'Исполнитель не назначен',received:'✓✓ Доставлено на устройство',read:'✓✓ Прочитано механиком',unconfirmed:'Нет подтверждения доставки'}[ticket.delivery.state]}{(ticket.delivery.read_at||ticket.delivery.received_at)&&' · '+date(ticket.delivery.read_at||ticket.delivery.received_at)}</p>}<DeliveryDetails target="ticket" id={ticket.id} user={user}/></MessageReceipt>
+     <MessageReceipt user={user} target="ticket" id={ticket.id} own={false}>{ticket.delivery&&<p className="ticket-delivery">{ticketDeliveryLabel(ticket.delivery.state)}{(ticket.delivery.read_at||ticket.delivery.received_at)&&' · '+date(ticket.delivery.read_at||ticket.delivery.received_at)}</p>}<DeliveryDetails target="ticket" id={ticket.id} user={user}/></MessageReceipt>
      {(ticket.contact_name||ticket.contact_phone)&&<details className="ticket-contact"><summary>Контакт заявителя</summary><p>{ticket.contact_name} {ticket.contact_phone}</p></details>}
     </section>
     {ticket.repair&&<section className="ticket-detail-section ticket-result"><h2><CheckCircle2 size={19}/>Выполненные работы</h2><p className="ticket-description">{ticket.repair}</p><small>{history.events.find(e=>e.action==='completed')?.actor&&'Выполнил: '+history.events.find(e=>e.action==='completed').actor+' · '}{date(ticket.completed_at)}</small></section>}
