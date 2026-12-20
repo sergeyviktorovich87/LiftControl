@@ -395,9 +395,18 @@ def main():
     with tempfile.TemporaryDirectory(prefix='lc-stock-browser-') as name:
         temp = Path(name)
         os.environ.update({
-            'DJANGO_DEBUG':'True','DB_ENGINE':'sqlite','DJANGO_SQLITE_PATH':str(temp/'test.sqlite3'),
+            'DJANGO_DEBUG':'True','DJANGO_SQLITE_PATH':str(temp/'test.sqlite3'),
             'DJANGO_MEDIA_ROOT':str(temp/'media'),'DJANGO_SETTINGS_MODULE':'liftcontrol.settings',
         })
+        # Production-like concurrency on a newly provisioned, CI-only database.
+        # Local standalone runs retain the disposable SQLite fixture.
+        if os.getenv('LIFTCONTROL_WAREHOUSE_BROWSER_POSTGRES') == '1':
+            if (os.getenv('GITHUB_ACTIONS') != 'true' or os.getenv('DB_HOST') != '127.0.0.1'
+                    or os.getenv('DB_NAME') != 'liftcontrol_warehouse_browser'):
+                raise RuntimeError('Warehouse browser PostgreSQL requires its isolated CI database')
+            os.environ['DB_ENGINE'] = 'postgresql'
+        else:
+            os.environ['DB_ENGINE'] = 'sqlite'
         import django
         django.setup()
         from django.contrib.auth import get_user_model

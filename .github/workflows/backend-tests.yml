@@ -125,8 +125,22 @@ jobs:
           python web/tests/browser_smoke.py
           LIFTCONTROL_TEST_WEBKIT=1 python web/tests/lift_navigation_browser.py
           LIFTCONTROL_TEST_WEBKIT=1 python web/tests/home_daily_browser.py
-          python web/tests/warehouse_browser.py
           python web/tests/private_chat_browser.py
+      - name: Check warehouse browser writes on fresh PostgreSQL
+        env:
+          LIFTCONTROL_WAREHOUSE_BROWSER_POSTGRES: "1"
+          DB_HOST: 127.0.0.1
+          DB_PORT: "5432"
+          DB_NAME: liftcontrol_warehouse_browser
+          DB_USER: postgres
+          DB_PASSWORD: ci-only-admin
+        run: |
+          python - <<'PY'
+          import psycopg
+          with psycopg.connect("host=127.0.0.1 user=postgres password=ci-only-admin dbname=postgres", autocommit=True) as db:
+              db.execute("CREATE DATABASE liftcontrol_warehouse_browser")
+          PY
+          python web/tests/warehouse_browser.py
       - name: Retain bounded UI previews in the job log
         if: always()
         run: |
