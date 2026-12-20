@@ -1,7 +1,7 @@
 name: Verify compact offline update
 on:
   push:
-    paths: ['deploy/offline/**', 'backend/**', 'web/**', 'docs/GITHUB_UPDATES.md', 'tests/test_github_updater.py', 'tests/owner_migration_bridge.py', 'tests/test_update_preflight.py', '.github/workflows/offline-patch.yml']
+    paths: ['deploy/offline/**', 'backend/**', 'web/**', 'docs/GITHUB_UPDATES.md', 'tests/test_github_updater.py', 'tests/test_prebuilt_image.py', 'tests/test_oci_export_identity.py', 'tests/owner_migration_bridge.py', 'tests/test_update_preflight.py', '.github/workflows/offline-patch.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -50,6 +50,7 @@ jobs:
           python3 -m unittest discover -s tests -p test_rollback_image_retention.py -v
           python3 -m unittest discover -s tests -p test_backup_retention.py -v
           python3 -m unittest discover -s tests -p test_prebuilt_image.py -v
+          python3 -m unittest discover -s tests -p test_oci_export_identity.py -v
           python3 -m unittest discover -s tests -p test_update_preflight.py -v
           bash -n deploy/offline/update-panel.sh
           bash -n deploy/offline/install-auto-update.sh
@@ -134,9 +135,34 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  stock-install:
+    needs: patch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: LiftControl-v${{ needs.patch.outputs.version }}-server
+      - name: Restore database and media on native Docker overlay2
+        env:
+          VERSION: ${{ needs.patch.outputs.version }}
+        run: |
+          set -euo pipefail
+          test "$(docker info --format '{{.Driver}}')" = overlay2
+          mkdir /tmp/native-baseline /tmp/native-update
+          git archive 549bfeba8589a731e968b751884e4c48c9fb8e1e backend | tar -x -C /tmp/native-baseline
+          docker build -t liftcontrol-api:baseline0138 /tmp/native-baseline/backend
+          archive="LiftControl-v$VERSION-update"
+          unzip -q "$archive.zip" -d /tmp/native-update
+          cp "LiftControl-v$VERSION-server-image.tar.gz" "/tmp/native-update/$archive/"
+          sudo --preserve-env=GITHUB_ACTIONS,DOCKER_HOST env "PATH=$PATH" python3 deploy/offline/verify-installer.py --baseline-image liftcontrol-api:baseline0138 --package "/tmp/native-update/$archive"
+
   publish-pwa:
     if: github.ref == 'refs/heads/main' && needs.patch.outputs.version != ''
-    needs: patch
+    needs: [patch, stock-install]
     runs-on: ubuntu-24.04
     concurrency:
       group: liftcontrol-stable-release
