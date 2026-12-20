@@ -4,7 +4,7 @@ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.TICKET_CHROME||'/usr/bin/chromium',args:['--no-sandbox']});let active;
  try{for(const role of ['ADMIN','MECHANIC','DISPATCHER']){
-  const context=await browser.newContext({viewport:{width:1440,height:1000},locale:'ru-RU'});await context.addInitScript(()=>Object.defineProperty(navigator,'standalone',{get:()=>true}));const page=await context.newPage();active=page;const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  const context=await browser.newContext({viewport:{width:role==='DISPATCHER'?390:1440,height:1000},locale:'ru-RU'});await context.addInitScript(()=>Object.defineProperty(navigator,'standalone',{get:()=>true}));const page=await context.newPage();active=page;const errors=[];page.on('pageerror',e=>errors.push(e.message));
   const paths=[];const tickets=[],commands=[],uploads=[],identified=[], operations=new Map();let lostCreate=false,lostUpload=false,dropNextSuccessfulCreate=false;
   const buildings=[{id:1,address:'Игнатьевское шоссе, 14',name:'Дом'},{id:2,address:'Другая улица, 1',name:'Другой дом'}];
   const lifts=[{id:10,building:1,active:true,factory_number:'AM-123',display_number:'Лифт №1',entrance:'2 (левый)',assigned_technician:null},{id:11,building:1,active:true,display_number:'Лифт №2',entrance:'2 (грузовой)',assigned_technician:null},{id:12,building:1,active:true,display_number:'Лифт №3',entrance:'3 (правый)',assigned_technician:null},{id:20,building:2,active:true,factory_number:'OTHER',display_number:'Другой лифт',entrance:'1'}];
