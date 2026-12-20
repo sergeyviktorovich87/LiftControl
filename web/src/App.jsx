@@ -43,7 +43,7 @@ import ChatWorkspace from './PrivateChat';
 import useChatOutbox from './useChatOutbox';
 import WhatsNew from './WhatsNew';
 import {PresenceProvider} from './Presence';
-import {canAccessWarehouse,canOpenWorkspace} from './workspaceAccess.mjs';
+import {canAccessDocumentation,canAccessWarehouse,canOpenWorkspace} from './workspaceAccess.mjs';
 import {shouldRetryTicketOpen} from './liveRecovery.mjs';
 const navGroups=[
  [
