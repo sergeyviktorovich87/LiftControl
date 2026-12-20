@@ -5,7 +5,7 @@ import Avatar from './Avatar';
 export default function StaffAvatar({name,url,medal}){
  const [open,setOpen]=useState(false);
  const month=medal?.month,count=medal?.count;
- const label=/^[1-9]\d{3}-(?:0[1-9]|1[0-2])$/.test(month??'')&&Number.isSafeInteger(count)&&count>0
+ const label=/^[1-9]\d{3}-(?:0[1-9]|1[0-2])$/.test(month??'')&&Number.isSafeInteger(count)&&count>=0
    ? new Intl.DateTimeFormat('ru-RU',{year:'numeric',month:'long',timeZone:'UTC'}).format(new Date(month+'-01T00:00:00Z'))+' · Заявок по закреплённым сейчас лифтам: '+count
    : '';
  return <span className="staff-avatar-frame">
