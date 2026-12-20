@@ -1,7 +1,9 @@
 from tempfile import TemporaryDirectory
 from uuid import uuid4
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.core.cache.backends.locmem import LocMemCache
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
@@ -9,10 +11,16 @@ from rest_framework.test import APIClient
 from .models import ChatMessage, CommissioningMessage, MediaAsset, Membership, NotificationInbox, Organization, PlanningPushDelivery, PrivateChatMessage, PushSubscription
 from .notification_content import inbox_text
 from .planning_push import target
+from .views import ChatThrottle
 
 
 class PrivateChatTests(TestCase):
     def setUp(self):
+        # Django rolls back fixture IDs, but DRF's cache survives the rollback.
+        # Give each test a fresh cache without changing ChatThrottle's real rate.
+        throttle_cache = LocMemCache('private-chat-test-'+uuid4().hex,{})
+        self.addCleanup(throttle_cache.clear)
+        self.enterContext(patch.object(ChatThrottle,'cache',throttle_cache))
         self.fake_media = TemporaryDirectory()
         self.addCleanup(self.fake_media.cleanup)
         setting = override_settings(MEDIA_ROOT=self.fake_media.name)

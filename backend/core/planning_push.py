@@ -35,9 +35,13 @@ def target(item):
     if item.target_type=='commissioning_private_chat':return base+f'#commissioning-chat/private/{item.target_id}'
     if item.target_type=='commissioning':return base+f'#commissioning/project/{item.target_id}'
     if item.target_type=='part':return base+'#parts'
+    if item.target_type=='open_ticket_reminder':return base+'#tickets/open-mine'
     return base+'#notifications'
 
 def allowed(item,now):
+    if item.event_type=='open_ticket_reminder':
+        from .open_ticket_reminders import allowed as reminder_allowed
+        return reminder_allowed(item,now)
     if item.event_type=='push_test':return True
     if item.target_type in ('private_chat','commissioning_private_chat'):
         from .notification_preferences import allows
@@ -71,7 +75,7 @@ def content(request,pk):
 def inbox_content(request,pk):
     item=get_object_or_404(_visible_inbox(request.user,org(request.user)),pk=pk)
     handover_alarm = item.event_type == 'ticket' and item.kind == 'duty_handover_blocked' and item.is_entrapment
-    if (handover_alarm or is_delivery_alarm(item)) and not allowed(item, timezone.now()):
+    if (handover_alarm or is_delivery_alarm(item) or item.event_type=='open_ticket_reminder') and not allowed(item, timezone.now()):
         raise Http404
     return Response({'id':item.pk,'title':item.title,'body':inbox_text(item),'organization_name':item.organization.name,'url':target(item),'read':bool(item.read_at),'urgent':handover_alarm or is_delivery_alarm(item)},headers={'Cache-Control':'private, no-store'})
 
@@ -85,6 +89,16 @@ def deliver(row,config):
         return 'DISABLED'
     from .webpush_health import receipt_token
     payload={'target':'planning' if item.target_type in ('vacation','duty') else 'inbox','organization_id':item.organization_id,'inbox_id':item.pk,'event_id':item.pk,'urgent':delivery_urgent(item),'receipt_token':receipt_token('inbox',row)}
+    if item.event_type=='open_ticket_reminder':
+        from .open_ticket_reminders import expires_at
+        # Re-read wall time after the authorization and ticket checks.
+        sent_at=timezone.now()
+        deadline=expires_at(item,sent_at)
+        ttl=int((deadline-sent_at).total_seconds()) if deadline else 0
+        if ttl<1:
+            return 'DISABLED'
+        payload.update(target='open-ticket-reminder', reminder_until=int(deadline.timestamp()))
+        return send(sub,payload,config,ttl=ttl,urgent=False,minimum_ttl=1)
     return send(sub,payload,config,ttl=86400-(now-item.created_at).total_seconds(),urgent=item.is_entrapment)
 
 def process_batch(limit=20, *, parallel=False):

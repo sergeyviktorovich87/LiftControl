@@ -12,7 +12,7 @@ function safeURL(raw){
  if(typeof raw!=='string'||!raw.startsWith('/?organization='))return false;
  try{const u=new URL(raw,self.location.origin);
   if(/^#(?:chat|commissioning-chat)\/private\/[1-9][0-9]*$/.test(u.hash))return u.origin===self.location.origin&&u.pathname==='/'&&[...u.searchParams].length===1&&/^[1-9][0-9]*$/.test(u.searchParams.get('organization')||'');
-  return u.origin===self.location.origin&&/^[1-9][0-9]*$/.test(u.searchParams.get('organization')||'')&&[...u.searchParams].every(([key,value])=>['organization','ticket','task'].includes(key)&&/^[1-9][0-9]*$/.test(value))&&/^#(?:tickets|tasks|notifications|parts|chat|commissioning-chat|commissioning\/project\/[1-9][0-9]*|vacations\/request\/[1-9][0-9]*|duty)$/.test(u.hash);}catch{return false;}
+  return u.origin===self.location.origin&&/^[1-9][0-9]*$/.test(u.searchParams.get('organization')||'')&&[...u.searchParams].every(([key,value])=>['organization','ticket','task'].includes(key)&&/^[1-9][0-9]*$/.test(value))&&/^#(?:tickets(?:\/open-mine)?|tasks|notifications|parts|chat|commissioning-chat|commissioning\/project\/[1-9][0-9]*|vacations\/request\/[1-9][0-9]*|duty)$/.test(u.hash);}catch{return false;}
 }
 function cursor(key,value){return new Promise(resolve=>{
  const fallback=()=>{if(value!==undefined)memoryCursors.set(key,Math.max(memoryCursors.get(key)||0,value));resolve(memoryCursors.get(key)||0);};
@@ -33,7 +33,7 @@ async function foreground(company){
 function compact(text){return String(text||'').replace(/\s+/g,' ').trim();}
 function notificationActions(url,commands){
  const route=new URL(url,self.location.origin);
- const labels={'#chat':'Открыть чат','#commissioning-chat':'Открыть чат','#tickets':'Открыть заявку','#tasks':'К заданию','#duty':'К графику','#parts':'К запчастям'};
+ const labels={'#chat':'Открыть чат','#commissioning-chat':'Открыть чат','#tickets':'Открыть заявку','#tickets/open-mine':'Открыть мои заявки','#tasks':'К заданию','#duty':'К графику','#parts':'К запчастям'};
  const actions=commands.map(command=>({action:command.name,title:command.label}));
  if(actions.length<2)actions.push({action:'open',title:/^#(?:chat|commissioning-chat)\/private\//.test(route.hash)?'Открыть чат':labels[route.hash]||'Открыть'});
  return actions;
@@ -44,8 +44,9 @@ function queueDisplay(tag,show){
  displayJobs.set(tag,job);job.finally(()=>{if(displayJobs.get(tag)===job)displayJobs.delete(tag);}).catch(()=>{});
  return job;
 }
-function display(tag,id,data,title,body,url,critical,{commands=[],confirm=true,fullBody=false}={}){
+function display(tag,id,data,title,body,url,critical,{commands=[],confirm=true,fullBody=false,expiresAt=Infinity}={}){
  return queueDisplay(tag,async()=>{
+  if(Date.now()>=expiresAt)return;
   const shown=await cursor(tag);
   if(shown>=id){if(shown===id)await receipt(data);return;}
   // A newer temporary preview has no receipt cursor; check the visible OS item too.
@@ -53,6 +54,7 @@ function display(tag,id,data,title,body,url,critical,{commands=[],confirm=true,f
   const visible=await self.registration.getNotifications({tag}).catch(()=>[]);
   if(visible.some(item=>Number(item.data?.event_id)>id))return;
   const active=await foreground(Number(data.organization_id));
+  if(Date.now()>=expiresAt)return;
   await self.registration.showNotification(title.slice(0,120),{body:fullBody?body:body.slice(0,1000),actions:notificationActions(url,commands),icon:PUSH_ICON,tag,silent:active,renotify:critical,requireInteraction:critical,...(active?{}:{vibrate:critical?[600,120,600,120,600]:[250,100,250]}),data:{url,event_id:id,commands}});
   // Leave temporary previews unconfirmed so the delivery worker can retry them.
   if(confirm){await cursor(tag,id);await receipt(data);}
@@ -74,7 +76,10 @@ async function handlePush(data){
  if(!data)return;
  const company=Number(data.organization_id),id=Number(data.event_id);
  if(!Number.isSafeInteger(company)||company<1||!Number.isSafeInteger(id)||id<1)return;
- if(data.target==='planning'||data.target==='inbox'){
+ const reminder=data.target==='open-ticket-reminder';
+ const expiresAt=reminder?data.reminder_until*1000:Infinity;
+ if(reminder&&(!Number.isSafeInteger(data.reminder_until)||Date.now()>=expiresAt))return;
+ if(data.target==='planning'||data.target==='inbox'||reminder){
   const inbox=Number(data.inbox_id);if(!Number.isSafeInteger(inbox)||inbox<1)return;
   let title='Рабочая панель',body='Новое уведомление. Откройте приложение для просмотра.',url=`/?organization=${company}#notifications`,urgent=data.urgent===true,confirm=false;
   try{const response=await privateFetch(`/api/${data.target==='planning'?'planning/notifications':'push/inbox'}/${inbox}/?organization=${company}`);
@@ -86,7 +91,8 @@ async function handlePush(data){
     title=preview?heading+' · '+preview:heading;
     body=[preview,compact(item.organization_name)].filter(Boolean).join(' · ')||body;confirm=true;}
   }catch{}
-  await display(`org-${company}-${data.target}-${inbox}`,id,data,title,body,url,urgent,{confirm});return;
+  if(reminder&&!confirm)return;
+  await display(`org-${company}-${data.target}-${inbox}`,id,data,title,body,url,urgent,{confirm,expiresAt});return;
  }
  const url=ticketURL(data);if(!url)return;
  const personal=data.target==='task',objectId=Number(personal?data.task_id:data.ticket_id),tag=`org-${company}-${personal?'task':'ticket'}-${objectId}`;

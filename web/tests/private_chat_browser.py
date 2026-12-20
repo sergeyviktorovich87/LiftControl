@@ -330,30 +330,30 @@ def exercise_owner_migration_ui(browser, base, company, owner_cookie, staff_cook
     target=f'{major}.{minor}.{patch_version+1}'
     token='a'*64
     calls=[]
-    mode={'state':'migration_approval','challenge':'','post':'network-error','request_id':1}
+    mode={'state':'migration_approval','challenge':'','post':'network-error','request_id':1,'observed':None}
 
     def state(route):
         if route.request.method=='GET':
-            return route.fulfill(json={'installed':installed,'pending':None,'host':{
+            return route.fulfill(json={'installed':installed,'pending':None,'request_state':mode['observed'],'host':{
                 'target':target,'state':mode['state'],'reachable':True,'request_id':mode['request_id'],
                 'migration_challenge':mode['challenge'],'auto_enabled':False
             }})
         calls.append(route.request.post_data_json)
         if mode['post']=='network-error':
             return route.abort('failed')
-        mode.update(state='installing',challenge='',request_id=2)
+        if mode['post']!='queued':mode.update(state='installing',challenge='',request_id=2)
         return route.fulfill(status=202,json={'request_id':2})
 
     path=f'{base}/?organization={company}#settings/application'
     with browser_context(browser,base,staff_cookie,service_workers='block') as context:
         page=context.new_page()
-        page.route('**/api/updates/system/',state)
+        page.route(re.compile(r'/api/updates/system/(?:\?.*)?$'),state)
         page.goto(path)
         expect(page.get_by_text('Обновлением всей системы управляет владелец сервера.',exact=True)).to_be_visible()
         expect(page.get_by_role('button',name='Подтвердить изменение базы',exact=True)).to_have_count(0)
     with browser_context(browser,base,owner_cookie,service_workers='block') as context:
         page=context.new_page()
-        page.route('**/api/updates/system/',state)
+        page.route(re.compile(r'/api/updates/system/(?:\?.*)?$'),state)
         page.goto(path)
         button=page.get_by_role('button',name='Подтвердить изменение базы',exact=True)
         expect(page.get_by_text('Изменение базы: требуется подтверждение через терминал',exact=True)).to_be_visible()
@@ -372,7 +372,11 @@ def exercise_owner_migration_ui(browser, base, company, owner_cookie, staff_cook
         page.once('dialog',lambda dialog:dialog.accept())
         with page.expect_event('requestfailed',lambda req:req.method=='POST' and req.url.endswith('/api/updates/system/')):
             button.click()
-        expect(page.locator('.update-layout [role=alert]')).to_be_visible()
+        alert=page.locator('.update-layout [role=alert]')
+        expect(alert).to_be_visible()
+        with page.expect_response(lambda res:res.request.method=='GET' and '/api/updates/system/' in res.url,timeout=8000):
+            pass  # the real five-second successful status poll must not clear POST error
+        expect(alert).to_be_visible()
         expect(button).to_be_enabled()
         assert calls==[{'action':'confirm_migration','target':target,'challenge':token}]
         mode['post']='confirmed'
@@ -383,6 +387,18 @@ def exercise_owner_migration_ui(browser, base, company, owner_cookie, staff_cook
         expect(page.get_by_role('button',name='Проверить обновления',exact=True)).to_be_disabled()
         expect(button).to_have_count(0)
         assert calls==[{'action':'confirm_migration','target':target,'challenge':token}]*2
+        mode.update(state='migration_approval',challenge=token,post='queued',request_id=1,observed='pending')
+        page.reload()
+        expect(button).to_be_enabled()
+        page.once('dialog',lambda dialog:dialog.accept())
+        button.click()
+        check=page.get_by_role('button',name='Проверить обновления',exact=True)
+        expect(check).to_be_disabled()
+        expect(page.get_by_text('Запрос отправлен',exact=True)).to_be_visible()
+        mode.update(state='deferred',challenge='',observed='expired')
+        expect(page.get_by_text('Служба не приняла запрос в срок. Проверьте обновления заново.',exact=True)).to_be_visible(timeout=9000)
+        expect(check).to_be_enabled()
+        assert len(calls)==3  # timed-out request did not retry automatically
     print('Owner migration settings PWA: legacy fallback, owner only, cancel, network error and in-progress')
 
 
