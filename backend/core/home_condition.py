@@ -113,7 +113,10 @@ def monthly_lift_tickets(request, pk):
     if (before := request.query_params.get('before')) is not None:
         if not before.isascii() or not before.isdecimal() or len(before) > 18:
             raise ValidationError({'before': 'Некорректная страница.'})
-        cursor = get_object_or_404(rows.values('created_at', 'pk'), pk=int(before))
+        cursor = rows.filter(pk=int(before)).values('created_at', 'pk').first()
+        if (request.query_params.get('through') not in (None, through.isoformat()) or cursor is None):
+            return Response({'detail':'Период или список изменился. Откройте первую страницу.'},
+                            status=409, headers={'Cache-Control':'private, no-store'})
         rows = rows.filter(Q(created_at__lt=cursor['created_at'])
                            | Q(created_at=cursor['created_at'], pk__lt=cursor['pk']))
     page = list(rows.values('pk', 'created_at', 'title', 'description', 'priority', 'status', 'repair')[:21])

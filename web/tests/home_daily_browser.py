@@ -235,6 +235,48 @@ async def verify(company,sessions,accepted_time):
                 await history.locator('details > summary').first.click()
                 await expect(history.locator('details[open] .badge').first).to_be_visible()
                 await history.get_by_role('button',name='Понятно',exact=True).click()
+                if width==390:
+                    from urllib.parse import parse_qs, urlparse
+                    monthly_pattern=re.compile(r'/api/home/attention/\d+/monthly/(?:\?.*)?$')
+                    visit={'initial':0,'pages':0}
+                    def modal_page(through,since,ticket,title,next_before):
+                        return {'lift':{'address':'Тестовый лифт','number':'Лифт №1'},'since':since,'through':through,
+                                'total':2,'next_before':next_before,'tickets':[{'id':ticket,'title':title,'status':'NEW',
+                                'priority':'NORMAL','created_at':'2026-12-20T08:00:00Z','description':'','resolution':''}]}
+                    async def monthly_mock(route):
+                        query=parse_qs(urlparse(route.request.url).query)
+                        if not query.get('before'):
+                            visit['initial']+=1
+                            if visit['initial']==1:
+                                return await route.fulfill(json=modal_page('2026-12-20','2026-11-21',142,'Предыдущий период',142))
+                            return await route.fulfill(json=modal_page('2026-12-21','2026-11-22',143,'Первая страница нового периода',143))
+                        visit['pages']+=1
+                        if visit['pages']==1:
+                            assert query['through']==['2026-12-20']
+                            return await route.fulfill(json=modal_page('2026-12-21','2026-11-22',999,'Неподходящая следующая страница',None))
+                        if visit['pages']==2:
+                            assert query['through']==['2026-12-21']
+                            return await route.fulfill(status=503,json={'detail':'Временная ошибка'})
+                        assert query['through']==['2026-12-21']
+                        return await route.fulfill(status=403,json={'detail':'Права отозваны'})
+                    await page.route(monthly_pattern,monthly_mock)
+                    try:
+                        await attention.locator('.home-condition-row').first.click()
+                        await expect(history.get_by_text('Предыдущий период',exact=False)).to_be_visible()
+                        await history.get_by_role('button',name='Ещё заявки',exact=True).click()
+                        await expect(history.get_by_text('Первая страница нового периода',exact=False)).to_be_visible()
+                        await expect(history.get_by_text('Предыдущий период',exact=False)).to_have_count(0)
+                        await expect(history.get_by_text('Неподходящая следующая страница',exact=False)).to_have_count(0)
+                        await history.get_by_role('button',name='Ещё заявки',exact=True).click()
+                        await expect(history.get_by_role('alert')).to_contain_text('Временная ошибка')
+                        await expect(history.get_by_text('Первая страница нового периода',exact=False)).to_be_visible()
+                        await history.get_by_role('button',name='Загрузить заново',exact=True).click()
+                        await history.get_by_role('button',name='Ещё заявки',exact=True).click()
+                        await expect(history.get_by_role('alert')).to_contain_text('История заявок больше недоступна')
+                        await expect(history.locator('details > summary')).to_have_count(0)
+                        await history.get_by_role('button',name='Понятно',exact=True).click()
+                    finally:
+                        await page.unroute(monthly_pattern,monthly_mock)
                 await page.get_by_role('button',name='Открытые',exact=True).click()
                 await expect(page.locator('.daily-ticket').filter(has_text='Сегодня 10').locator('.badge')).to_have_text('Не принята')
                 await expect(page.locator('.daily-ticket').filter(has_text='Выполненная сегодня')).to_have_count(0)
