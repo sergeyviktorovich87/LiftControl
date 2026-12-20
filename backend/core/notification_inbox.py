@@ -17,7 +17,7 @@ from rest_framework.serializers import BooleanField, ChoiceField, IntegerField, 
 
 from .access import MemberAccess, org, role, technician_id, commissioning_access
 from .models import Membership, NotificationInbox, CommissioningAssignment, CommissioningMessage, CommissioningProgress, PersonalTask
-from .models import InspectionReminder, Ticket
+from .models import ChatMessage, InspectionReminder, Ticket
 
 QUIET_TICKET_EVENTS = ('accepted', 'completed', 'resumed')
 IMPORTANT_TICKET_EVENTS = ('created', 'reassigned', 'escalated', 'duty_handover_blocked')
@@ -194,6 +194,8 @@ def _visible_inbox(user, company):
         current_dialogs = visible_dialogs(company.pk, scope, user.pk).values('pk')
         rows = rows.filter(~Q(target_type=target) | Q(target_id__in=current_dialogs))
     current_role = role(user)
+    if current_role == 'DISPATCHER':
+        rows = rows.exclude(target_type='part')
     if current_role != 'MECHANIC':
         rows = rows.exclude(target_type='open_ticket_reminder')
     if current_role not in ('ADMIN','DIRECTOR'):
@@ -377,11 +379,15 @@ def inbox(request):
                     if row.event_type == 'ticket_comment' and row.target_type == 'ticket'},
         ).select_related('building', 'elevator__building', 'second_elevator').prefetch_related('extra_elevators')
     }
+    hide_warehouse = role(request.user) == 'DISPATCHER'
+    chat_bodies = dict(ChatMessage.objects.filter(
+        organization=company, pk__in=[row.event_id for row in rows if row.event_type == 'team_chat'],
+    ).values_list('id', 'body')) if hide_warehouse else None
     result = []
     for row in rows:
         item = {
             'id': row.pk, 'kind': row.kind, 'title': row.title,
-            'body': inbox_text(row),
+            'body': inbox_text(row, hide_warehouse=hide_warehouse, chat_bodies=chat_bodies),
             'target_type': row.target_type, 'target_id': row.target_id,
             'created_at': row.created_at, 'read_at': row.read_at,
             'category': ('commissioning' if separate and row.target_type in ('commissioning', 'commissioning_chat', 'commissioning_private_chat')

@@ -8,7 +8,7 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.response import Response
 
-from .access import MemberAccess, admin_user, audit, org
+from .access import MemberAccess, admin_user, audit, org, role
 from .models import Elevator, LiftDocument, LiftDocumentFolder, Organization
 from .document_files import document_file_response, is_pdf_document, validate_document_upload
 
@@ -140,7 +140,6 @@ def pdf(request, document_id):
     doc = get_object_or_404(rows, pk=document_id)
     if not admin_user(request.user):
         if doc.folder_id:
-            from .access import role
             from .lift_document_folders import catalog
             _, effective, _ = catalog(org(request.user))
             if role(request.user) == 'ADJUSTER' or not effective.get(doc.folder_id):
@@ -172,5 +171,5 @@ def inspection(request, elevator_id):
                       {'date': date.isoformat() if date else None})
     else:
         elevator = get_object_or_404(Elevator, pk=elevator_id, organization=company)
-    acts = _for_lift(_active_documents(company), company, elevator.pk).filter(category=LiftDocument.Category.INSPECTION)
+    acts = [] if role(request.user) == 'DISPATCHER' else _for_lift(_active_documents(company), company, elevator.pk).filter(category=LiftDocument.Category.INSPECTION)
     return Response({'date': elevator.next_inspection_on, 'acts': [_item(doc) for doc in acts]}, headers=PRIVATE)

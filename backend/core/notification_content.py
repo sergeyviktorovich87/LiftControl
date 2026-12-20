@@ -115,7 +115,18 @@ def web_ticket(request, pk):
     }, headers={'Cache-Control': 'private, no-store'})
 
 
-def inbox_text(row):
+def inbox_text(row, *, hide_warehouse=None, chat_bodies=None):
+    if row.event_type == 'team_chat':
+        if hide_warehouse is None:
+            from .models import Membership
+            hide_warehouse = Membership.objects.filter(organization_id=row.organization_id,
+                user_id=row.user_id, role='DISPATCHER', active=True, user__is_superuser=False).exists()
+        if hide_warehouse:
+            body = chat_bodies.get(row.event_id) if chat_bodies is not None else ChatMessage.objects.filter(
+                pk=row.event_id, organization_id=row.organization_id,
+            ).values_list('body', flat=True).first()
+            return (body or 'Вложения / карточка') if body is not None else ''
+
     if row.event_type == 'private_chat_message':
         return ''
     if row.body:

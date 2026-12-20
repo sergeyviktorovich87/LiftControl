@@ -100,12 +100,24 @@ def technician_id(user):
     return m.technician_id if m else None
 
 
+def dispatcher_restricted_resource(path):
+    # DRF's optional .json suffix must not bypass the same resource rule.
+    segments = [part.split('.', 1)[0] for part in path.removeprefix('/api/').strip('/').split('/')]
+    section = segments[0]
+    return (section in ('warehouse', 'parts', 'documents', 'document-folders',
+                        'lift-documents', 'lift-document-folders')
+            or section == 'elevators' and len(segments) >= 3 and segments[2] == 'documents'
+            or section == 'maintenance' and len(segments) >= 3 and segments[2] == 'journal')
+
+
 class MemberAccess(BasePermission):
     def has_permission(self, request, view):
         if not (request.user.is_authenticated and request.user.is_active):
             return False
         select_organization(request)
         current = membership(request.user)
+        if current and current.role == 'DISPATCHER' and not request.user.is_superuser and dispatcher_restricted_resource(request.path):
+            return False
         if current and current.role == 'ADJUSTER' and not request.user.is_superuser:
             # External adjusters must never enter maintenance, tickets, tasks,
             # chat, media library or staff APIs through a direct URL.
