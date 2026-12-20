@@ -1,7 +1,7 @@
 {
   "name": "liftcontrol-web",
   "private": true,
-  "version": "0.13.124",
+  "version": "0.13.125",
   "type": "module",
   "scripts": {
     "dev": "vite",
