@@ -30,6 +30,8 @@ jobs:
         run: |
           export MECHANICS_CHROME="$(command -v google-chrome || command -v chromium)"
           node web/tool/check-mechanics.cjs
+          npx --prefix web playwright install --with-deps webkit
+          MECHANICS_WEBKIT=1 node web/tool/check-mechanics.cjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
