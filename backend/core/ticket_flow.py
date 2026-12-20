@@ -240,7 +240,8 @@ def can_acknowledge_entrapment(user, ticket):
         latest = ticket.events.filter(action__in=DISPATCH).order_by('-pk').values_list('action', flat=True).first()
         if latest == 'reassigned' and ticket.assigned_to_id:
             return technician_id(user) == ticket.assigned_to_id
-        if latest == 'escalated':
+        # An explicitly assigned new call also needs a confirmer during a duty gap.
+        if latest in ('created', 'escalated'):
             if is_on_duty(user):
                 return True
             if technician_id(user) != ticket.responsible_id:

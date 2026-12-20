@@ -402,3 +402,53 @@ class PushReliabilityTests(TestCase):
         self.assertEqual(ticket.events.filter(action='entrapment_acknowledged',pk__gt=event.pk).count(),1)
         self.assertEqual(ticket.events.filter(action='escalated').count(),1)
         self.assertEqual(TicketDeliveryReceipt.objects.get(event=event).recipient_id,self.worker.pk)
+
+    def test_created_assigned_entrapment_can_be_acknowledged_during_duty_gap(self):
+        ticket_data = self.client.post('/api/tickets/', {
+            'elevator': self.lift.pk, 'title': 'Люди в кабине', 'priority': 'ENTRAPMENT',
+            'assigned_to': self.tech.pk,
+        }, format='json')
+        self.assertEqual(ticket_data.status_code, 201, ticket_data.data)
+        ticket = Ticket.objects.get(pk=ticket_data.data['id'])
+        event = ticket.events.get(action='created')
+        receipt = TicketDeliveryReceipt.objects.get(event=event)
+        self.assertEqual(receipt.recipient_id, self.worker.pk)
+        assigned = APIClient()
+        self.assertTrue(assigned.login(username='worker', password='long-test-password'))
+        url = f'/api/tickets/{ticket.pk}/'
+        worker_card = assigned.get(url)
+        self.assertTrue(worker_card.data['can_accept'])
+        self.assertTrue(worker_card.data['can_acknowledge_entrapment'])
+        pushed = assigned.get(f'/api/push/ticket/{ticket.pk}/', {
+            'organization': self.company.pk, 'event': event.pk, 'recipient': self.worker.pk,
+        })
+        self.assertEqual(pushed.status_code, 200, pushed.data)
+        self.assertTrue(pushed.data['can_acknowledge_entrapment'])
+        observer = self.user('created-alarm-observer', 'MECHANIC',
+                             Technician.objects.create(full_name='Другой механик'))
+        observed = APIClient()
+        observed.force_authenticate(observer)
+        self.assertEqual(observed.post(url+'acknowledge-entrapment/', {}, format='json').status_code, 403)
+
+        from .models import DutyShift
+        now = timezone.now()
+        shift = DutyShift.objects.create(organization=self.company, technician=Membership.objects.get(user=observer, organization=self.company).technician,
+                                         start=now, end=now+timedelta(hours=1))
+        self.assertEqual(assigned.post(url+'acknowledge-entrapment/', {}, format='json').status_code, 403)
+        self.assertTrue(observed.get(url).data['can_acknowledge_entrapment'])
+        shift.delete()
+        result = assigned.post(url+'acknowledge-entrapment/', {
+            'push_context': {'recipient': self.worker.pk, 'updated_at': pushed.data['updated_at']},
+        }, format='json')
+        self.assertEqual(result.status_code, 200, result.data)
+        self.assertEqual(ticket.events.filter(action='entrapment_acknowledged').count(), 1)
+        receipt.refresh_from_db()
+        self.assertIsNone(receipt.received_at)
+        self.assertIsNone(receipt.read_at)
+        unassigned = self.client.post('/api/tickets/', {
+            'elevator': self.lift.pk, 'title': 'Люди в кабине', 'priority': 'ENTRAPMENT',
+        }, format='json')
+        self.assertEqual(unassigned.status_code, 201, unassigned.data)
+        self.assertFalse(unassigned.data['assigned_to'])
+        self.assertEqual(assigned.post(f"/api/tickets/{unassigned.data['id']}/acknowledge-entrapment/",
+                                       {}, format='json').status_code, 403)
