@@ -114,6 +114,24 @@ def monthly_ticket_leaders(company, now):
     return {worker: badge for worker, tickets in counts.items() if len(tickets) == minimum}
 
 
+def duty_monthly_ticket_leader(company, technician_id, now):
+    from django.core.cache import cache
+    month = now.astimezone(ZoneInfo(company.timezone)).strftime('%Y-%m')
+    key = f'duty-monthly-ticket-leaders:v1:{company.pk}:{company.timezone}:{month}'
+    leaders = cache.get(key)
+    if leaders is None:
+        leaders = monthly_ticket_leaders(company, now)
+        cache.set(key, leaders, 30)
+    badge = leaders.get(technician_id)
+    if badge and Membership.objects.filter(
+        organization=company, role='MECHANIC', active=True, user__is_active=True,
+        technician_id=technician_id, technician__organization=company,
+        technician__active=True, technician__role='MECHANIC',
+    ).exists():
+        return badge
+    return None
+
+
 @api_view(['GET'])
 @permission_classes([MemberAccess])
 def staff(request):

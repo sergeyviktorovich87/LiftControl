@@ -75,6 +75,8 @@ def me(request):
     duty = shift_data(shift)
     if duty is not None:
         duty['avatar_url'] = technician_avatar_url(organization, shift.technician_id)
+        from .mechanics import duty_monthly_ticket_leader
+        duty['monthly_ticket_leader'] = duty_monthly_ticket_leader(organization, shift.technician_id, timezone.now())
     route = decision(organization, shift, timezone.now())
     incoming = early_shift(organization, timezone.now(), shift)[1] if shift and role(request.user) == 'MECHANIC' else None
     if incoming and incoming.technician_id != technician_id(request.user):

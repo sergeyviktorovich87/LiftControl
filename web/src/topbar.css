@@ -153,3 +153,16 @@
 @media (max-width:860px) {
  .topbar .page-back-button { min-width: 44px; min-height: 44px; }
 }
+
+.topbar-duty-picture { position: relative; flex: none; }
+.topbar-duty-medal {
+ position: absolute; inset-inline-end: -4px; inset-block-end: -4px;
+ display: grid; place-items: center; width: 18px; height: 18px;
+ border: 1px solid var(--line); border-radius: 50%; color: var(--green); background: var(--surface);
+}
+.topbar-duty-visually-hidden {
+ position: absolute; width: 1px; height: 1px; padding: 0;
+ overflow: hidden; white-space: nowrap; clip-path: inset(50%);
+}
+
+.topbar-duty .duty-acceptance.unverified .duty-indicator { display: none; }
