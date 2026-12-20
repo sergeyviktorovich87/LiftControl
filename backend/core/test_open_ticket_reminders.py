@@ -1,0 +1,70 @@
+from datetime import datetime, timedelta, timezone
+
+from django.contrib.auth import get_user_model
+from django.test import TestCase
+
+from .models import (Membership, NotificationInbox, NotificationPreference, Organization,
+                     PlanningPushDelivery, PushSubscription, Technician, Ticket)
+from .open_ticket_reminders import TARGET, allowed, process_reminders
+
+
+class OpenTicketRemindersTests(TestCase):
+    def setUp(self):
+        self.company = Organization.objects.get(pk=1)
+        self.company.timezone = 'Asia/Yakutsk'
+        self.company.save(update_fields=['timezone'])
+        self.mechanic = get_user_model().objects.create_user(username='reminder-receiver')
+        self.technician = Technician.objects.create(organization=self.company, full_name='Механик')
+        self.membership = Membership.objects.create(
+            organization=self.company, user=self.mechanic, technician=self.technician,
+            role='MECHANIC',
+        )
+        self.sub = PushSubscription.objects.create(
+            organization=self.company, user=self.mechanic,
+            endpoint='https://fcm.googleapis.com/fcm/send/summary-receiver',
+            p256dh='test-key', auth='test-auth',
+        )
+        self.start = datetime(2026, 12, 21, 0, 0, tzinfo=timezone.utc)
+
+    def ticket(self, status=Ticket.Status.NEW, assigned=True):
+        return Ticket.objects.create(
+            organization=self.company, created_by=self.mechanic, title='Проверка',
+            status=status, assigned_to=self.technician if assigned else None,
+        )
+
+    def test_only_morning_and_durable_dedup(self):
+        self.ticket()
+        self.assertEqual(process_reminders(self.start - timedelta(minutes=1)), 0)
+        self.assertEqual(process_reminders(self.start - timedelta(days=1)), 0)
+        self.assertEqual(process_reminders(self.start + timedelta(minutes=16)), 0)
+        self.assertEqual(process_reminders(self.start), 1)
+        self.assertEqual(process_reminders(self.start + timedelta(minutes=2)), 0)
+        item = NotificationInbox.objects.get(event_type=TARGET)
+        self.assertEqual(item.user_id, self.mechanic.pk)
+        self.assertFalse(item.is_entrapment)
+        self.assertEqual(PlanningPushDelivery.objects.filter(notification=item).count(), 1)
+        self.assertTrue(allowed(item, self.start + timedelta(minutes=1)))
+
+    def test_assigned_open_only_and_current_permission_rechecked(self):
+        self.ticket(Ticket.Status.DONE)
+        self.ticket(Ticket.Status.CANCELED)
+        self.ticket(assigned=False)
+        self.assertEqual(process_reminders(self.start), 0)
+        open_ticket = self.ticket()
+        pref = NotificationPreference.objects.create(
+            organization=self.company, user=self.mechanic, updates=False,
+        )
+        self.assertEqual(process_reminders(self.start), 0)
+        pref.updates = True
+        pref.save(update_fields=['updates'])
+        self.assertEqual(process_reminders(self.start), 1)
+        item = NotificationInbox.objects.get(event_type=TARGET)
+        open_ticket.status = Ticket.Status.DONE
+        open_ticket.save(update_fields=['status'])
+        self.assertFalse(allowed(item, self.start))
+        open_ticket.status = Ticket.Status.NEW
+        open_ticket.save(update_fields=['status'])
+        self.assertTrue(allowed(item, self.start))
+        self.membership.active = False
+        self.membership.save(update_fields=['active'])
+        self.assertFalse(allowed(item, self.start))

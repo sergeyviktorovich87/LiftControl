@@ -35,9 +35,13 @@ def target(item):
     if item.target_type=='commissioning_private_chat':return base+f'#commissioning-chat/private/{item.target_id}'
     if item.target_type=='commissioning':return base+f'#commissioning/project/{item.target_id}'
     if item.target_type=='part':return base+'#parts'
+    if item.target_type=='open_ticket_reminder':return base+'#tickets'
     return base+'#notifications'
 
 def allowed(item,now):
+    if item.event_type=='open_ticket_reminder':
+        from .open_ticket_reminders import allowed as reminder_allowed
+        return reminder_allowed(item,now)
     if item.event_type=='push_test':return True
     if item.target_type in ('private_chat','commissioning_private_chat'):
         from .notification_preferences import allows
@@ -71,7 +75,7 @@ def content(request,pk):
 def inbox_content(request,pk):
     item=get_object_or_404(_visible_inbox(request.user,org(request.user)),pk=pk)
     handover_alarm = item.event_type == 'ticket' and item.kind == 'duty_handover_blocked' and item.is_entrapment
-    if (handover_alarm or is_delivery_alarm(item)) and not allowed(item, timezone.now()):
+    if (handover_alarm or is_delivery_alarm(item) or item.event_type=='open_ticket_reminder') and not allowed(item, timezone.now()):
         raise Http404
     return Response({'id':item.pk,'title':item.title,'body':inbox_text(item),'organization_name':item.organization.name,'url':target(item),'read':bool(item.read_at),'urgent':handover_alarm or is_delivery_alarm(item)},headers={'Cache-Control':'private, no-store'})
 
