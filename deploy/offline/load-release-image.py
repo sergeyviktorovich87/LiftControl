@@ -16,6 +16,7 @@ def metadata(package):
     raw = json.loads((package / 'SERVER_IMAGE.json').read_text())
     if not (re.fullmatch(r'[0-9a-f]{64}', raw['sha256'])
             and re.fullmatch(r'sha256:[0-9a-f]{64}', raw['image_id'])
+            and ('config_id' not in raw or isinstance(raw['config_id'],str) and re.fullmatch(r'sha256:[0-9a-f]{64}', raw['config_id']))
             and type(raw['bytes']) is int and 0 < raw['bytes'] <= RESERVE
             and type(raw['image_bytes']) is int and 0 < raw['image_bytes'] <= 2 * RESERVE):
         raise ValueError('PREBUILT_INVALID_MANIFEST')
@@ -49,11 +50,24 @@ def inspect(image_id):
     return json.loads(check.stdout)[0] if check.returncode == 0 else None
 
 
+def runtime_image_id(spec):
+    if 'config_id' not in spec:
+        return spec['image_id']  # existing signed releases retain their strict single ID
+    daemon = json.loads(docker('info', '--format', '{{json .}}', capture_output=True, text=True).stdout)
+    status = daemon.get('DriverStatus') or []
+    containerd = ['driver-type','io.containerd.snapshotter.v1'] in status
+    if daemon.get('Driver') == 'overlayfs' and containerd:
+        return spec['image_id']
+    if daemon.get('Driver') == 'overlay2' and not containerd:
+        return spec['config_id']
+    raise ValueError('PREBUILT_UNSUPPORTED_DOCKER_STORAGE')
+
+
 def load(package, version, commit, candidate):
     if not (re.fullmatch(r'\d+\.\d+\.\d+', version) and re.fullmatch(r'[0-9a-f]{40}', commit)):
         raise ValueError('PREBUILT_INVALID_RELEASE')
     spec = metadata(package)
-    image_id = spec['image_id']
+    image_id = runtime_image_id(spec)
     export_tag = f'liftcontrol-api:prebuilt-{commit}'
     filename = f'LiftControl-v{version}-server-image.tar.gz'
     image = inspect(image_id)

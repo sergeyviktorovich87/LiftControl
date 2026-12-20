@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import shutil
 import tempfile
+import tarfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -69,11 +70,27 @@ def main():
         (package/'SOURCE_COMMIT.txt').write_text(args.commit+'\n')
         (package/'VERSION.txt').write_text(version+'\n')
         if args.image_archive:
+            with tarfile.open(args.image_archive, 'r:gz') as exported:
+                rows = json.load(exported.extractfile('manifest.json'))
+                index = json.load(exported.extractfile('index.json'))
+                if len(rows) != 1 or len(index['manifests']) != 1 or index['manifests'][0]['digest'] != args.image_id:
+                    raise ValueError('PREBUILT_EXPORT_MANIFEST_MISMATCH')
+                config_path = rows[0]['Config']
+                if not re.fullmatch(r'blobs/sha256/[0-9a-f]{64}', config_path):
+                    raise ValueError('PREBUILT_EXPORT_CONFIG_PATH')
+                manifest_path = 'blobs/sha256/' + args.image_id.split(':', 1)[1]
+                manifest_bytes = exported.extractfile(manifest_path).read(1048577)
+                config_bytes = exported.extractfile(config_path).read(1048577)
+                manifest_id = 'sha256:' + hashlib.sha256(manifest_bytes).hexdigest()
+                config_id = 'sha256:' + hashlib.sha256(config_bytes).hexdigest()
+                if (manifest_id != args.image_id or config_id != 'sha256:' + config_path.rsplit('/',1)[1]
+                        or json.loads(manifest_bytes)['config']['digest'] != config_id):
+                    raise ValueError('PREBUILT_EXPORT_CONFIG_MISMATCH')
             with args.image_archive.open('rb') as stream:
                 checksum = hashlib.file_digest(stream, 'sha256').hexdigest()
             (package/'SERVER_IMAGE.json').write_text(json.dumps({
                 'sha256': checksum, 'bytes': args.image_archive.stat().st_size,
-                'image_id': args.image_id, 'image_bytes': args.image_bytes,
+                'image_id': args.image_id, 'config_id': config_id, 'image_bytes': args.image_bytes,
             }, sort_keys=True) + '\n')
         files=sorted(path for path in package.rglob('*') if path.is_file())
         manifest=''.join(hashlib.sha256(path.read_bytes()).hexdigest()+'  '+path.relative_to(package).as_posix()+'\n' for path in files)
