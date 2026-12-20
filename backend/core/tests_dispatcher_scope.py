@@ -84,10 +84,10 @@ class DispatcherScopeTests(TestCase):
             })
             self.assertEqual(result.status_code,201,result.data)
             pk = result.data['id']
-            result = self.request('post',f'tickets/{pk}/reassign/',{
+            result = self.request('post',f'tickets/{pk}/assign/',{
                 'assigned_to':self.tech.pk,'reason':'Synthetic dispatcher assignment',
             })
-            self.assertEqual(result.status_code,200,result.data)
+            self.assertEqual(result.status_code,200,getattr(result,'data',None))
             self.assertEqual(result.data['assigned_to'],self.tech.pk)
             self.assertEqual(self.request('get',f'tickets/{pk}/history/').status_code,200)
             self.assertIsNotNone(result.data.get('delivery'))
@@ -96,7 +96,11 @@ class DispatcherScopeTests(TestCase):
         self.enterContext(self.settings(MEDIA_ROOT=folder.name))
         photo = TicketPhoto.objects.create(organization=self.company,ticket_id=pk,uploaded_by=self.admin,
             file=SimpleUploadedFile('sample.jpg', b'synthetic ticket attachment', content_type='image/jpeg'))
-        result = self.request('get',f'tickets/{pk}/photos/{photo.pk}/')
+        detail = self.request('get',f'tickets/{pk}/')
+        attachment = next(row for row in detail.data['photos'] if row['id'] == photo.pk)
+        client = APIClient()
+        client.force_authenticate(self.dispatcher)
+        result = client.get(attachment['url'])
         self.assertEqual(result.status_code,200)
         self.assertEqual(b''.join(result.streaming_content),b'synthetic ticket attachment')
 
