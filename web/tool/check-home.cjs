@@ -119,7 +119,16 @@ const origin=process.env.HOME_TEST_ORIGIN||'http://127.0.0.1:5173';
    meUnavailable=true;
    await page.locator('.topbar-duty').getByText('Статус не подтверждён',{exact:true}).waitFor();
    assert.equal(await page.locator('.topbar-duty-medal, .topbar-duty .duty-acceptance.accepted').count(),0);
+   await page.getByRole('button',{name:'Прошлая смена: Игорь Кантемиров',exact:true}).waitFor();
+   assert.match(await page.locator('.topbar-duty').getAttribute('title'),/актуальный статус не подтверждён/);
    meUnavailable=false;
+   profile.server_time=new Date().toISOString();
+   profile.duty_shift={...profile.duty_shift,id:9,technician:1,technician_name:'Александр Александрович Константинопольский',
+     end:'2099-11-26T00:00:00Z',acknowledged_at:profile.server_time};
+   await home.getByRole('button',{name:'Обновить заявки',exact:true}).click();
+   await page.getByRole('button',{name:'Дежурный: Александр Александрович Константинопольский',exact:true}).waitFor();
+   await page.locator('.topbar-duty .duty-acceptance.accepted').waitFor();
+   await page.locator('.topbar-duty-medal').waitFor();
   }
   profile.duty_shift=null;await home.getByRole('button',{name:'Обновить заявки',exact:true}).click();
   await page.locator('.topbar-duty').getByText('Не назначен',{exact:true}).waitFor();
