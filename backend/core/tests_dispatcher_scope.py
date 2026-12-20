@@ -9,7 +9,8 @@ from rest_framework.test import APIClient
 
 from .models import (
     Building, ChatMessage, Document, Elevator, LiftDocument, LiftDocumentFolder, Membership,
-    NotificationInbox, Organization, PartRequest, Technician, Ticket, TicketPhoto, WarehouseItem,
+    MediaAsset, MediaLink, NotificationInbox, Organization, PartPhoto, PartRequest, Technician,
+    Ticket, TicketPhoto, WarehouseItem,
 )
 
 
@@ -120,3 +121,22 @@ class DispatcherScopeTests(TestCase):
         self.assertEqual(self.request('post','chat/',{'warehouse_item':str(self.stock.code)}).status_code,403)
         self.assertEqual(self.request('post','chat/',{'linked_part':self.part.pk}).status_code,403)
         self.assertEqual(self.request('post','chat/',{'body':'Synthetic ordinary text'}).status_code,201)
+
+    def test_generic_media_route_does_not_expose_standalone_stock_photos(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.enterContext(self.settings(MEDIA_ROOT=folder.name))
+        asset = MediaAsset.objects.create(organization=self.company, uploaded_by=self.admin,
+            original_name='stock.jpg', file=SimpleUploadedFile('stock.jpg',b'synthetic',content_type='image/jpeg'),
+            content_type='image/jpeg', size=9, sha256='d'*64)
+        PartPhoto.objects.create(organization=self.company,part=self.part,asset=asset,uploaded_by=self.admin)
+        self.assertEqual(self.request('get',f'media/{asset.pk}/download/').status_code,404)
+        self.assertEqual(self.request('get','media/').data['count'],0)
+        self.assertEqual(self.request('get',f'media/{asset.pk}/download/',user=self.admin).status_code,200)
+        result = self.request('post','media/uploads/',{
+            'upload_id':str(uuid4()), 'kind':'chat', 'message_key':str(uuid4()), 'linked_part':self.part.pk,
+        })
+        self.assertEqual(result.status_code,403)
+        ticket = Ticket.objects.create(organization=self.company,elevator=self.lift,title='Synthetic ticket')
+        MediaLink.objects.create(asset=asset,ticket=ticket,created_by=self.admin)
+        self.assertEqual(self.request('get',f'media/{asset.pk}/download/').status_code,200)
