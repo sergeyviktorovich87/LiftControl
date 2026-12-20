@@ -5,13 +5,15 @@ const labels={idle:'Проверка ещё не выполнена',checking:'�
 export default function UpdateControls({user}){
  const [value,setValue]=useState(null),[legacy,setLegacy]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[sent,setSent]=useState(0);
  const [actionError,setActionError]=useState(''),[expired,setExpired]=useState(false);
- const requestRef=useRef(0),readId=useRef(0);
+ const requestRef=useRef(0),readId=useRef(0),acceptedRead=useRef(0);
+ const invalidateReads=()=>{acceptedRead.current=++readId.current;};
  const owner=user.is_superuser&&!PREVIEW;
  const refresh=async()=>{
   const read=++readId.current,tracked=requestRef.current;
   try{
    const data=await api(owner?'updates/system/'+(tracked?'?request_id='+tracked:''):'updates/');
-   if(read!==readId.current)return;
+   if(read<=acceptedRead.current)return;
+   acceptedRead.current=read;
    if(owner){
     setValue(data);
     if(tracked&&requestRef.current===tracked&&(['received','expired'].includes(data.request_state)||data.host?.request_id>=tracked)){
@@ -20,14 +22,14 @@ export default function UpdateControls({user}){
     }
    }else setLegacy(data);
    setError('');
-  }catch(e){if(read===readId.current)setError(e.message);}
+  }catch(e){if(read>acceptedRead.current){acceptedRead.current=read;setError(e.message);}}
  };
  useEffect(()=>{
   requestRef.current=0;setSent(0);setActionError('');setExpired(false);
   refresh();
-  if(!owner)return()=>{readId.current++;};
+  if(!owner)return()=>{invalidateReads();};
   const timer=setInterval(()=>{if(!document.hidden)refresh();},5000);
-  return()=>{clearInterval(timer);readId.current++;};
+  return()=>{clearInterval(timer);invalidateReads();};
  },[owner,user.id]);
  const host=value?.host;
  const running=busy||!!value?.pending||!!sent||['checking','installing'].includes(host?.state);
@@ -35,7 +37,7 @@ export default function UpdateControls({user}){
  const send=async(action,target='',challenge='')=>{
   if(action==='confirm_migration'&&!window.confirm('Обновить до версии '+target+' и применить изменения базы данных? Сохраните рабочие данные. Отмена не запустит установку.'))return;
   if(action==='install'&&!window.confirm('Установить версию '+target+'? Панель ненадолго будет недоступна. Сохраните рабочие данные.'))return;
-  setBusy(true);setActionError('');setExpired(false);readId.current++;
+  setBusy(true);setActionError('');setExpired(false);invalidateReads();
   try{const response=await api('updates/system/',{method:'POST',body:{action,target,...(challenge?{challenge}:{})}});requestRef.current=response.request_id;setSent(response.request_id);await refresh();}
   catch(e){setActionError(e.message);}finally{setBusy(false);}
  };
