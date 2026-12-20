@@ -68,7 +68,7 @@ class MechanicDirectoryTests(TestCase):
   target = self.lifts[0]
   first = Ticket.objects.create(organization=self.org, elevator=self.lifts[1], second_elevator=target, title='Два лифта')
   first.extra_elevators.add(target)
-  extra = Ticket.objects.create(organization=self.org, elevator=self.lifts[1], title='Дополнительный лифт')
+  extra = Ticket.objects.create(organization=self.org, elevator=self.lifts[1], second_elevator=self.lifts[2], title='Дополнительный лифт')
   extra.extra_elevators.add(target)
   Ticket.objects.create(organization=self.org, elevator=target, title='Отмена', status='CANCELED')
   result = self.call(self.worker, f'mechanics/{self.a.pk}/lifts/').data
