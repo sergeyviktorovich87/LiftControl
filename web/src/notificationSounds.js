@@ -27,16 +27,17 @@ export async function playTone(tone,volume=50){
 export function useNotificationSounds(user){
  useEffect(()=>{
   if(PREVIEW||!user?.id)return;
-  const abort=new AbortController();let cursor=null,busy=false;
+  const abort=new AbortController();let cursor=null,busy=false,soundEpoch=0;
   const unlock=()=>{if(soundSettings(user).enabled&&audio?.state==='suspended')audio.resume().catch(()=>{});};
-  const reset=()=>{cursor=null;};
+  const reset=()=>{cursor=null;soundEpoch++;};
   const poll=async()=>{
    const settings=soundSettings(user);
    if(document.hidden||!settings.enabled){cursor=null;return;}
    if(busy)return;busy=true;
+   const epoch=soundEpoch;
    try{
     const value=await api('notifications/sounds/'+(cursor===null?'':'?after='+cursor),{signal:abort.signal});
-    if(abort.signal.aborted)return;
+    if(abort.signal.aborted||epoch!==soundEpoch)return;
     const bootstrap=cursor===null;cursor=value.after;
     if(bootstrap||!value.events?.length||!audio||audio.state!=='running'||document.hidden||!soundSettings(user).enabled)return;
     const announce=async()=>{
@@ -48,7 +49,14 @@ export function useNotificationSounds(user){
     if(navigator.locks)await navigator.locks.request(key(user),announce);else await announce();
    }catch(error){if(!abort.signal.aborted)record('notification','foreground',error.name||'error');}finally{busy=false;}
   };
-  const respond=event=>{if(event.data?.type==='liftcontrol-sound-state'&&event.ports?.[0])event.ports[0].postMessage({active:!document.hidden&&Number(event.data.organization)===user.organization_id&&soundSettings(user).enabled&&audio?.state==='running'});};
+  const respond=event=>{
+   if(event.data?.type!=='liftcontrol-sound-state'||!event.ports?.[0])return;
+   const settings=soundSettings(user);
+   const active=!document.hidden&&Number(event.data.organization)===user.organization_id&&settings.enabled&&audio?.state==='running';
+   // Being visible with an unlocked audio context does not mean the initial
+   // (intentionally silent) foreground poll has completed.
+   event.ports[0].postMessage({active,criticalReady:active&&cursor!==null&&settings.important!=='off'&&settings.volume>0});
+  };
   navigator.serviceWorker?.addEventListener('message',respond);
   const activate=()=>{const settings=soundSettings(user);if(settings.enabled&&!audio){const Audio=window.AudioContext||window.webkitAudioContext;if(Audio)audio=new Audio();}unlock();};
   document.addEventListener('pointerdown',activate);document.addEventListener('keydown',activate);
