@@ -266,17 +266,36 @@ const sectionTitles={profile:'Профиль',notifications:'Уведомлен�
   }
   if(role==='MECHANIC'){
    await page.setViewportSize({width:390,height:844});
-   // Clear the flags before entering Home: showing notes there can claim the
-   // flag again in the interval before reload and consume the test dialog.
-   await page.evaluate(current=>{
-    localStorage.removeItem('liftcontrol:pwa-swipe-hint-seen');
+   // Reset only in the new launch document before the app can claim either
+   // one-time flag. Keep subsequent reloads as real persistence checks.
+   await page.addInitScript(current=>{
+    const url=new URL(location.href);
+    if(url.searchParams.get('test-first-swipe-launch')!=='1')return;
+    url.searchParams.delete('test-first-swipe-launch');
+    history.replaceState(history.state,'',url);
+    const key='liftcontrol:pwa-swipe-hint-seen';
+    const launch=window.__firstSwipeLaunch={previouslySeen:!!localStorage.getItem(key),shown:false,behindNotes:false};
+    localStorage.removeItem(key);
     localStorage.removeItem('liftcontrol-whats-new:'+current);
+    // Observe the actual short-lived element from before the app starts;
+    // a busy runner may not resume the test within its visible interval.
+    const watch=new MutationObserver(()=>{
+     const hint=document.querySelector('.pwa-swipe-hint');
+     if(!hint?.getClientRects().length)return;
+     launch.shown=true;
+     launch.behindNotes=!!document.querySelector('[aria-modal="true"][aria-label="Что нового"]');
+     watch.disconnect();
+    });
+    watch.observe(document,{subtree:true,childList:true});
    },version);
-   await page.goto('about:blank');
-   await page.goto(origin+'/#home');
+   await page.goto(origin+'/?test-first-swipe-launch=1#home');
    await dismissWhatsNew(page);
    const hint=page.locator('.pwa-swipe-hint');
-   await hint.waitFor();
+   await page.waitForFunction(()=>window.__firstSwipeLaunch?.shown);
+   const firstLaunch=await page.evaluate(()=>({...window.__firstSwipeLaunch,seen:localStorage.getItem('liftcontrol:pwa-swipe-hint-seen')}));
+   assert.equal(firstLaunch.behindNotes,false,'The real hint is not hidden under release notes');
+   assert.equal(firstLaunch.seen,'1','First launch persists the hint marker');
+   console.log('PASS first swipe hint: visible after notes, marker persisted; previous marker was '+(firstLaunch.previouslySeen?'set':'absent'));
    await page.getByRole('button',{name:'Открыть боковое меню'}).waitFor();
    await page.getByRole('button',{name:'Открыть боковое меню'}).click();
    const drawer=page.locator('.sidebar.open');
@@ -303,6 +322,8 @@ const sectionTitles={profile:'Профиль',notifications:'Уведомлен�
    await hint.waitFor({state:'detached'});
    await page.reload();
    await page.locator('.topbar-swipe').waitFor();
+   assert.equal(await page.evaluate(()=>window.__firstSwipeLaunch),undefined,'Subsequent reload does not reset launch markers');
+   assert.equal(await page.evaluate(()=>localStorage.getItem('liftcontrol:pwa-swipe-hint-seen')),'1','The hint marker survives a subsequent reload');
    const session=await context.newCDPSession(page);
    const touch=(type,x,y)=>session.send('Input.dispatchTouchEvent',{type,touchPoints:type==='touchEnd'?[]:[{x,y}]});
    await touch('touchStart',18,260);
