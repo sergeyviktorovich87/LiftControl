@@ -28,7 +28,37 @@ async def verify(company,sessions,accepted_time):
                 context=await browser.new_context(viewport={'width':width,'height':920},service_workers='block')
                 await context.add_cookies([{'name':'sessionid','value':sessions[0],'url':ORIGIN}])
                 page=await context.new_page();errors=[]
-                page.on('pageerror',lambda error:errors.append(str(error)))
+                revision_trace=[]
+                track=engine_name=='webkit' and width==390
+                if track:
+                    def trace_revision(kind, url, extra=''):
+                        if '/api/notifications/revision/' in url:
+                            revision_trace.append((round(time.monotonic(),3),kind,url,str(extra)))
+                    page.on('request',lambda r:trace_revision('request',r.url))
+                    page.on('response',lambda r:trace_revision('response',r.url,r.status))
+                    page.on('requestfailed',lambda r:trace_revision('requestfailed',r.url,r.failure))
+                    page.on('requestfinished',lambda r:trace_revision('requestfinished',r.url))
+                    page.on('framenavigated',lambda f:revision_trace.append((round(time.monotonic(),3),'navigation',f.url,'')) if f==page.main_frame else None)
+                    page.on('console',lambda msg:revision_trace.append((round(time.monotonic(),3),'console',page.url,msg.text)) if msg.text.startswith('revision-probe:') else None)
+                    await page.add_init_script("""(() => {
+                     const report=(kind,detail='')=>console.info('revision-probe:'+JSON.stringify({kind,detail,url:location.href,hidden:document.hidden}));
+                     window.addEventListener('unhandledrejection',event=>report('unhandledrejection',String(event.reason)));
+                     window.addEventListener('error',event=>report('error',String(event.message)));
+                     window.addEventListener('pagehide',()=>report('pagehide'));
+                     document.addEventListener('visibilitychange',()=>report('visibility'));
+                     const original=window.fetch;
+                     window.fetch=function(input,init){
+                      if(String(input).includes('/api/notifications/revision/')){
+                       report('fetch');
+                       init?.signal?.addEventListener('abort',()=>report('abort'),{once:true});
+                      }
+                      return original.apply(this,arguments);
+                     };
+                    })()""")
+                def remember_error(error):
+                    errors.append(str(error))
+                    if track:revision_trace.append((round(time.monotonic(),3),'pageerror',page.url,str(getattr(error,'stack',error))))
+                page.on('pageerror',remember_error)
                 if width==390:
                     # Model an app opened from its home-screen icon; keep API
                     # fixtures independent of actual OS PWA installation.
@@ -302,6 +332,8 @@ async def verify(company,sessions,accepted_time):
                 await expect(page.locator('.daily-ticket')).to_have_count(10)
                 await page.evaluate('scrollTo(0,0)')
                 await page.screenshot(path=f'/tmp/lift-home-daily-{engine_name}-{width}.png',full_page=True)
+                if track:
+                    for entry in revision_trace: print('WEBKIT_REVISION_PROBE',entry,flush=True)
                 assert not errors,errors
                 await context.close()
             # Opening an alert must bypass What's New and recover from a
