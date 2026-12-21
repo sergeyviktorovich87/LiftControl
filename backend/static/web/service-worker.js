@@ -53,7 +53,9 @@ function display(tag,id,data,title,body,url,critical,{commands=[],confirm=true,f
   // Use strict greater-than so a retry can enrich the same notification.
   const visible=await self.registration.getNotifications({tag}).catch(()=>[]);
   if(visible.some(item=>Number(item.data?.event_id)>id))return;
-  const active=await foreground(Number(data.organization_id));
+  // A visible tab can disappear before its sound poll. Never transfer an
+  // already-authorized critical alert to an unconfirmed foreground sound.
+  const active=!critical&&await foreground(Number(data.organization_id));
   if(Date.now()>=expiresAt)return;
   await self.registration.showNotification(title.slice(0,120),{body:fullBody?body:body.slice(0,1000),actions:notificationActions(url,commands),icon:PUSH_ICON,tag,silent:active,renotify:critical,requireInteraction:critical,...(active?{}:{vibrate:critical?[600,120,600,120,600]:[250,100,250]}),data:{url,event_id:id,commands}});
   // Leave temporary previews unconfirmed so the delivery worker can retry them.
