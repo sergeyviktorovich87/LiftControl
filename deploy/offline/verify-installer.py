@@ -4,6 +4,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tarfile
@@ -13,6 +14,29 @@ import urllib.request
 
 def run(*args,**kwargs):
     return subprocess.run(args,check=True,**kwargs)
+
+
+
+def verify_installed_wallpaper_cache(command, root):
+    list_files = "import json;from pathlib import Path;print(json.dumps(sorted(p.name for p in Path('/app/staticfiles/web/assets').glob('*.webp'))))"
+    names = json.loads(run(*command, 'exec', '-T', 'api', 'python', '-c', list_files,
+                           cwd=root, capture_output=True, text=True).stdout)
+    actual = {}
+    for name in names:
+        match = re.fullmatch(r'(city|deer|river)-[A-Za-z0-9_-]{8}\.webp', name)
+        if match:
+            assert match[1] not in actual, names
+            actual[match[1]] = name
+    assert set(actual) == {'city', 'deer', 'river'}, names
+    for name in actual.values():
+        url = 'http://127.0.0.1:18080/static/web/assets/' + name
+        with urllib.request.urlopen(url, timeout=5) as response:
+            assert response.headers.get('Content-Type') == 'image/webp', name
+            assert response.headers.get('Cache-Control') == 'public, max-age=31536000, immutable', name
+            assert response.read(12).startswith(b'RIFF'), name
+    with urllib.request.urlopen('http://127.0.0.1:18080/sw.js', timeout=5) as response:
+        assert response.headers.get('Cache-Control') == 'no-cache'
+    print('INSTALLED PUBLIC WALLPAPER CACHE VERIFIED')
 
 
 def main():
@@ -117,6 +141,7 @@ secrets:
             'run_inspection_reminders','--once',cwd=root)
         check=f"""import hashlib;from core.models import Ticket,TicketPhoto,MediaAsset,HomePreference;from django.core.files.storage import default_storage;from django.test import Client;from django.conf import settings;assert settings.FILE_UPLOAD_TEMP_DIR=='/app/upload_tmp';t=Ticket.objects.get();p=TicketPhoto.objects.get();a=MediaAsset.objects.get();assert t.description=='Keep report';h,_=HomePreference.objects.get_or_create(organization_id=1,defaults=dict(attention_count=4));assert h.attention_count==4;assert t.priority=='ENTRAPMENT' and t.status=='NEW';assert a.file.name.startswith('org_1/');assert p.asset_id==a.pk;assert p.file.name!=a.file.name;assert default_storage.exists(p.file.name);assert hashlib.sha256(p.file.read()).hexdigest()==a.sha256;assert hashlib.sha256(a.file.read()).hexdigest()==a.sha256;assert a.preview.size>0;assert Client(HTTP_HOST='localhost').get('/api/health/').json()['version']=={version!r};print('MIGRATED ORIGINAL AND LEGACY PATH VERIFIED')"""
         run(*current,'exec','-T','api','python','manage.py','shell','-c',check,cwd=root)
+        verify_installed_wallpaper_cache(current, root)
         worker = 'inspection-reminder-worker'
         run(*current, 'stop', worker, cwd=root)
         status_file = root / 'updates' / 'host-worker-status.json'
