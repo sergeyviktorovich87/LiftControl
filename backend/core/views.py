@@ -44,6 +44,8 @@ def me(request):
     organization = org(request.user)
     from .organizations import available_organizations
     from .avatars import own_avatar_url, technician_avatar_url
+    from .appearance_defaults import organization_preferences
+    appearance = {'appearance_defaults_api': 1, 'appearance_defaults': organization_preferences(organization.pk)}
     avatar = own_avatar_url(request.user, organization)
     pwa_icon = organization_icon_url(organization.name, 192)
     is_adjuster = role(request.user) == 'ADJUSTER'
@@ -52,6 +54,7 @@ def me(request):
     private_chat_enabled = eligible_people(organization.pk, COMMISSIONING if is_adjuster else OPERATIONS).filter(user_id=request.user.pk).exists()
     if is_adjuster:
         return Response({
+            **appearance,
             'id': request.user.pk, 'name': request.user.get_full_name() or request.user.username,
             'avatar_api': 1, 'avatar_url': avatar, 'pwa_icon_url': pwa_icon,
             'role': 'ADJUSTER', 'organization': organization.name, 'organization_id': organization.pk,
@@ -81,7 +84,7 @@ def me(request):
     incoming = early_shift(organization, timezone.now(), shift)[1] if shift and role(request.user) == 'MECHANIC' else None
     if incoming and incoming.technician_id != technician_id(request.user):
         incoming = None
-    return Response({'avatar_api': 1, 'avatar_url': avatar, 'pwa_icon_url': pwa_icon, 'staff_directory_api': 1,
+    return Response({**appearance, 'avatar_api': 1, 'avatar_url': avatar, 'pwa_icon_url': pwa_icon, 'staff_directory_api': 1,
         'commissioning_only':False, 'can_commissioning':has_commissioning, 'commissioning_sync_api':1,
         'private_chat_api': int(private_chat_enabled), 'presence_api':1,
         'notification_live_api':1, 'notification_counts_api':1, 'notification_push_read_api':1, 'lift_documents_api':1, 'commissioning_notification_tabs':1,

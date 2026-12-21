@@ -87,7 +87,7 @@ export default function SettingsPage({user,data,onChanged,onAvatarChange,appeara
      </>)}
      {panel('notifications',<><PushControls user={user}/><SoundControls user={user}/><NotificationPreferences key={user.organization_id} user={user}/></>)}
      {user.can_configure_home===true&&panel('home',<HomePreferences key={user.organization_id} user={user}/>)}
-     {panel('appearance',<AppearanceSettings user={user} value={appearance} onSave={onAppearance} onNotice={onNotice}/>)}
+     {panel('appearance',<AppearanceSettings user={user} value={appearance} onSave={onAppearance} onNotice={onNotice} onDefaultsChanged={()=>onChanged(true)}/>)}
      {canConfigureRouting&&panel('work-schedule',<RoutingCalendar user={user} onSaved={()=>onChanged(true)}/>)}
      {panel('organizations',<OrganizationControls section="organizations" user={user} data={data} onChanged={onChanged}/>)}
      {user.can_manage_access&&panel('team',<><OrganizationControls section="team" user={user} data={data} onChanged={onChanged}/>{!PREVIEW&&user.is_superuser&&<div className="setting-row"><div><h2>Расширенное управление доступом</h2><p>Служебное управление учётными записями владельцем сервера.</p><a className="button" href="/admin/auth/user/"><ShieldCheck size={17}/>Управление доступом</a></div></div>}</>)}

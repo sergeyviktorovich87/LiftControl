@@ -1,0 +1,5 @@
+@media(max-width:760px){.home-heading > div:first-child{width:auto}.home-heading .actions{position:static}}
+body{background:#0b1524;color:#edf5ff}
+.fixture{min-height:100vh}
+.season-test-card{padding:14px;border:1px solid #293d57;border-radius:12px;background:#142236;min-height:180px}
+.season-test-card h2{margin:0 0 18px;font-size:18px}

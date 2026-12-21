@@ -43,6 +43,7 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--package', required=True)
     parser.add_argument('--baseline-image', default='liftcontrol-api:baseline08')
+    parser.add_argument('--seasonal-rollback-image')
     options=parser.parse_args()
     if os.environ.get('GITHUB_ACTIONS')!='true' or os.geteuid()!=0:
         raise RuntimeError('Only an isolated root GitHub Actions runner is supported')
@@ -142,6 +143,30 @@ secrets:
         check=f"""import hashlib;from core.models import Ticket,TicketPhoto,MediaAsset,HomePreference;from django.core.files.storage import default_storage;from django.test import Client;from django.conf import settings;assert settings.FILE_UPLOAD_TEMP_DIR=='/app/upload_tmp';t=Ticket.objects.get();p=TicketPhoto.objects.get();a=MediaAsset.objects.get();assert t.description=='Keep report';h,_=HomePreference.objects.get_or_create(organization_id=1,defaults=dict(attention_count=4));assert h.attention_count==4;assert t.priority=='ENTRAPMENT' and t.status=='NEW';assert a.file.name.startswith('org_1/');assert p.asset_id==a.pk;assert p.file.name!=a.file.name;assert default_storage.exists(p.file.name);assert hashlib.sha256(p.file.read()).hexdigest()==a.sha256;assert hashlib.sha256(a.file.read()).hexdigest()==a.sha256;assert a.preview.size>0;assert Client(HTTP_HOST='localhost').get('/api/health/').json()['version']=={version!r};print('MIGRATED ORIGINAL AND LEGACY PATH VERIFIED')"""
         run(*current,'exec','-T','api','python','manage.py','shell','-c',check,cwd=root)
         verify_installed_wallpaper_cache(current, root)
+        # Install and re-run the real package before the archive is captured.
+        # A selected-field appearance reset and existing HomePreference both must survive.
+        policy_create = """from django.contrib.auth import get_user_model
+from django.test import Client
+owner = get_user_model().objects.filter(is_superuser=True).first()
+if owner is None:
+    owner = get_user_model().objects.create_superuser('backup-check', password=None)
+client = Client(HTTP_HOST='localhost')
+client.force_login(owner)
+url = '/api/appearance-defaults/'
+payload = dict(scope='organization', organization_id=1, values=dict(season='winter', density='compact'), expected_revisions={'1': 0})
+assert client.patch(url, data=payload, content_type='application/json').status_code == 200
+payload.update(values=dict(season='spring'), expected_revisions={'1': 1}, replace_personal=True, confirm_replace=True)
+assert client.patch(url, data=payload, content_type='application/json').status_code == 200
+"""
+        policy_check = """from core.models import AppearanceDefault, HomePreference, AuditEvent
+row = AppearanceDefault.objects.get(organization_id=1)
+assert (row.generation, row.values, row.reset) == (2, {'season': 'spring', 'density': 'compact'}, {'season': 1})
+assert HomePreference.objects.get(organization_id=1).attention_count == 4
+assert AuditEvent.objects.filter(organization_id=1, action='appearance.defaults.updated').count() == 2
+print('POSTGRES APPEARANCE POLICY AND EXISTING HOME PREFERENCES VERIFIED')
+"""
+        if (Path(__file__).resolve().parents[2]/'backend/core/migrations/0053_appearance_default.py').is_file():
+            run(*current,'exec','-T','api','python','manage.py','shell','-c',policy_create,cwd=root)
         worker = 'inspection-reminder-worker'
         run(*current, 'stop', worker, cwd=root)
         status_file = root / 'updates' / 'host-worker-status.json'
@@ -158,6 +183,45 @@ secrets:
         run(*current, 'stop', worker, cwd=root)
         run('bash',str(package/'update-panel.sh'),cwd=package)
         assert json.loads(status_file.read_text())['workers'][worker]['state'] == 'running'
+        if (Path(__file__).resolve().parents[2]/'backend/core/migrations/0053_appearance_default.py').is_file():
+            run(*current,'exec','-T','api','python','manage.py','shell','-c',policy_check,cwd=root)
+        if options.seasonal_rollback_image:
+            # Switch the actual HTTP service to old code on the same live PostgreSQL
+            # database (disposable runner only). Never reverse the additive migration.
+            def health_version(want):
+                for _ in range(45):
+                    try:
+                        with urllib.request.urlopen('http://127.0.0.1:18080/api/health/', timeout=1) as response:
+                            if json.load(response)['version'] == want:
+                                return
+                    except OSError:
+                        pass
+                    time.sleep(1)
+                raise AssertionError('API did not start as ' + want)
+
+            override = root/'compose.seasonal-rollback-test.yaml'
+            override.write_text(json.dumps({'services':{'api':{'image':options.seasonal_rollback_image}}}))
+            old = current+['-f',str(override)]
+            run(*old,'up','-d','--no-deps','--force-recreate','api',cwd=root)
+            health_version('0.13.131')
+            old_probe = """from django.contrib.auth import get_user_model
+from django.test import Client
+from core.models import HomePreference, Ticket
+owner = get_user_model().objects.filter(is_superuser=True).first()
+assert owner is not None
+client = Client(HTTP_HOST='localhost')
+client.force_login(owner)
+profile = client.get('/api/me/')
+assert profile.status_code == 200 and 'appearance_defaults_api' not in profile.json()
+assert client.get('/api/appearance-defaults/').status_code == 404
+assert Ticket.objects.get().description == 'Keep report'
+assert HomePreference.objects.get(organization_id=1).attention_count == 4
+"""
+            run(*old,'exec','-T','api','python','manage.py','shell','-c',old_probe,cwd=root)
+            run(*current,'up','-d','--no-deps','--force-recreate','api',cwd=root)
+            health_version(version)
+            run(*current,'exec','-T','api','python','manage.py','shell','-c',policy_check,cwd=root)
+            print('POSTGRES SAME-DATABASE 0.13.131 ROLLBACK AND RE-UPGRADE VERIFIED')
         if Path('/run/systemd/system').is_dir():
             run('systemctl', 'is-enabled', 'liftcontrol-panel-backup.timer')
             run('systemctl', 'stop', 'liftcontrol-panel-backup.timer', 'liftcontrol-panel-backup.service')
@@ -196,6 +260,8 @@ response.close()
         with (restore/'database.dump').open('rb') as file:
             run(*current,'exec','-T','db','pg_restore','-U','postgres','-d','lc_media_restore','--single-transaction','--exit-on-error',stdin=file,cwd=root)
         run(*current,'run','--rm','--no-deps','-T','-e','DB_NAME=lc_media_restore','-e','DJANGO_MEDIA_ROOT=/restore/media','-v',str(restore/'media')+':/restore/media:ro','--entrypoint','python','api','manage.py','shell','-c',check,cwd=root)
+        if (Path(__file__).resolve().parents[2]/'backend/core/migrations/0053_appearance_default.py').is_file():
+            run(*current,'run','--rm','--no-deps','-T','-e','DB_NAME=lc_media_restore','--entrypoint','python','api','manage.py','shell','-c',policy_check,cwd=root)
         print('REAL INSTALLER, REPEATED MIGRATION AND DATABASE+MEDIA RESTORE VERIFIED')
     finally:
         subprocess.run(command+['down','--volumes','--remove-orphans'],cwd=root,check=False)
