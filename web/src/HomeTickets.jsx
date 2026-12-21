@@ -24,11 +24,13 @@ function DailyHome({user,data,onOpen,onCreate,onAll,onLift}){
  if(!reads.current)reads.current={feed:createHomeRead(),condition:createHomeRead()};
  const scope=user.id+':'+user.organization_id;
  const requestKey=[scope,view,filter,mine,page].join(':');
- const load=(invalidate=false)=>reads.current.feed.run(requestKey,async(signal,current)=>{
+ const latestKey=useRef(requestKey);latestKey.current=requestKey;
+ const load=(invalidate=false)=>latestKey.current===requestKey&&reads.current.feed.run(requestKey,async(signal,active)=>{
+  const current=()=>latestKey.current===requestKey&&active();
   if(feed?.requestKey!==requestKey)setBusy(true);
   const params=new URLSearchParams({view,state:filter,page:String(page),mine:mine?'1':'0'});
   try{
-   const value=await api('home/feed/?'+params,{signal});
+   const value=await api('home/feed/?'+params,{signal,organization:user.organization_id});
    if(current()){setFeed(old=>shareSnapshot(old,{...value,requestKey,criteria:{view,filter,mine}}));setError('');}
   }catch(e){
    if(current()){if([401,403].includes(e.status))setFeed(null);setError(e.message);record('error','home/feed',e.status||'network');}
@@ -36,7 +38,7 @@ function DailyHome({user,data,onOpen,onCreate,onAll,onLift}){
  },{invalidate});
  const loadCondition=(invalidate=false)=>reads.current.condition.run(scope,async(signal,current)=>{
   try{
-   const value=await api('home/condition/',{signal});
+   const value=await api('home/condition/',{signal,organization:user.organization_id});
    if(current()){setCondition(old=>shareSnapshot(old,value));setConditionError('');}
   }catch(e){if(current()){if([401,403].includes(e.status))setCondition(null);setConditionError('Не удалось обновить состояние лифтов.');}}
  },{invalidate});
