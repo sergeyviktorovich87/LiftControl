@@ -12,7 +12,7 @@ const sectionTitles={profile:'Профиль',notifications:'Уведомлен�
   if(role==='MECHANIC')await context.addInitScript(()=>Object.defineProperty(navigator,'standalone',{get:()=>true}));
   await context.addInitScript(()=>{
    let subscription=null;const worker={pushManager:{getSubscription:async()=>subscription,subscribe:async()=>subscription={endpoint:'https://fcm.googleapis.com/fcm/send/test',toJSON:()=>({endpoint:'https://fcm.googleapis.com/fcm/send/test',keys:{p256dh:'abcdefghijklm',auth:'abcdefghijklm'}}),unsubscribe:async()=>{subscription=null;return true;}}},showNotification:async()=>{}};
-   Object.defineProperty(window,'Notification',{value:{permission:'default',requestPermission:async()=>{window.Notification.permission='granted';return 'granted';}},configurable:true});
+   Object.defineProperty(window,'Notification',{value:{permission:sessionStorage.getItem('fixture-push-permission')||'default',requestPermission:async()=>{window.__pushPermissionPrompts=(window.__pushPermissionPrompts||0)+1;window.Notification.permission='granted';return 'granted';}},configurable:true});
    Object.defineProperty(window,'PushManager',{value:function(){},configurable:true});
    Object.defineProperty(navigator,'serviceWorker',{value:{getRegistration:async()=>worker,register:async()=>worker,ready:Promise.resolve(worker),addEventListener:()=>{},removeEventListener:()=>{}},configurable:true});
   });
@@ -167,10 +167,28 @@ const sectionTitles={profile:'Профиль',notifications:'Уведомлен�
    await page.setViewportSize({width:320,height:740});await layout('Employee access dialog 320');
    await page.getByRole('button',{name:'Закрыть',exact:true}).click();
    await page.setViewportSize({width:1440,height:1000});
+   await page.goto(origin+'/#settings/notifications');
+   const device=page.locator('details.device-push-controls');
+   const deviceSummary=device.locator('summary');
+   await deviceSummary.getByText('Нужно разрешение',{exact:false}).waitFor();
+   assert.equal(await page.getByRole('heading',{name:'Включение уведомлений',exact:true}).count(),0);
+   assert.equal(await device.getAttribute('open'),null);
+   assert.equal(await page.evaluate(()=>window.__pushPermissionPrompts||0),0);
+   await page.evaluate(()=>sessionStorage.setItem('fixture-push-permission','denied'));
+   await page.reload();
+   await deviceSummary.getByText('Заблокирована',{exact:false}).waitFor();
+   await deviceSummary.click();
+   await device.getByText('Разрешение заблокировано.',{exact:false}).waitFor();
+   assert.equal(await page.evaluate(()=>window.__pushPermissionPrompts||0),0);
+   await page.evaluate(()=>sessionStorage.removeItem('fixture-push-permission'));
+   await page.reload();
+   await deviceSummary.getByText('Нужно разрешение',{exact:false}).waitFor();
+   await open('team');
    await page.getByLabel('Поиск сотрудника',{exact:true}).fill('');
    await page.locator('#employee-create summary').click();
    await page.getByLabel('ФИО сотрудника',{exact:true}).fill('Черновик имени сотрудника');
    await open('notifications');
+   await deviceSummary.click();
    await page.getByRole('button',{name:'Включить уведомления',exact:true}).click();
    await page.getByRole('button',{name:'Отключить уведомления',exact:true}).waitFor();
    assert(posted.some(r=>r.path==='push/subscription/'),'Administrator can register Web Push without mechanic role');

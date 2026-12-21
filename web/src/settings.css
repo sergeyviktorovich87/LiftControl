@@ -105,3 +105,8 @@
 .work-schedule-switch { display: flex; gap: 8px; align-items: flex-start; font-weight: 650; }
 .work-schedule-switch input { flex: 0 0 17px; width: 17px; margin-top: 2px; accent-color: var(--green); }
 .work-schedule-fields > button { justify-self: start; }
+
+.settings-page .device-push-controls{padding:0}
+.device-push-controls > summary{min-height:44px;box-sizing:border-box;padding:12px 16px;cursor:pointer;line-height:1.35;overflow-wrap:anywhere}
+.device-push-controls > summary small{color:var(--muted)}
+.device-push-controls > div{padding:0 16px 16px}
