@@ -167,9 +167,6 @@ const sectionTitles={profile:'Профиль',notifications:'Уведомлен�
    await page.setViewportSize({width:320,height:740});await layout('Employee access dialog 320');
    await page.getByRole('button',{name:'Закрыть',exact:true}).click();
    await page.setViewportSize({width:1440,height:1000});
-   await page.getByLabel('Поиск сотрудника',{exact:true}).fill('');
-   await page.locator('#employee-create summary').click();
-   await page.getByLabel('ФИО сотрудника',{exact:true}).fill('Черновик имени сотрудника');
    await page.goto(origin+'/#settings/notifications');
    const device=page.locator('details.device-push-controls');
    const deviceSummary=device.locator('summary');
@@ -186,6 +183,11 @@ const sectionTitles={profile:'Профиль',notifications:'Уведомлен�
    await page.evaluate(()=>sessionStorage.removeItem('fixture-push-permission'));
    await page.reload();
    await deviceSummary.getByText('Нужно разрешение',{exact:false}).waitFor();
+   await open('team');
+   await page.getByLabel('Поиск сотрудника',{exact:true}).fill('');
+   await page.locator('#employee-create summary').click();
+   await page.getByLabel('ФИО сотрудника',{exact:true}).fill('Черновик имени сотрудника');
+   await open('notifications');
    await deviceSummary.click();
    await page.getByRole('button',{name:'Включить уведомления',exact:true}).click();
    await page.getByRole('button',{name:'Отключить уведомления',exact:true}).waitFor();
