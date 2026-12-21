@@ -18,12 +18,12 @@ export function Field({label,children,...props}){
  return <label className="field"><span id={labelId}>{label}</span>{labelled}</label>;
 }
 const controlValue = element => element.type==='file' ? [...(element.files||[])].map(file=>file.name+':'+file.size).join('|') : ['checkbox','radio'].includes(element.type) ? element.checked : element.value;
-export function Dialog({title,children,onClose,wide=false,footer,backLabel='Назад',hidden=false,className='',routeManaged=false,beforeClose,confirmChanges=true}){
+export function Dialog({title,children,onClose,wide=false,footer,backLabel='Назад',hidden=false,className='',routeManaged=false,beforeClose,confirmChanges=true,hasUnsavedChanges}){
  const ref=useRef(),baseline=useRef(new Map()),touched=useRef(new Set()),latest=useRef({beforeClose});latest.current={beforeClose};
  const remember=element=>{if(element.matches?.('input,select,textarea')&&element.closest('[role="dialog"]')===ref.current&&!baseline.current.has(element))baseline.current.set(element,controlValue(element));};
  const canLeave=()=>{
    if(latest.current.beforeClose?.()===false)return false;
-   const dirty=confirmChanges&&[...baseline.current].some(([element,value])=>touched.current.has(element)&&element.isConnected&&element.closest('[role="dialog"]')===ref.current&&element.closest('form')&&controlValue(element)!==value);
+   const dirty=Boolean(hasUnsavedChanges?.())||confirmChanges&&[...baseline.current].some(([element,value])=>touched.current.has(element)&&element.isConnected&&element.closest('[role="dialog"]')===ref.current&&element.closest('form')&&controlValue(element)!==value);
    return !dirty||window.confirm('Есть несохранённые изменения. Выйти без сохранения?');
  };
  const navigation=useBackLayer(routeManaged?()=>{}:onClose,canLeave,{reuseCurrent:routeManaged});

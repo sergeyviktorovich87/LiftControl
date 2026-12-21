@@ -30,6 +30,8 @@ export default function TicketCreate({item={},data,user,onClose,onSaved}){
  const [unresolved,setUnresolved]=useState(()=>pendingTicket(recoveryKey));
 
  const [form,setForm]=useState({building:lift?.building||'',elevator:lift?.id||'',secondElevator:'',extraElevators:[],unknown:false,noAddress:false,title:'',description:'',priority:'NORMAL',kind:'fault',entrance_hint:'',floor_hint:'',contact_name:'',contact_phone:'',assigned_to:''});
+ // The initial form includes automatic lift defaults. Keep the snapshot only in memory.
+ const initialForm=useRef(form);
  const [files,setFiles]=useState([]),[busy,setBusy]=useState(false),[error,setError]=useState(''),[stage,setStage]=useState('');
  const op=useRef(null),priorUncertainty=useRef(false),working=useRef(false),created=useRef(null),uploads=useRef(new Map()),[locked,setLocked]=useState(false);
  const clearUnresolved=id=>{
@@ -54,6 +56,8 @@ export default function TicketCreate({item={},data,user,onClose,onSaved}){
  const eligible=data.technicians.filter(t=>t.active&&t.can_receive_tasks!==false);
  const add=async selected=>{if((locked&&!created.current)||working.current)return;if(selected.length+files.length>8||selected.some(f=>f.size>MAX_FILE_BYTES)){setError('До 8 вложений по 100 МБ.');return;}working.current=true;setBusy(true);try{const images=await prepareImages(selected);setFiles(old=>[...old,...images]);setError('');}catch(e){setError(e.message);}finally{working.current=false;setBusy(false);}};
  useEffect(()=>{const warning=e=>{if(op.current){e.preventDefault();e.returnValue='';}};window.addEventListener('beforeunload',warning);return()=>window.removeEventListener('beforeunload',warning);},[]);
+ const hasUnsavedChanges=()=>files.some(file=>!uploads.current.get(file)?.done)||
+  (!created.current&&JSON.stringify(form)!==JSON.stringify(initialForm.current));
  const close=()=>{if(working.current)return;if(created.current){op.current=null;void onSaved();}onClose();};
  const removeFile=file=>{
   const upload=uploads.current.get(file);
@@ -103,7 +107,7 @@ export default function TicketCreate({item={},data,user,onClose,onSaved}){
    record('tickets','create','ok');record('tickets','lift-count',String(selected.length));op.current=null;await onSaved();onClose();
   }catch(e){record('tickets','create',e.status||'error');setError((created.current?`Заявка №${created.current.id} уже создана. Повтор отправит только незагруженные файлы. `:'')+(e.message||'Не удалось сохранить заявку.'));}finally{working.current=false;setBusy(false);setStage('');}
  };
- return <div className="ticket-create"><Dialog wide title="Новая заявка" beforeClose={()=>!working.current} onClose={close}><form className="ticket-create-form" onSubmit={submit}>
+ return <div className="ticket-create"><Dialog wide title="Новая заявка" beforeClose={()=>!working.current} confirmChanges={!created.current} hasUnsavedChanges={hasUnsavedChanges} onClose={close}><form className="ticket-create-form" onSubmit={submit}>
   <p className="ticket-intro">Укажите, что случилось. Заявку можно создать без адреса.</p>
   {unresolved&&!created.current&&<section className="notice" role="status"><p>Предыдущая отправка не подтверждена и могла дойти. Проверьте список «Заявки». Для повтора укажите те же сведения. Если это другой вызов, его можно оформить отдельно.</p><button type="button" disabled={busy} onClick={useSeparateTicket}>Оформить отдельную заявку</button></section>}
   {!user.can_create_ticket&&<p className="notice">Создание доступно диспетчеру или дежурному механику.</p>}
