@@ -93,6 +93,8 @@ const {chromium}=require('playwright');
  await linkRequested;
  for(let i=0;i<30&&!firstLink;i++)await recovery.waitForTimeout(20);
  assert(firstLink,'Deep link request was not exercised');
+ for(let i=0;i<80&&!heldReceipt;i++)await recovery.waitForTimeout(20);
+ assert(heldReceipt,'First receipt must be in flight before exercising polling: '+receiptCalls);
  delta=[{...old,id:104,body:'Сообщение при задержанном запросе и квитанции'}];
  await recovery.evaluate(()=>window.dispatchEvent(new Event('online')));
  await recovery.locator('#chat-message-104').waitFor();
