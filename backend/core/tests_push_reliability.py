@@ -407,6 +407,8 @@ class PushReliabilityTests(TestCase):
     def test_accept_before_delivery_keeps_unacknowledged_entrapment_alarm(self):
         from .models import DutyShift
         from .self_push import _current_ticket
+        from .native_push import stale as native_stale
+        from .models import NativePushDelivery
 
         duty_tech = Technician.objects.create(full_name='Дежурный')
         duty = self.user('real-duty', 'MECHANIC', duty_tech)
@@ -450,6 +452,8 @@ class PushReliabilityTests(TestCase):
 
         original = PushDelivery.objects.get(ticket=ticket, subscription=sub, kind='created')
         replacement = PushDelivery.objects.get(ticket=ticket, subscription=sub, kind='accepted')
+        native = NativePushDelivery(ticket=original.ticket, event=event, kind='created', created_at=original.created_at)
+        self.assertFalse(native_stale(native))
         with patch('pywebpush.webpush') as transport:
             self.assertEqual(deliver_one(original, self.config), 'SENT')
             self.assertEqual(deliver_one(replacement, self.config), 'DISABLED')
@@ -471,6 +475,8 @@ class PushReliabilityTests(TestCase):
             self.assertEqual(deliver_one(original, self.config), 'SUPERSEDED')
             transport.assert_not_called()
         self.assertFalse(_current_ticket(event, timezone.now()))
+        native = NativePushDelivery(ticket=original.ticket, event=event, kind='created', created_at=original.created_at)
+        self.assertTrue(native_stale(native))
 
     def test_created_assigned_entrapment_can_be_acknowledged_during_duty_gap(self):
         ticket_data = self.client.post('/api/tickets/', {

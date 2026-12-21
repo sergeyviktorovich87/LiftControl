@@ -115,6 +115,17 @@ def is_duty_alarm(ticket, kind, user_id, now=None):
         start__lte=now, end__gt=now).exists()
 
 
+def pending_alarm_after_accept(event):
+    """Accepting the work is not the separate entrapment acknowledgement."""
+    ticket = event.ticket
+    if (event.action not in ('created', 'escalated') or ticket.priority != 'ENTRAPMENT'
+            or ticket.status != 'IN_PROGRESS'):
+        return False
+    later = ticket.events.filter(pk__gt=event.pk)
+    return (later.filter(action='accepted').exists()
+            and not later.filter(action='entrapment_acknowledged').exists())
+
+
 def obsolete_alarm(event):
     if event.action not in NEW_TICKET_EVENTS:
         return False
