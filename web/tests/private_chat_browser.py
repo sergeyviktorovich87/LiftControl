@@ -162,6 +162,50 @@ def exercise_catch_up(browser, base, company, accounts):
         print('PWA: opened empty dialog, 62 arrivals, recoverable HTTP 503 on page two, no skipped batch or marking unseen messages')
 
 
+def exercise_access_restoration(browser, base, company, accounts):
+    from django.db import connections
+    from core.models import Membership
+
+    def change_peer_access(active):
+        try:
+            assert Membership.objects.filter(
+                organization_id=company, user__username='private-browser-1',
+            ).update(active=active) == 1
+        finally:
+            connections.close_all()
+
+    with browser_context(browser, base, accounts[0], service_workers='block') as context, \
+         ThreadPoolExecutor(max_workers=1) as db:
+        page = context.new_page()
+        page.goto(f'{base}/?organization={company}#chat')
+        page.get_by_role('button',name=re.compile('^Личные')).click()
+        page.get_by_role('button',name=re.compile('Тестовый диспетчер')).click()
+        chat = page.locator('.private-chat')
+        history = chat.get_by_text('Проверка вложения',exact=True)
+        expect(history).to_be_visible()
+        opened_url = page.url
+        endpoint = re.compile(r'/api/chat-private/\d+/$')
+        def dialog_response(response):
+            return response.request.method == 'GET' and bool(endpoint.search(response.url))
+        try:
+            db.submit(change_peer_access,False).result()
+            with page.expect_response(lambda response: dialog_response(response) and response.status == 404,
+                                      timeout=12000):
+                page.evaluate("window.dispatchEvent(new Event('online'))")
+            expect(history).to_have_count(0)
+            expect(chat.get_by_role('textbox',name='Личное сообщение')).to_have_count(0)
+            db.submit(change_peer_access,True).result()
+            with page.expect_response(lambda response: dialog_response(response) and response.ok,
+                                      timeout=12000):
+                page.evaluate("window.dispatchEvent(new Event('online'))")
+            expect(history).to_have_count(1)
+            expect(chat.get_by_role('textbox',name='Личное сообщение')).to_be_visible()
+            assert page.url == opened_url
+        finally:
+            db.submit(change_peer_access,True).result()
+        print('PWA: active peer membership restored, private history reloads without leaving the dialog')
+
+
 def exercise_home_navigation(browser, base, company, accounts):
     for width in (320, 390):
         with browser_context(browser, base, accounts[0]) as context:
@@ -450,6 +494,7 @@ def main():
                     browser = playwright.chromium.launch(executable_path=os.getenv('LIFTCONTROL_CHROMIUM_PATH'))
                     try:
                         exercise(browser,base,company.pk,cookies)
+                        exercise_access_restoration(browser,base,company.pk,cookies)
                         exercise_catch_up(browser,base,company.pk,cookies)
                         exercise_home_navigation(browser,base,company.pk,cookies)
                         exercise_presence(browser,base,company.pk,cookies)
@@ -458,6 +503,7 @@ def main():
                         browser.close()
                     browser = playwright.webkit.launch()
                     try:
+                        exercise_access_restoration(browser,base,company.pk,cookies)
                         exercise_home_navigation(browser,base,company.pk,cookies)
                         exercise_presence(browser,base,company.pk,cookies)
                         exercise_owner_migration_ui(browser,base,company.pk,owner_cookie,cookies[0])
