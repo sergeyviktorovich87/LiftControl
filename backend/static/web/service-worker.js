@@ -22,11 +22,11 @@ function cursor(key,value){return new Promise(resolve=>{
  });}
 async function privateFetch(url){const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),4000);try{return await fetch(url,{credentials:'same-origin',cache:'no-store',signal:abort.signal});}finally{clearTimeout(timer);}}
 async function receipt(data){if(typeof data.receipt_token!=='string')return;const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),4000);try{await fetch('/api/push/received/',{method:'POST',credentials:'omit',cache:'no-store',signal:abort.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({token:data.receipt_token})});}catch{}finally{clearTimeout(timer);}}
-async function foreground(company,critical=false){
+async function foreground(company){
  let windows=[];try{windows=await clients.matchAll({type:'window'});}catch{return false;}
  const states=await Promise.all(windows.map(client=>new Promise(resolve=>{
   let channel;try{channel=new MessageChannel();}catch{resolve(false);return;}
-  const timer=setTimeout(()=>{channel.port1.close();resolve(false);},300);channel.port1.onmessage=e=>{clearTimeout(timer);channel.port1.close();resolve(critical?e.data?.criticalReady===true:e.data?.active===true);};
+  const timer=setTimeout(()=>{channel.port1.close();resolve(false);},300);channel.port1.onmessage=e=>{clearTimeout(timer);channel.port1.close();resolve(e.data?.active===true);};
   try{client.postMessage({type:'liftcontrol-sound-state',organization:company},[channel.port2]);}catch{clearTimeout(timer);channel.port1.close();resolve(false);}
  })));return states.some(Boolean);
 }
@@ -53,7 +53,9 @@ function display(tag,id,data,title,body,url,critical,{commands=[],confirm=true,f
   // Use strict greater-than so a retry can enrich the same notification.
   const visible=await self.registration.getNotifications({tag}).catch(()=>[]);
   if(visible.some(item=>Number(item.data?.event_id)>id))return;
-  const active=await foreground(Number(data.organization_id),critical);
+  // A visible tab can disappear before its sound poll. Never transfer an
+  // already-authorized critical alert to an unconfirmed foreground sound.
+  const active=!critical&&await foreground(Number(data.organization_id));
   if(Date.now()>=expiresAt)return;
   await self.registration.showNotification(title.slice(0,120),{body:fullBody?body:body.slice(0,1000),actions:notificationActions(url,commands),icon:PUSH_ICON,tag,silent:active,renotify:critical,requireInteraction:critical,...(active?{}:{vibrate:critical?[600,120,600,120,600]:[250,100,250]}),data:{url,event_id:id,commands}});
   // Leave temporary previews unconfirmed so the delivery worker can retry them.
