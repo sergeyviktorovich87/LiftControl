@@ -23,6 +23,10 @@ def is_delivery_alarm(item):
 
 
 def inbox_push_allowed(item, now):
+    from .ticket_delivery import is_ordinary_delivery_warning, ordinary_delivery_warning_current
+    if is_ordinary_delivery_warning(item):
+        return (ordinary_delivery_warning_current(item) and
+                allows(item.user_id, item.organization_id, 'updates', personal=True, now=now))
     if is_delivery_alarm(item):
         from .models import Membership, Ticket, TicketDeliveryReceipt, TicketEvent
         from .ticket_delivery import DISPATCH
