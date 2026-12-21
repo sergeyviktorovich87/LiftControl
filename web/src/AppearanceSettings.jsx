@@ -1,18 +1,20 @@
 import React,{useEffect,useState} from 'react';
 import {Check,Sun,Moon,Monitor,RotateCcw} from 'lucide-react';
 import WallpaperSettings, {WallpaperBackdrop} from './Wallpaper';
-import {DEFAULT_APPEARANCE,PALETTES,appearanceVariables} from './appearance';
-export default function AppearanceSettings({user,value,onSave,onNotice}){
+import {DEFAULT_APPEARANCE,PALETTES,SEASONS,resolveAppearance,appearanceVariables} from './appearance';
+import OrganizationAppearance from './OrganizationAppearance';
+export default function AppearanceSettings({user,value,onSave,onNotice,onDefaultsChanged}){
  const [draft,setDraft]=useState(value),[systemDark,setSystemDark]=useState(()=>window.matchMedia('(prefers-color-scheme: dark)').matches);
- const [wallpaperBusy,setWallpaperBusy]=useState(false);
- useEffect(()=>setDraft(value),[
+ const [wallpaperBusy,setWallpaperBusy]=useState(false),[seasonAction,setSeasonAction]=useState(''),[resetAll,setResetAll]=useState(false);
+ const inherited=resolveAppearance(user,null);
+ useEffect(()=>{setDraft(value);setSeasonAction('');setResetAll(false);},[
   value.mode,value.color,value.font,value.scale,value.density,value.contrast,
-  value.wallpaper,value.wallpaperTransparency,value.customWallpaper,
+  value.wallpaper,value.wallpaperTransparency,value.customWallpaper,value.season,value.seasonMotion,value.seasonInherited,
  ]);
  useEffect(()=>{const media=window.matchMedia('(prefers-color-scheme: dark)'),change=()=>setSystemDark(media.matches);media.addEventListener('change',change);return()=>media.removeEventListener('change',change);},[]);
  const set=(name,v)=>setDraft(old=>({...old,[name]:v}));
  const variables=appearanceVariables(draft,systemDark);
- const apply=event=>{event.preventDefault();if(wallpaperBusy)return;const persisted=onSave(draft);onNotice(persisted?'Оформление сохранено.':'Оформление применено к текущему сеансу. Браузер не разрешил сохранение.');};
+ const apply=event=>{event.preventDefault();if(wallpaperBusy)return;const explicit=resetAll?Object.keys(DEFAULT_APPEARANCE).filter(key=>!Object.is(draft[key],inherited[key])):[];if(seasonAction==='personal'&&!explicit.includes('season'))explicit.push('season');const persisted=onSave(draft,{explicit,reset:resetAll?Object.keys(DEFAULT_APPEARANCE):seasonAction==='inherit'?['season']:[]});setSeasonAction('');setResetAll(false);onNotice(persisted?'Оформление сохранено.':'Оформление применено к текущему сеансу. Браузер не разрешил сохранение.');};
  return <section className="appearance-settings" aria-label="Личные настройки оформления">
   <p className="appearance-identity">Название приложения: <strong>{user.organization}</strong><small>Меняется при выборе организации. Оформление настраивается лично для вас на этом устройстве.</small></p>
   <div className="appearance-grid"><form className="appearance-controls" onSubmit={apply}>
@@ -22,8 +24,15 @@ export default function AppearanceSettings({user,value,onSave,onNotice}){
    <label className="appearance-size">Размер текста <output>{draft.scale}%</output><input aria-label="Размер текста" type="range" min="90" max="140" step="5" value={draft.scale} onChange={e=>set('scale',Number(e.target.value))}/><span><small>90%</small><small>100%</small><small>125%</small><small>140%</small></span></label>
    <fieldset><legend>Плотность интерфейса</legend><div className="appearance-density">{[['compact','Компактно'],['normal','Обычно'],['spacious','Просторно']].map(([id,label])=><button key={id} type="button" aria-pressed={draft.density===id} onClick={()=>set('density',id)}>{label}</button>)}</div></fieldset>
    <label className="appearance-contrast"><span>Повышенный контраст</span><input role="switch" type="checkbox" checked={draft.contrast} onChange={e=>set('contrast',e.target.checked)}/></label>
+   {user.appearance_defaults_api===1&&<fieldset><legend>Сезон</legend>
+     <label className="field">Сезонное оформление<select aria-label="Сезонное оформление" value={seasonAction==='inherit'||!seasonAction&&value.seasonInherited?'organization':draft.season} onChange={e=>{
+      const id=e.target.value;setSeasonAction(id==='organization'?'inherit':'personal');set('season',id==='organization'?inherited.season:id);
+     }}><option value="organization">По настройкам организации</option>{SEASONS.map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>
+     <label className="appearance-contrast"><span>Движение и праздничные детали</span><input role="switch" type="checkbox" checked={draft.seasonMotion} onChange={e=>set('seasonMotion',e.target.checked)}/></label>
+     <small>При системном уменьшении движения эффекты остаются статичными.</small>
+   </fieldset>}
    <WallpaperSettings draft={draft} setDraft={setDraft} busy={wallpaperBusy} onBusy={setWallpaperBusy}/>
-   <div className="appearance-actions"><button className="primary" type="submit" disabled={wallpaperBusy}>Применить</button><button type="button" disabled={wallpaperBusy} onClick={()=>setDraft({...DEFAULT_APPEARANCE})}><RotateCcw size={16}/>Сбросить</button></div>
+   <div className="appearance-actions"><button className="primary" type="submit" disabled={wallpaperBusy}>Применить</button><button type="button" disabled={wallpaperBusy} onClick={()=>{setDraft(inherited);setResetAll(true);setSeasonAction('inherit');}}><RotateCcw size={16}/>Сбросить</button></div>
   </form>
   <div className="appearance-preview-wrap"><h3>Предпросмотр</h3><div className="appearance-preview" data-appearance-preview style={{...variables,fontFamily:variables['--ui-font-family'],color:'var(--text)',background:'var(--bg)'}}>
    <header><span className="appearance-mark">{user.organization?.trim().slice(0,1)||'О'}</span><b>{user.organization}</b></header>
@@ -32,5 +41,6 @@ export default function AppearanceSettings({user,value,onSave,onNotice}){
    <article className="appearance-example"><b>Игнатьевское шоссе, 14</b><p>Подъезд 1 · лифт № 2</p><p>Не закрываются двери</p><small>Исполнитель: В. Шатравка</small></article>
    </div></div><small>Пример на демонстрационных данных. Изменения применяются после сохранения.</small></div>
   </div>
+  {user.is_superuser&&user.appearance_defaults_api===1&&<OrganizationAppearance key={user.organization_id} user={user} onSaved={onDefaultsChanged} onNotice={onNotice}/>}
  </section>;
 }

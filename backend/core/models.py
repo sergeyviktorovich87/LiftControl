@@ -40,6 +40,13 @@ class Organization(models.Model):
         return self.name
 
 
+class AppearanceDefault(models.Model):
+    organization = models.OneToOneField(Organization, on_delete=models.CASCADE, primary_key=True)
+    values = models.JSONField(default=dict, blank=True)
+    reset = models.JSONField(default=dict, blank=True)
+    generation = models.PositiveBigIntegerField(default=0)
+
+
 class HomePreference(models.Model):
     organization = models.OneToOneField(Organization, on_delete=models.CASCADE, related_name='home_preference')
     refresh_seconds = models.PositiveSmallIntegerField(default=30)

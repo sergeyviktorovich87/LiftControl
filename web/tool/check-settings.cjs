@@ -23,7 +23,8 @@ const sectionTitles={profile:'Профиль',notifications:'Уведомлен�
   const organizations=[{id:1,name:organization,role},{id:2,name:'Эверест — монтаж и обслуживание',role:admin?'ADMIN':'MECHANIC'}];
   const profile={id:1,name:'Сергей Александрович',role,organization,organization_id:1,organizations,timezone:'Asia/Chita',csrf:'settings-fixture',can_manage:admin,can_manage_access:admin,is_superuser:admin,can_commissioning:false,commissioning_only:role==='ADJUSTER'};
   if(role!=='ADJUSTER')profile.ticket_routing={reason:'lift',available:false};
-  profile.avatar_api=1;
+  profile.avatar_api=1;profile.appearance_defaults_api=1;
+  profile.appearance_defaults={values:{},reset:{},generation:0};
   let avatarRevision=0;
   const avatarBytes=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jA1sAAAAASUVORK5CYII=','base64');
   let routing={enabled:false,start:'09:00',end:'18:00',weekends:[5,6],days_off:[],working_dates:[]};
@@ -37,6 +38,10 @@ const sectionTitles={profile:'Профиль',notifications:'Уведомлен�
    let value=[];
    if(path!=='me/avatar/'&&request.method()!=='GET')posted.push({path,body:request.postDataJSON()});
    if(path==='me/')value=profile;
+   else if(path==='appearance-defaults/'){
+    if(request.method()==='GET')value=new URL(request.url()).searchParams.get('scope')==='all'?{revisions:{1:0,2:0}}:{organization_id:1,...profile.appearance_defaults};
+    else{const body=request.postDataJSON();profile.appearance_defaults={values:body.values,reset:body.replace_personal?{season:1}:{},generation:1};value={organizations_updated:2};}
+   }
    else if(path==='me/avatar/'){
     if(request.method()==='GET'){await route.fulfill({status:200,contentType:'image/png',body:avatarBytes});return;}
     if(request.method()==='POST'){
@@ -349,6 +354,29 @@ const sectionTitles={profile:'Профиль',notifications:'Уведомлен�
     page.waitForURL('**/?organization=2#home'),
     page.locator('.sidebar').getByRole('combobox',{name:'Организация'}).selectOption('2'),
    ]);
+  }
+  // Prior scenarios can finish on the home page after switching organizations.
+  await page.goto(origin+'/#settings/appearance',{waitUntil:'domcontentloaded'});
+  await root.locator('.settings-section[aria-label="Оформление"]').waitFor();
+  const defaults=page.getByRole('region',{name:'Общий стиль организаций'});
+  assert.equal(await defaults.count(),admin?1:0,'Organization controls only show to a platform superadmin');
+  if(admin){
+   await page.setViewportSize({width:320,height:740});
+   await defaults.getByLabel('Область применения').selectOption('all');
+   await defaults.getByRole('checkbox',{name:'Сезон',exact:true}).check();
+   await defaults.getByLabel('Значение: Сезон').selectOption('winter');
+   await defaults.getByRole('checkbox',{name:'Заменить личный выбор',exact:false}).check();
+   await defaults.getByRole('button',{name:'Предпросмотр изменений'}).click();
+   await defaults.getByRole('heading',{name:'Подтвердите замену личного выбора'}).waitFor();
+   await layout('Organization defaults at 320');
+   await page.screenshot({path:'/tmp/organization-appearance-superadmin-320.png',fullPage:true});
+   assert(!posted.some(r=>r.path==='appearance-defaults/'),'Preview cannot write');
+   await defaults.getByRole('button',{name:'Подтвердить замену выбранных настроек'}).click();
+   await page.getByText('Общий стиль сохранён.',{exact:true}).waitFor();
+   assert.deepEqual(posted.find(r=>r.path==='appearance-defaults/').body,{
+    scope:'all',values:{season:'winter'},replace_personal:true,confirm_replace:true,expected_revisions:{1:0,2:0},
+   });
+   assert.equal(await page.locator('html').getAttribute('data-theme'),'dark','Changing only season preserves existing personal theme');
   }
   assert.deepEqual(errors,[],role+' browser errors');
   console.log('PASS settings: '+role+'; viewport sizes 320–2560; no overflow or overlapping controls');
