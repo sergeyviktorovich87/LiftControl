@@ -15,6 +15,7 @@ import PartsList from './PartsList';
 import HomeTickets from './HomeTickets';
 import NewTicketNotice,{NEW_TICKET_NOTICE_LIFETIME} from './NewTicketNotice';
 import TopbarDuty from './TopbarDuty';
+import HomeSeasonalDecoration from './HomeSeasonalDecoration';
 import PwaSwipeHint,{usePwaSwipeMenu} from './PwaSwipeHint';
 import StaffDirectory from './StaffDirectory';
 import {useNotificationSounds} from './notificationSounds';
@@ -399,6 +400,9 @@ export default function App(){
  const heading=page==='parts'&&user?.warehouse_api?'Склад':nav.find(n=>n[0]===page)?.[1]||'Главная';
  if(!user&&loading)return <div className="boot"><ArrowUp/><h1>Рабочая панель</h1><p>Загрузка рабочего пространства…</p></div>;
  if(!user)return <div className="boot"><h1>Вход в рабочую панель</h1><p className="error">{error||'Нет доступа к организации.'}</p><a className="button primary" href="/login/">Войти</a><button onClick={load}>Повторить</button><section className="panel settings-panel"><OrganizationControls/></section></div>;
+ const seasonalHome=page==='home'&&!user.commissioning_only&&Boolean(appearance.season)&&appearance.season!=='off';
+ const holdSeasonal=seasonalHome&&(menu||Boolean(modal)||releaseHistoryOpen||data.tickets.some(ticket=>
+   (ticket.priority==='ENTRAPMENT'||ticket.priority==='EMERGENCY')&&ticket.status!=='DONE'&&ticket.status!=='CANCELED'));
  return <><WallpaperBackdrop value={appearance} workspace/><PwaSwipeHint enabled={swipeMenu&&!menu&&!modal}/>{menu&&<MenuBackLayer onClose={()=>setMenu(false)}/>}<MediaViewer key={countScope}/><div className={'shade '+(menu?'open':'')} onClick={()=>setMenu(false)}/><Sidebar sidebarRef={sidebar} user={user} appearance={appearance} open={menu} settingsActive={page==='settings'}
   onClose={()=>setMenu(false)} onNavigate={go} onReleaseHistory={PREVIEW?null:()=>{setMenu(false);setReleaseHistoryOpen(true);}}>
   {navGroups.map(group=><div className="drawer-nav-group" key={group[0][0]}>
@@ -423,7 +427,9 @@ export default function App(){
   {page==='home'&&!user.commissioning_only?<TopbarDuty user={user} onOpen={()=>go('duty')}/>:<span className="topbar-spacer"/>}
   {!PREVIEW&&<button className="icon-button quick-chat unread-shortcut" aria-label="Центр уведомлений" title="Центр уведомлений" onClick={()=>go('notifications')}><Bell size={23}/><UnreadBadge count={counts.unread}/></button>}
   {(!inCommissioning||user.can_commissioning&&user.notification_counts_api===1)&&<button className="icon-button quick-chat unread-shortcut" aria-label={inCommissioning?'Открыть чат наладчиков':'Открыть чат'} title={inCommissioning?'Чат наладчиков':'Чат'} onClick={()=>go(inCommissioning?'commissioning-chat':'chat')}><MessageSquare size={23}/><UnreadBadge count={inCommissioning?counts.commissioning_chat:sectionCount('chat')}/></button>}
- </header>}<PresenceProvider user={PREVIEW?null:user} page={page} account={countScope}><main key={countScope}>{page!=='home'&&!fullPageChat&&staleNotice()}
+ </header>}
+ {seasonalHome&&<HomeSeasonalDecoration season={appearance.season} effects={appearance.seasonMotion!==false} suspended={holdSeasonal} scopeKey={countScope}/>}
+ <PresenceProvider user={PREVIEW?null:user} page={page} account={countScope}><main key={countScope}>{page!=='home'&&!fullPageChat&&staleNotice()}
  {error&&<div className="error" role="alert">{error} <button onClick={load}>Повторить</button> <a href="/login/">Войти</a></div>}
  {!PREVIEW&&page==='home'&&<DutyStatus key={"duty-status:"+user.organization_id} user={user} data={data} onChanged={load} compact allowSwapRequest={false}/>}
  {page==='home'&&<HomeTickets key={countScope+':'+user.role} user={{...user,can_create_ticket:PREVIEW||user.can_create_ticket}} data={data} onOpen={t=>open('tickets',t)} onCreate={()=>open('tickets')} onRefresh={load} refreshing={loading} onAll={()=>go('tickets')} onLift={id=>{const lift=elevator(id);if(lift)open('lift',lift);}}/>}
