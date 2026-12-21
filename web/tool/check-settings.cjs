@@ -13,7 +13,8 @@ const sectionTitles={profile:'Профиль',notifications:'Уведомлен�
   await context.addInitScript(()=>{
    let subscription=null;const worker={pushManager:{getSubscription:async()=>subscription,subscribe:async()=>subscription={endpoint:'https://fcm.googleapis.com/fcm/send/test',toJSON:()=>({endpoint:'https://fcm.googleapis.com/fcm/send/test',keys:{p256dh:'abcdefghijklm',auth:'abcdefghijklm'}}),unsubscribe:async()=>{subscription=null;return true;}}},showNotification:async()=>{}};
    Object.defineProperty(window,'Notification',{value:{permission:sessionStorage.getItem('fixture-push-permission')||'default',requestPermission:async()=>{window.__pushPermissionPrompts=(window.__pushPermissionPrompts||0)+1;window.Notification.permission='granted';return 'granted';}},configurable:true});
-   Object.defineProperty(window,'PushManager',{value:function(){},configurable:true});
+   if(sessionStorage.getItem('fixture-push-unsupported')==='1')delete window.PushManager;
+   else Object.defineProperty(window,'PushManager',{value:function(){},configurable:true});
    Object.defineProperty(navigator,'serviceWorker',{value:{getRegistration:async()=>worker,register:async()=>worker,ready:Promise.resolve(worker),addEventListener:()=>{},removeEventListener:()=>{}},configurable:true});
   });
   const page=await context.newPage(),errors=[],posted=[];
@@ -179,7 +180,18 @@ const sectionTitles={profile:'Профиль',notifications:'Уведомлен�
    assert.equal(await page.getByRole('heading',{name:'Включение уведомлений',exact:true}).count(),0);
    assert.equal(await device.getAttribute('open'),null);
    assert.equal(await page.evaluate(()=>window.__pushPermissionPrompts||0),0);
-   await page.evaluate(()=>sessionStorage.setItem('fixture-push-permission','denied'));
+   await page.evaluate(()=>sessionStorage.setItem('fixture-push-unsupported','1'));
+   await page.reload();
+   await deviceSummary.getByText('Недоступно',{exact:false}).waitFor();
+   assert.equal(await device.getAttribute('open'),null);
+   await deviceSummary.click();
+   await device.getByText('Браузер не поддерживает push по этому адресу.',{exact:false}).waitFor();
+   assert.equal(await device.locator('button:enabled').count(),0);
+   assert.equal(await page.evaluate(()=>window.__pushPermissionPrompts||0),0);
+   await page.evaluate(()=>{
+    sessionStorage.removeItem('fixture-push-unsupported');
+    sessionStorage.setItem('fixture-push-permission','denied');
+   });
    await page.reload();
    await deviceSummary.getByText('Заблокирована',{exact:false}).waitFor();
    await deviceSummary.click();

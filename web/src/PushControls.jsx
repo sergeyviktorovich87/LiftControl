@@ -71,9 +71,8 @@ export default function PushControls({user}){
    const result=await api('push/test/',{method:'POST',organization:user.organization_id,body:{endpoint:subscription.endpoint,expected_user:user.id}});
    setProbe(result.id);setMessage('Проверка поставлена в серверную очередь. Ожидаю подтверждение показа на устройстве.');
  }));
- if(!available&&!disablePending)return null;
  return <details className="device-push-controls setting-row">
- <summary>Доставка на этот телефон{available&&Notification.permission!=='granted'&&<small> · {denied?'Заблокирована':'Нужно разрешение'}</small>}</summary>
+ <summary>Доставка на этот телефон{!available?<small> · Недоступно</small>:Notification.permission!=='granted'?<small> · {denied?'Заблокирована':'Нужно разрешение'}</small>:null}</summary>
  <div>
  <p>{!eligible?'Фоновые push по заявкам доступны сотрудникам эксплуатации. Наладчикам доступны центр уведомлений и звуки открытого приложения.':!available?'Браузер не поддерживает push по этому адресу. Откройте поддерживаемый безопасный адрес.':denied?'Разрешение заблокировано. Разрешите уведомления для сайта в настройках браузера.':!config?.enabled?'Доставка с сервера пока не подключена. Сообщения внутри приложения продолжают работать.':enabled?'Подключено на этом устройстве.':'Для этого телефона уведомления ещё не включены.'}</p>
  {health&&<p className="muted">За сутки на ваших устройствах: без подтверждения показа {health.last_24h?.SENT||0}, показ подтверждён {health.last_24h?.DISPLAYED||0}, ошибок {health.last_24h?.FAILED||0}. Принятие провайдером ещё не подтверждает показ.</p>}
