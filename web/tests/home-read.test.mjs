@@ -39,3 +39,19 @@ test('multiple confirmed invalidations require exactly one trailing read and ret
  await job.run('all',async()=>applied.push('retry'));
  assert.deepEqual(applied,['fresh','retry']);
 });
+
+test('current scope may honor denial while trailing invalidation suppresses stale success',async()=>{
+ const job=createHomeRead();const first=latch();const second=latch();let rows=['visible'];let fail=false;
+ const running=job.run('organization:filter',async(_signal,current)=>{
+  await first.promise;assert.equal(current(),false);if(current({allowTrailing:true}))rows=[];
+ });
+ await tick();job.run('organization:filter',async(_signal,current)=>{await second.promise;if(current())fail=true;},{invalidate:true});
+ first.finish();await tick();assert.deepEqual(rows,[]);
+ second.finish();await running;assert.equal(fail,true);assert.deepEqual(rows,[]);
+});
+test('deadline aborts a hung fetch and allows an explicit same-key retry',async()=>{
+ const job=createHomeRead(10);let timedOut=false;
+ await job.run('all',(signal,current)=>new Promise(resolve=>signal.addEventListener('abort',()=>{timedOut=current({allowTimeout:true})&&!current();resolve();},{once:true})));
+ assert.equal(timedOut,true);
+ let retried=false;await job.run('all',async()=>{retried=true;});assert.equal(retried,true);
+});
