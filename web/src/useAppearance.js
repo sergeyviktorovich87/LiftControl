@@ -1,4 +1,4 @@
-import {useEffect,useLayoutEffect,useState} from 'react';
+import {useEffect,useLayoutEffect,useMemo,useState} from 'react';
 import {appearanceKey,readAppearanceRecord,resolveAppearance,editAppearanceRecord,hasPersonalAppearance,hasOrganizationAppearance,appearanceMetadataKey,writeAppearanceRecord,appearanceVariables} from './appearance';
 import {record} from './api';
 export default function useAppearance(user){
@@ -6,7 +6,9 @@ export default function useAppearance(user){
  const [state,setState]=useState({scope:null,record:readAppearanceRecord(null)});
  const read=()=>{try{return readAppearanceRecord(user,window.localStorage);}catch{return readAppearanceRecord(user);}};
  const saved=state.scope===scope?state.record:read();
- const value={...resolveAppearance(user,saved),seasonInherited:!hasPersonalAppearance(user,saved,'season')};
+ // Normalizing a private wallpaper can scan up to 550 KB; regular app renders
+ // must not repeat it when the record and organization policy are unchanged.
+ const value=useMemo(()=>({...resolveAppearance(user,saved),seasonInherited:!hasPersonalAppearance(user,saved,'season')}),[saved,scope,user?.appearance_defaults]);
  useEffect(()=>setState(previous=>previous.scope===scope?previous:{scope,record:saved}),[scope]);
  useEffect(()=>{
   if(!key||user?.appearance_defaults_api!==1)return;
