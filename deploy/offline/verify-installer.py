@@ -43,6 +43,7 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--package', required=True)
     parser.add_argument('--baseline-image', default='liftcontrol-api:baseline08')
+    parser.add_argument('--seasonal-rollback-image')
     options=parser.parse_args()
     if os.environ.get('GITHUB_ACTIONS')!='true' or os.geteuid()!=0:
         raise RuntimeError('Only an isolated root GitHub Actions runner is supported')
@@ -184,6 +185,43 @@ print('POSTGRES APPEARANCE POLICY AND EXISTING HOME PREFERENCES VERIFIED')
         assert json.loads(status_file.read_text())['workers'][worker]['state'] == 'running'
         if (Path(__file__).resolve().parents[2]/'backend/core/migrations/0053_appearance_default.py').is_file():
             run(*current,'exec','-T','api','python','manage.py','shell','-c',policy_check,cwd=root)
+        if options.seasonal_rollback_image:
+            # Switch the actual HTTP service to old code on the same live PostgreSQL
+            # database (disposable runner only). Never reverse the additive migration.
+            def health_version(want):
+                for _ in range(45):
+                    try:
+                        with urllib.request.urlopen('http://127.0.0.1:18080/api/health/', timeout=1) as response:
+                            if json.load(response)['version'] == want:
+                                return
+                    except OSError:
+                        pass
+                    time.sleep(1)
+                raise AssertionError('API did not start as ' + want)
+
+            override = root/'compose.seasonal-rollback-test.yaml'
+            override.write_text(json.dumps({'services':{'api':{'image':options.seasonal_rollback_image}}}))
+            old = current+['-f',str(override)]
+            run(*old,'up','-d','--no-deps','--force-recreate','api',cwd=root)
+            health_version('0.13.131')
+            old_probe = """from django.contrib.auth import get_user_model
+from django.test import Client
+from core.models import HomePreference, Ticket
+owner = get_user_model().objects.filter(is_superuser=True).first()
+assert owner is not None
+client = Client(HTTP_HOST='localhost')
+client.force_login(owner)
+profile = client.get('/api/me/')
+assert profile.status_code == 200 and 'appearance_defaults_api' not in profile.json()
+assert client.get('/api/appearance-defaults/').status_code == 404
+assert Ticket.objects.get().description == 'Keep report'
+assert HomePreference.objects.get(organization_id=1).attention_count == 4
+"""
+            run(*old,'exec','-T','api','python','manage.py','shell','-c',old_probe,cwd=root)
+            run(*current,'up','-d','--no-deps','--force-recreate','api',cwd=root)
+            health_version(version)
+            run(*current,'exec','-T','api','python','manage.py','shell','-c',policy_check,cwd=root)
+            print('POSTGRES SAME-DATABASE 0.13.131 ROLLBACK AND RE-UPGRADE VERIFIED')
         if Path('/run/systemd/system').is_dir():
             run('systemctl', 'is-enabled', 'liftcontrol-panel-backup.timer')
             run('systemctl', 'stop', 'liftcontrol-panel-backup.timer', 'liftcontrol-panel-backup.service')

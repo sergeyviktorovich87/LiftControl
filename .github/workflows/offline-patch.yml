@@ -158,7 +158,15 @@ jobs:
           archive="LiftControl-v$VERSION-update"
           unzip -q "$archive.zip" -d /tmp/native-update
           cp "LiftControl-v$VERSION-server-image.tar.gz" "/tmp/native-update/$archive/"
-          sudo --preserve-env=GITHUB_ACTIONS,DOCKER_HOST env "PATH=$PATH" python3 deploy/offline/verify-installer.py --baseline-image liftcontrol-api:baseline0138 --package "/tmp/native-update/$archive"
+          rollback=()
+          if [[ "$VERSION" == "0.13.132" ]]; then
+            # Use server code exactly from the confirmed previous stable commit.
+            mkdir /tmp/native-seasonal-rollback
+            git archive 80e29db7226aa906e7e830e4adfc3b28fb8b0e9e backend | tar -x -C /tmp/native-seasonal-rollback
+            docker build -t liftcontrol-api:seasonal-rollback0131 /tmp/native-seasonal-rollback/backend
+            rollback+=(--seasonal-rollback-image liftcontrol-api:seasonal-rollback0131)
+          fi
+          sudo --preserve-env=GITHUB_ACTIONS,DOCKER_HOST env "PATH=$PATH" python3 deploy/offline/verify-installer.py --baseline-image liftcontrol-api:baseline0138 --package "/tmp/native-update/$archive" "${rollback[@]}"
 
   publish-pwa:
     if: github.ref == 'refs/heads/main' && needs.patch.outputs.version != ''
