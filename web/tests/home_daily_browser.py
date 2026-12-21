@@ -16,6 +16,55 @@ sys.path.insert(0,str(ROOT/'backend'))
 ORIGIN='http://127.0.0.1:18092'
 
 
+
+async def verify_directory_route_reuse(page):
+    # Count actual fetches through the running PWA; freeze only the freshness clock
+    # so a slow CI worker cannot accidentally exercise the expiry case instead.
+    await page.wait_for_function("""() => ['/api/buildings/','/api/elevators/','/api/technicians/'].every(path => performance.getEntriesByType('resource').some(entry => new URL(entry.name).pathname===path && entry.responseEnd>0))""")
+    await page.evaluate("""async () => {
+        const original=window.fetch, clock=Object.getOwnPropertyDescriptor(performance,'now');
+        const started=[], finished=[];
+        const paths=['/api/buildings/','/api/elevators/','/api/technicians/'];
+        const tickets='/api/tickets/';
+        const relevant=new Set([...paths,tickets]);
+        const now=performance.now();
+        Object.defineProperty(performance,'now',{configurable:true,value:()=>now});
+        window.fetch=async (...args)=>{
+            const pathname=new URL(args[0].url??args[0],location.href).pathname;
+            if(relevant.has(pathname))started.push(pathname);
+            const response=await original.apply(window,args);
+            if(relevant.has(pathname))response.clone().arrayBuffer().then(()=>finished.push(pathname),()=>{});
+            return response;
+        };
+        const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+        const count=(arr,name)=>arr.filter(path=>path===name).length;
+        async function waitFor(condition,label){
+            for(let attempt=0;attempt<200;attempt++){
+                if(condition()){await frame();await frame();return;}
+                await frame();
+            }
+            throw new Error(label+': '+JSON.stringify({started,finished}));
+        }
+        try{
+            location.hash='#tickets';
+            await waitFor(()=>[...paths,tickets].every(path=>count(finished,path)>=1),'first tickets page fetches its data');
+            location.hash='#home';
+            await waitFor(()=>count(finished,tickets)>=2,'quick home return still fetches tickets');
+            location.hash='#tickets';
+            await waitFor(()=>count(finished,tickets)>=3,'quick tickets return still fetches tickets');
+            if(paths.some(path=>count(started,path)!==1))throw new Error('immediate return repeated recent directories: '+JSON.stringify(started));
+            window.dispatchEvent(new Event('focus'));
+            await waitFor(()=>paths.every(path=>count(finished,path)>=2),'focus revalidates directories');
+        }finally{
+            window.fetch=original;
+            if(clock)Object.defineProperty(performance,'now',clock);
+            else delete performance.now;
+            location.hash='#home';
+        }
+    }""")
+    await page.locator('.daily-ticket').first.wait_for()
+
+
 async def verify(company,sessions,accepted_time):
     from playwright.async_api import async_playwright,expect
     async with async_playwright() as p:
@@ -70,6 +119,7 @@ async def verify(company,sessions,accepted_time):
                 await expect(first.locator('.badge')).to_have_text('Лифт в ремонте')
                 await expect(page.get_by_role('button',name='Все',exact=True)).to_have_attribute('aria-pressed','true')
                 if width==390:
+                    await verify_directory_route_reuse(page)
                     # The background Home refresh must not download unrelated
                     # sections, replace an open draft or hide an incoming alarm.
                     inactive_paths=('/api/documents/','/api/parts/','/api/maintenance/')
