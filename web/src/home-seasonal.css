@@ -18,6 +18,7 @@
 }
 .season-particle.left{left:calc(var(--season-left) + 1px + var(--lane) * 2px)}
 .season-particle.right{right:calc(1px + var(--lane) * 2px)}
+.home-seasonal[data-home-seasonal=winter] .season-particle{width:calc(var(--size)/2);height:calc(var(--size)/2)}
 .home-seasonal[data-home-seasonal=winter] .season-particle:nth-child(3n){clip-path:polygon(47% 0,55% 0,55% 44%,100% 44%,100% 56%,55% 56%,55% 100%,45% 100%,45% 56%,0 56%,0 44%,45% 44%)}
 .home-seasonal[data-home-seasonal=spring] .season-particle{border-radius:75% 30% 65% 35%}
 .home-seasonal[data-home-seasonal=autumn] .season-particle{border-radius:0;clip-path:polygon(0 50%,35% 15%,65% 25%,100% 0,90% 64%,53% 96%,33% 83%)}
@@ -61,7 +62,7 @@
 .home-shell:has(.home-seasonal[data-home-seasonal=spring]) [data-seasonal-duty]{--season-edge:#b78ba6}
 .home-shell:has(.home-seasonal[data-home-seasonal=autumn]) [data-seasonal-duty]{--season-edge:#c79479}
 .home-shell:has(.home-seasonal[data-home-seasonal=winter]) [data-seasonal-duty]::after{
- height:5px;background:#d3e8f4;clip-path:polygon(0 82%,8% 60%,18% 0,25% 35%,37% 56%,52% 85%,71% 64%,83% 18%,92% 38%,100% 84%,100% 100%,0 100%);
+ height:3px;background:#bed9e9;opacity:.85;clip-path:polygon(0 82%,8% 60%,18% 0,25% 35%,37% 56%,52% 85%,71% 64%,83% 18%,92% 38%,100% 84%,100% 100%,0 100%);
 }
 body:has(.home-alarms,.shade.open,[role=alertdialog]:not([hidden]),[role=dialog]:not([hidden]),dialog[open]) .home-seasonal,
 body:has(.home-alarms,.shade.open,[role=alertdialog]:not([hidden]),[role=dialog]:not([hidden]),dialog[open]) .home-shell:has(.home-seasonal) :is([data-seasonal-duty],.home-heading,.daily-sidebar)::after{display:none}
