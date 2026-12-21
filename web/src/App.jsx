@@ -23,7 +23,7 @@ import useAppearance from './useAppearance';
 import {WallpaperBackdrop} from './Wallpaper';
 import Documentation from './Documentation';
 import {useLiveRefresh} from './liveRefresh';
-import {createRefreshBarrier,refreshSections,shareSnapshot} from './refreshSnapshots.mjs';
+import {createDirectoryRouteRefresh,createRefreshBarrier,refreshSections,shareSnapshot} from './refreshSnapshots.mjs';
 import MediaLibrary from './MediaLibrary';
 import Commissioning from './Commissioning';
 import Notifications from './Notifications';
@@ -138,12 +138,12 @@ export default function App(){
    window.addEventListener('liftcontrol-notifications-changed',loadCounts);
    return()=>{abort.abort();clearInterval(timer);document.removeEventListener('visibilitychange',loadCounts);window.removeEventListener('liftcontrol-notifications-changed',loadCounts);};
  },[countScope,countRevision,user?.notification_counts_api]);
- const [staleSections,setStaleSections]=useState([]);const staleNotice=()=>staleSections.some(key=>pollNames.includes(key))&&<p className="notice" role="status">Не удалось обновить: {staleSections.filter(key=>pollNames.includes(key)).map(key=>sectionTitles[key]).join(', ')}.</p>;const [showArchived,setShowArchived]=useState(false);const menuButton=useRef(),sidebar=useRef(),ticketIds=useRef(null),loadedScope=useRef(null),loadSerial=useRef(0),barrier=useMemo(createRefreshBarrier,[]);
+ const [staleSections,setStaleSections]=useState([]);const staleNotice=()=>staleSections.some(key=>pollNames.includes(key))&&<p className="notice" role="status">Не удалось обновить: {staleSections.filter(key=>pollNames.includes(key)).map(key=>sectionTitles[key]).join(', ')}.</p>;const [showArchived,setShowArchived]=useState(false);const menuButton=useRef(),sidebar=useRef(),ticketIds=useRef(null),loadedScope=useRef(null),loadSerial=useRef(0),barrier=useMemo(createRefreshBarrier,[]),directoryRefresh=useMemo(createDirectoryRouteRefresh,[]);
  const applyProfile=useCallback(profile=>{
   const scope=profileScope(profile),same=scope===loadedScope.current;
   loadedScope.current=scope;
   if(!same||!profile){
-   ticketIds.current=null;
+   ticketIds.current=null;directoryRefresh.clear();
    setData(initialData);setModals([]);setNotice('');setStaleSections([]);setMenu(false);
   }
   setUser(current=>same?shareSnapshot(current,profile):profile);
@@ -152,7 +152,7 @@ export default function App(){
   }
   if(profile?.commissioning_only)setPage(current=>profile.can_commissioning?(['commissioning-chat','vacations','settings'].includes(current)?current:'commissioning'):'settings');
   return same;
- },[]);
+ },[directoryRefresh]);
  const load=useCallback(async(background=false,knownProfile=null)=>{
   const serial=++loadSerial.current,write=barrier.beginWrite();
   const current=()=>serial===loadSerial.current&&barrier.canWrite(write);
@@ -225,11 +225,13 @@ export default function App(){
  },[menu,modal,user?.id]);
  const pollNames=refreshSections(page,modals,user?.commissioning_only).filter(name=>canOpenWorkspace(user,name));
  const pollScope=countScope+':'+pollNames.join(',');
- useLiveRefresh(async signal=>{
-   const read=barrier.beginRead();
-   if(read===null)return;
-   const result=await loadSections(pollNames,signal);
-   if(signal.aborted||!barrier.canRead(read))return;
+ useLiveRefresh(async (signal,cause)=>{
+   const read=barrier.beginRead(),scope=loadedScope.current;
+   if(read===null||!scope)return;
+   const names=directoryRefresh.select(pollNames,scope,read,cause==='scope-entry');
+   if(!names.length)return;
+   const result=await loadSections(names,signal);
+   if(signal.aborted||!barrier.canRead(read)||scope!==loadedScope.current)return;
    setStaleSections(old=>shareSnapshot(old,result.failed));
    if(result.denied.length){setModals(old=>permittedModals(old,result.denied));if(result.denied.includes('tickets'))setNotice('');}
    if(result.denied.includes('tickets'))ticketIds.current=null;
@@ -241,6 +243,7 @@ export default function App(){
      ticketIds.current=new Set(next.tickets.map(t=>t.id));
    }
    setData(current=>shareSnapshot(current,{...current,...next}));
+   directoryRefresh.complete(result,scope,read);
  },pollScope,!!user&&!loading&&!PREVIEW&&pollNames.length>0,undefined,true);
  useEffect(()=>{
    if(!user||PREVIEW)return;
