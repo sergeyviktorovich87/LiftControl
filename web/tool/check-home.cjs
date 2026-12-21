@@ -49,24 +49,28 @@ async function checkNewTicketNotice(browser){
   const bounds=await notice.boundingBox();
   assert(bounds.x>=0&&bounds.x+bounds.width<=320&&bounds.y+bounds.height<originalCTA.y,'Toast must fit above the create action');
   await cta.click({trial:true});
+  await page.waitForFunction(()=>getComputedStyle(document.querySelector('.new-ticket-notice')).opacity==='1');
+  await page.screenshot({path:'/tmp/liftcontrol-home-new-ticket-320.png'});
   await notice.getByRole('button',{name:'Скрыть уведомление о заявке'}).click();
   await notice.waitFor({state:'detached'});
 
   await page.emulateMedia({reducedMotion:'reduce'});
-  await add(329);
+  await add(329,'LOW');
   await notice.getByText('Новая заявка №329',{exact:true}).waitFor();
   assert.equal(await notice.evaluate(el=>getComputedStyle(el).animationName),'none');
   await notice.waitFor({state:'detached',timeout:6500});
 
-  await add(330,'ENTRAPMENT');
-  await generalToast.getByText('Новая заявка #330 · '+address,{exact:true}).waitFor();
-  assert.equal(await notice.count(),0,'An emergency does not take the ordinary card path');
-  await generalToast.click();
-  await add(331,'NORMAL',10);
+  for(const [id,priority] of [[330,'ENTRAPMENT'],[331,'EMERGENCY'],[332,'HIGH']]){
+   await add(id,priority);
+   await generalToast.getByText('Новая заявка #'+id+' · '+address,{exact:true}).waitFor();
+   assert.equal(await notice.count(),0,priority+' does not take the ordinary card path');
+   await generalToast.click();
+  }
+  await add(333,'NORMAL',10);
   await page.waitForFunction(()=>document.querySelector('.daily-main'));
   assert.equal(await notice.count(),0,'Do not notify the person who created the ticket');
   assert.deepEqual(apiErrors,[]);
-  console.log('PASS new-ticket notice: mobile clearance, dismissal, reduced motion, timeout and unchanged emergency fallback');
+  console.log('PASS new-ticket notice: NORMAL and LOW card, mobile clearance, dismissal, reduced motion, timeout and unchanged emergency fallbacks');
  }finally{await context.close();}
 }
 (async()=>{

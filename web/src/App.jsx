@@ -238,7 +238,7 @@ export default function App(){
    const before=ticketIds.current;
    if(result.values.tickets){
      const newest=next.tickets.find(t=>t.status==='NEW'&&t.created_by!==user.id&&before&&!before.has(t.id));
-     if(newest)setNotice(newest.priority==='NORMAL'
+     if(newest)setNotice(['NORMAL','LOW'].includes(newest.priority)
        ?{kind:'new-ticket',id:newest.id,address:newest.address}
        :'Новая заявка #'+newest.id+' · '+newest.address);
      ticketIds.current=new Set(next.tickets.map(t=>t.id));
