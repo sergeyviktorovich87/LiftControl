@@ -17,6 +17,34 @@ ORIGIN='http://127.0.0.1:18092'
 
 
 
+async def verify_home_refresh_overlap(page):
+    # Hold the real fetches initiated by the rendered refresh button, then
+    # refocus the app before releasing either response.
+    await page.evaluate("""() => {
+      const prior=window.fetch;
+      let release;
+      const gate=new Promise(resolve=>{release=resolve;});
+      const paths=[];
+      window.__homeOverlap={paths,close:()=>{window.fetch=prior;release();}};
+      window.fetch=function(input,options){
+        const path=new URL(input.url??input,location.href).pathname;
+        if(!['/api/home/feed/','/api/home/condition/'].includes(path))return prior.call(this,input,options);
+        paths.push(path);
+        return gate.then(()=>prior.call(this,input,options));
+      };
+    }""")
+    try:
+        await page.get_by_role('button',name='Обновить заявки',exact=True).click()
+        await page.wait_for_function('window.__homeOverlap.paths.length>=2')
+        await page.evaluate("window.dispatchEvent(new Event('focus'))")
+        await page.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
+        paths=await page.evaluate('window.__homeOverlap.paths')
+        assert sorted(paths)==['/api/home/condition/','/api/home/feed/'],paths
+    finally:
+        await page.evaluate('window.__homeOverlap?.close()')
+    await page.locator('.daily-ticket').first.wait_for()
+
+
 async def verify_directory_route_reuse(page):
     # Count actual fetches through the running PWA; freeze only the freshness clock
     # so a slow CI worker cannot accidentally exercise the expiry case instead.
@@ -119,6 +147,7 @@ async def verify(company,sessions,accepted_time):
                 await expect(first.locator('.badge')).to_have_text('Лифт в ремонте')
                 await expect(page.get_by_role('button',name='Все',exact=True)).to_have_attribute('aria-pressed','true')
                 if width==390:
+                    await verify_home_refresh_overlap(page)
                     await verify_directory_route_reuse(page)
                     # The background Home refresh must not download unrelated
                     # sections, replace an open draft or hide an incoming alarm.
