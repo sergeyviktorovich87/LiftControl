@@ -183,7 +183,7 @@ def exercise_nonblocking_receipts(browser, base, company, accounts):
         page.locator('.private-dialog-row').first.click()
         expect(page.get_by_text('Пакет сообщение 62',exact=True)).to_be_visible()
         page.locator('.private-chat textarea').fill('Непрочитанное исходящее')
-        page.get_by_role('button',name='Отправить',exact=True).click()
+        page.get_by_role('button',name='Отправить личное сообщение',exact=True).click()
         expect(page.get_by_text('Непрочитанное исходящее',exact=True)).to_be_visible()
         with page.expect_response(lambda res: '/messages/?after=' in res.url and res.ok,timeout=14000) as completed:
             page.evaluate("window.dispatchEvent(new Event('online'))")
