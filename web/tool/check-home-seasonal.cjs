@@ -19,6 +19,8 @@ const engine=process.argv.includes('--webkit')?webkit:chromium;
    assert.equal(await scene.getAttribute('aria-hidden'),'true');
    const oldDuty=await duty.boundingBox(),oldCTA=await CTA.boundingBox();
    assert.equal(await duty.evaluate(n=>getComputedStyle(n,'::after').height),'5px');
+   assert.equal(await page.locator('.home-heading').evaluate(n=>getComputedStyle(n,'::after').pointerEvents),'none');
+   assert.equal(await page.locator('.daily-sidebar').evaluate(n=>getComputedStyle(n,'::after').animationName),'home-seasonal-gap');
    await page.clock.fastForward(35000);
    await peek.waitFor();
    const first=await peek.getAttribute('data-peek-anchor');

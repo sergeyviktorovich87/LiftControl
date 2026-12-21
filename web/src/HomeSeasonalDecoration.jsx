@@ -4,8 +4,8 @@ import './home-seasonal.css';
 
 const hiddenBy='.home-alarms,[role="alertdialog"]:not([hidden]),[role="dialog"]:not([hidden]),dialog[open],.shade.open';
 const controls='button,a,input,select,textarea,[tabindex],[role="button"],.topbar-organization,.home-heading h1,.home-heading p,.home-heading .eyebrow,.daily-updated,.assignment-banner,.duty-status-compact';
-const sky=Array.from({length:18},(_,i)=>({
- side:i<9?'left':'right', lane:i%3, duration:12+(i*7%11),
+const sky=Array.from({length:14},(_,i)=>({
+ side:i<7?'left':'right', lane:i%3, duration:12+(i*7%11),
  delay:-(i*11%21),size:2+(i*5%6), opacity:0.22+(i*3%7)/12,
 }));
 let lastPeek=-Infinity,lastAnchor;
@@ -50,22 +50,23 @@ export default function HomeSeasonalDecoration({season='off',effects=true,suspen
   setPeek(null);
   if(season!=='winter'||!effects||suspended)return;
   const motion=window.matchMedia('(prefers-reduced-motion: reduce)');
-  let start,stop,watch,attempts=0,idleUntil=0,finished=false;
-  const halt=()=>{clearTimeout(start);clearTimeout(stop);watch?.disconnect();watch=undefined;setPeek(null);};
+  let start,stop,watch,attempts=0,idleUntil=0,finished=false,peeking=false;
+  const halt=()=>{clearTimeout(start);clearTimeout(stop);watch?.disconnect();watch=undefined;if(peeking){peeking=false;setPeek(null);}};
   const allowed=()=>!document.hidden&&!motion.matches&&!document.querySelector(hiddenBy);
   const schedule=delay=>{
    if(finished||attempts>=2||!allowed())return;
    clearTimeout(start);start=setTimeout(attempt,delay);
   };
-  const dismiss=()=>{idleUntil=Date.now()+15000;halt();if(!finished)schedule(16000);};
+  const dismiss=()=>{idleUntil=Date.now()+15000;if(peeking)halt();};
   function attempt(){
    if(!allowed()||finished||attempts>=2)return;
    const now=Date.now();
-   if(now<idleUntil||now-lastPeek<PEEK_COOLDOWN)return;
+   if(now-lastPeek<PEEK_COOLDOWN)return;
    attempts++;
+   if(now<idleUntil||document.fonts?.status==='loading'){schedule(55000);return;}
    const found=roomForPeek();
    if(!found){schedule(55000);return;}
-   finished=true;lastPeek=now;lastAnchor=found.id;
+   finished=true;peeking=true;lastPeek=now;lastAnchor=found.id;
    setPeek({...found,scopeKey});
    stop=setTimeout(halt,PEEK_TIME);
    // Observe only while visible, for view geometry/interaction changes; no frame polling.

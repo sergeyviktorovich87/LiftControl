@@ -19,7 +19,7 @@ function Fixture(){
   <main><section className="home-workspace home-daily">
    <div className="page-heading home-heading"><div><h1>Главная</h1><p>Сегодня, 21 декабря</p></div><div className="actions"><button type="button" className="primary daily-create" onClick={()=>setClicked(n=>n+1)}>Новая заявка</button></div></div>
    {opt.alarm&&<button type="button" className="home-alarms">Открытые застревания</button>}
-   <article className="season-test-card"><h2>Заявки за сегодня</h2><p>ул. Северная, 44</p><p>Лифт №2 · Не закрываются двери</p><output>Нажато: {clicked}</output></article>
+   <div className="home-daily-grid"><article className="daily-main season-test-card"><h2>Заявки за сегодня</h2><p>ул. Северная, 44</p><p>Лифт №2 · Не закрываются двери</p><output>Нажато: {clicked}</output></article><aside className="daily-sidebar"><section className="daily-condition"><button className="daily-condition-heading" type="button">В ремонте · 3</button></section></aside></div>
    {opt.dialog&&<div role="dialog" aria-label="Рабочее окно">Рабочее окно</div>}
   </section></main>
   <HomeSeasonalDecoration {...opt}/>

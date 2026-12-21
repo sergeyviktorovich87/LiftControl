@@ -32,6 +32,27 @@
  0%,100%{transform:translateY(100%);opacity:0}
  27%,72%{transform:translateY(0);opacity:1}
 }
+.home-shell:has(.home-seasonal[data-motion=on]:is([data-home-seasonal=winter],[data-home-seasonal=spring],[data-home-seasonal=autumn])){
+ --season-gap-tint:#b4ddfa;
+}
+.home-shell:has(.home-seasonal[data-motion=on][data-home-seasonal=spring]){--season-gap-tint:#e4b7d0}
+.home-shell:has(.home-seasonal[data-motion=on][data-home-seasonal=autumn]){--season-gap-tint:#df9d76}
+.home-shell:has(.home-seasonal[data-motion=on]:is([data-home-seasonal=winter],[data-home-seasonal=spring],[data-home-seasonal=autumn])) :is(.home-heading,.daily-sidebar){position:relative}
+/* The far layer uses existing whitespace below the title and conditions, never card content. */
+.home-shell:has(.home-seasonal[data-motion=on]:is([data-home-seasonal=winter],[data-home-seasonal=spring],[data-home-seasonal=autumn])) :is(.home-heading,.daily-sidebar)::after{
+ content:"";position:absolute;inset:auto 15% -7px 15%;height:4px;
+ color:var(--season-gap-tint);pointer-events:none;opacity:.38;
+ background:radial-gradient(circle at 22% 30%,currentColor 0 1px,transparent 1.6px),
+   radial-gradient(circle at 40% 67%,currentColor 0 1px,transparent 1.7px),
+   radial-gradient(circle at 69% 35%,currentColor 0 1px,transparent 1.7px),
+   radial-gradient(circle at 86% 74%,currentColor 0 .8px,transparent 1.6px);
+ animation:home-seasonal-gap 13s linear infinite alternate;
+}
+.home-shell:has(.home-seasonal[data-motion=on]) .daily-sidebar::after{animation-delay:-7s}
+@keyframes home-seasonal-gap{
+ from{transform:translate(-5px,-1px)}
+ to{transform:translate(5px,1px)}
+}
 .home-shell:has(.home-seasonal[data-home-seasonal]) [data-seasonal-duty]{position:relative}
 .home-shell:has(.home-seasonal[data-home-seasonal]) [data-seasonal-duty]::after{
  content:"";position:absolute;inset:0 9px auto;height:2px;pointer-events:none;border-radius:4px;
@@ -43,7 +64,7 @@
  height:5px;background:#d3e8f4;clip-path:polygon(0 82%,8% 60%,18% 0,25% 35%,37% 56%,52% 85%,71% 64%,83% 18%,92% 38%,100% 84%,100% 100%,0 100%);
 }
 body:has(.home-alarms,.shade.open,[role=alertdialog]:not([hidden]),[role=dialog]:not([hidden]),dialog[open]) .home-seasonal,
-body:has(.home-alarms,.shade.open,[role=alertdialog]:not([hidden]),[role=dialog]:not([hidden]),dialog[open]) .home-shell [data-seasonal-duty]::after{display:none}
+body:has(.home-alarms,.shade.open,[role=alertdialog]:not([hidden]),[role=dialog]:not([hidden]),dialog[open]) .home-shell:has(.home-seasonal) :is([data-seasonal-duty],.home-heading,.daily-sidebar)::after{display:none}
 @media(prefers-reduced-motion:reduce){
- .home-seasonal-sky,.home-seasonal-peek,.home-seasonal[data-home-seasonal=summer]::before{display:none}
+ .home-seasonal-sky,.home-seasonal-peek,.home-seasonal[data-home-seasonal=summer]::before,.home-shell:has(.home-seasonal) :is(.home-heading,.daily-sidebar)::after{display:none}
 }
