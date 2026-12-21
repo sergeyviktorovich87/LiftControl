@@ -420,7 +420,7 @@ class PushReliabilityTests(TestCase):
         )
         observed = APIClient()
         observed.force_authenticate(duty)
-        sound_url = '/api/notifications/sound-events/'
+        sound_url = '/api/notifications/sounds/'
         start = observed.get(sound_url)
         self.assertEqual(start.status_code, 200, start.data)
         cursor = start.data['after']
