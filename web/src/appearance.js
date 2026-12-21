@@ -31,6 +31,8 @@ export function normalizeAppearance(input){
 }
 export function appearanceKey(user){return user?.id&&user?.organization_id?`workspace.appearance.v1:${user.id}:${user.organization_id}`:null;}
 const appearanceFields=Object.keys(DEFAULT_APPEARANCE);
+const oldFields=appearanceFields.filter(key=>!['season','seasonMotion'].includes(key));
+export const appearanceMetadataKey=user=>appearanceKey(user)?appearanceKey(user)+':personal':null;
 function plain(input){return input&&typeof input==='object'&&!Array.isArray(input)?input:{};}
 function acceptedValues(input, personal=false){
  const v=plain(input),valid=normalizeAppearance(v);
@@ -47,6 +49,22 @@ export function readAppearanceRecord(user,storage){
  if(!appearanceKey(user))return {values:{},seen:{}};
  try{
   const saved=storage.getItem(appearanceKey(user));
+  let sidecar={};try{sidecar=plain(JSON.parse(storage.getItem(appearanceMetadataKey(user))));}catch{}
+  if(sidecar.schema===3){
+   let old={};try{old=acceptedValues(plain(JSON.parse(saved)),true);}catch{}
+   const values=acceptedValues({...plain(sidecar.values),customWallpaper:old.customWallpaper||''},true),seen={...plain(sidecar.seen)};
+   if(!sidecar.photoChoice&&!old.customWallpaper)delete values.customWallpaper;
+   const mirrored=plain(sidecar.mirror),known=plain(sidecar.known);
+   // An older shell supplies no reliable ordering relative to a server reset.
+   // Preserve the edit but do not grant it a reset generation it never saw.
+   for(const key of oldFields){
+    if(key==='customWallpaper'||!Object.hasOwn(old,key)||Object.is(old[key],mirrored[key]))continue;
+    values[key]=old[key];seen[key]=resetVersion({reset:known},key);
+   }
+   // The private bytes stay under the old storage key, not duplicated in metadata.
+   if(sidecar.photoChoice||old.customWallpaper)values.customWallpaper=old.customWallpaper||'';
+   return {values,seen};
+  }
   if(saved){
    const v=plain(JSON.parse(saved));
    return v.schema===2?{values:acceptedValues(v.values,true),seen:plain(v.seen)}
@@ -74,9 +92,21 @@ export function hasPersonalAppearance(user,record,key){
  return Object.hasOwn(plain(record?.values),key)
   && (Number.isSafeInteger(seen)&&seen>=0?seen:0)===resetVersion(user?.appearance_defaults,key);
 }
-export function serializeAppearanceRecord(user,record){
- // The previous PWA reads the flattened fields from the same storage key.
- return JSON.stringify({...resolveAppearance(user,record),schema:2,...record});
+export function writeAppearanceRecord(user,storage,record){
+ const oldKey=appearanceKey(user),metaKey=appearanceMetadataKey(user);
+ const value=resolveAppearance(user,record);
+ const bridge=Object.fromEntries(oldFields.map(key=>[key,value[key]]));
+ const mirror=Object.fromEntries(oldFields.filter(key=>key!=='customWallpaper').map(key=>[key,bridge[key]]));
+ const values=Object.fromEntries(Object.entries(record.values).filter(([key])=>key!=='customWallpaper'));
+ const known=Object.fromEntries(oldFields.map(key=>[key,resetVersion(user.appearance_defaults,key)]));
+ const prior=storage.getItem(metaKey);
+ storage.setItem(metaKey,JSON.stringify({schema:3,values,seen:record.seen,mirror,known,
+   photoChoice:Object.hasOwn(record.values,'customWallpaper')}));
+ try{storage.setItem(oldKey,JSON.stringify(bridge));}
+ catch(error){
+  if(prior===null)storage.removeItem(metaKey);else storage.setItem(metaKey,prior);
+  throw error;
+ }
 }
 export function readAppearance(user,storage){
  return resolveAppearance(user,readAppearanceRecord(user,storage));
