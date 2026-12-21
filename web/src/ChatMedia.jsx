@@ -14,6 +14,12 @@ import {appendChatText,CHAT_TEXT_MAX,takeChatShare} from './chatShare';
 
 const referenceField={ticket:'linked_ticket',part:'linked_part',warehouse:'warehouse_item'};
 
+function mergeChatRows(rows,changes,deleted=new Set()){
+ const next=new Map(rows.filter(row=>!deleted.has(row.id)).map(row=>[row.id,row]));
+ for(const row of changes)if(!deleted.has(row.id))next.set(row.id,row);
+ return [...next.values()].sort((a,b)=>a.id-b.id);
+}
+
 export default function ChatMedia({user,data,initialReference,onReferenceChange,onOpenReference,initialMessage,onMessageOpened,onRead,commissioning=false,onBack,onHome,onOpenMenu,menuButton,drafts,outbox,onOpenPrivate,onParticipants,privateUnread=0,memberTotal}){
  const draftKey=(commissioning?'commissioning:':'')+user.id+':'+user.organization_id;
  const [messages,setMessages]=useState([]),[body,setBody]=useState(()=>drafts?.get(draftKey)||''),[reference,setReference]=useState(initialReference||null),[files,setFiles]=useState([]),[busy,setBusy]=useState(false),[error,setError]=useState(''),[exporting,setExporting]=useState(false),[showMedia,setShowMedia]=useState(false);
@@ -74,7 +80,7 @@ export default function ChatMedia({user,data,initialReference,onReferenceChange,
  const [hasOlder,setHasOlder]=useState(false),historyScroll=useRef(null);
  useLayoutEffect(()=>{const pos=historyScroll.current,node=viewport.current;if(pos&&node){node.scrollTop=pos.top+node.scrollHeight-pos.height;historyScroll.current=null;}},[messages]);
  const messagesRef=useRef(messages);messagesRef.current=messages;
- const syncCursor=useRef(null),oldest=useRef(0),syncing=useRef(false);
+ const syncCursor=useRef(null),oldest=useRef(0),syncing=useRef(false),authority=useRef(0),detail=useRef(null);
  const confirmed=useRef(new Set()),pendingReceipts=useRef(new Set()),confirming=useRef(false);
  const syncEnabled=!PREVIEW&&user.chat_sync_api===1;
  const acknowledge=async rows=>{
@@ -82,22 +88,50 @@ export default function ChatMedia({user,data,initialReference,onReferenceChange,
   for(const row of rows)if(!confirmed.current.has(row.id))pendingReceipts.current.add(row.id);
   if(confirming.current)return;
   confirming.current=true;
-  try{while(pendingReceipts.current.size){
+  const generation=authority.current;
+  try{while(authority.current===generation&&pendingReceipts.current.size){
    const ids=[...pendingReceipts.current].slice(0,200);
    await api('notifications/receipts/',{method:'POST',organization:user.organization_id,
     body:{target:commissioning?'commissioning_chat':'chat',ids}});
+   if(authority.current!==generation)return;
    for(const id of ids){confirmed.current.add(id);pendingReceipts.current.delete(id);}
   }}finally{confirming.current=false;}
  };
+ const deny=useCallback(()=>{
+  authority.current++;detail.current=null;
+  pendingReceipts.current.clear();confirmed.current.clear();
+  syncCursor.current=null;oldest.current=0;
+  setMessages([]);setPinned(null);setHasOlder(false);
+ },[]);
+ const requestDetail=useCallback(async id=>{
+  if(detail.current?.id===id||messagesRef.current.some(row=>row.id===id))return;
+  const token={id,generation:authority.current,invalid:false};
+  detail.current=token;
+  const current=()=>detail.current===token&&!token.invalid&&authority.current===token.generation&&Number(selectedMessage())===id;
+  try{
+   const row=await api(route+id+'/',{organization:user.organization_id});
+   if(!current())return;
+   setMessages(rows=>token.invalid||authority.current!==token.generation||Number(selectedMessage())!==id||
+    rows.some(existing=>existing.id===id)?rows:mergeChatRows(rows,[row]));
+   setError('');
+   void acknowledge([row]).catch(e=>record('chat_receipts',route,e.status||'network'));
+  }catch(e){
+   if(!current())return;
+   if(e.status===401||e.status===403)deny();
+   else if(e.status===404){messageId.current=null;return;}
+   setError(e.message);
+  }finally{if(detail.current===token)detail.current=null;}
+ },[route,user.id,user.organization_id,user.message_receipts_api,commissioning,deny]);
  const refresh=useCallback(async({older=false}={})=>{
   if(syncing.current)return;
   syncing.current=true;
+  const generation=authority.current;
   const options={organization:user.organization_id};
   try{
    const selected=selectedMessage();
-   let arrivals=[];
+   let arrivals=[],jumpId=null;
    if(syncEnabled){
-    const changes=new Map(),deleted=new Set();
+    const changes=new Map(),deleted=new Set();let checkpoint=null;
     const sync=async body=>{
      const result=await api(route+'sync/',{...options,method:'POST',body});
      for(const id of result.deleted)deleted.add(id);
@@ -107,14 +141,20 @@ export default function ChatMedia({user,data,initialReference,onReferenceChange,
     if(older){
      if(!oldest.current)return;
      const page=await sync({before:oldest.current});
+     if(authority.current!==generation)return;
      if(page.oldest)oldest.current=page.oldest;
      setHasOlder(page.more);
      const node=viewport.current;
      if(node){historyScroll.current={top:node.scrollTop,height:node.scrollHeight};atBottom.current=false;}
     }else{
      const loadedRows=messagesRef.current;
-     const known=Object.fromEntries(loadedRows.slice(0,200).map(row=>[row.id,row.sync_version||'']));
+     const knownRows=loadedRows.map(row=>[row.id,row.sync_version||'']);
+     const pendingDetail=detail.current;
+     if(pendingDetail&&!pendingDetail.invalid&&pendingDetail.generation===generation&&
+        !loadedRows.some(row=>row.id===pendingDetail.id))knownRows.push([pendingDetail.id,'']);
+     const known=Object.fromEntries(knownRows.slice(0,200));
      let page=await sync(syncCursor.current===null?{head:true,known}:{after:syncCursor.current,known});
+     if(authority.current!==generation)return;
      setPinned(page.pinned);
      if(syncCursor.current===null){
       oldest.current=page.oldest;
@@ -123,38 +163,39 @@ export default function ChatMedia({user,data,initialReference,onReferenceChange,
       while(page.more)page=await sync({after:page.cursor});
       if(!oldest.current&&changes.size)oldest.current=Math.min(...changes.keys());
      }
-     for(let i=200;i<loadedRows.length;i+=200){
-      await sync({known:Object.fromEntries(loadedRows.slice(i,i+200).map(row=>[row.id,row.sync_version||'']))});
+     for(let i=200;i<knownRows.length;i+=200){
+      await sync({known:Object.fromEntries(knownRows.slice(i,i+200))});
      }
-     syncCursor.current=page.cursor;
+     checkpoint=page.cursor;
     }
-    const selectedId=/^[1-9][0-9]*$/.test(selected||'')?Number(selected):null;
-    if(selectedId&&!deleted.has(selectedId)&&!changes.has(selectedId)&&!messagesRef.current.some(row=>row.id===selectedId)){
-     try{const row=await api(route+selectedId+'/',options);changes.set(row.id,row);}
-     catch(error){if(error.status!==404)throw error;messageId.current=null;}
-    }
-    setMessages(rows=>{
-     const next=new Map(rows.filter(row=>!deleted.has(row.id)).map(row=>[row.id,row]));
-     for(const row of changes.values())if(!deleted.has(row.id))next.set(row.id,row);
-     return [...next.values()].sort((a,b)=>a.id-b.id);
-    });
+    if(authority.current!==generation)return;
+    const pending=detail.current;
+    if(pending&&(deleted.has(pending.id)||changes.has(pending.id)))pending.invalid=true;
+    if(deleted.has(Number(selectedMessage())))messageId.current=null;
+    setMessages(rows=>mergeChatRows(rows,changes.values(),deleted));
+    if(checkpoint!==null)syncCursor.current=checkpoint;
     arrivals=[...changes.values()].filter(row=>!deleted.has(row.id));
+    const selectedId=/^[1-9][0-9]*$/.test(selected||'')?Number(selected):null;
+    if(selectedId&&Number(selectedMessage())===selectedId&&!deleted.has(selectedId)&&!changes.has(selectedId))jumpId=selectedId;
    }else{
     let rows=await api(route,options);
     if(/^[1-9][0-9]*$/.test(selected||'')&&!rows.some(row=>row.id===Number(selected)))rows=[await api(route+selected+'/',options),...rows];
+    if(authority.current!==generation)return;
     setMessages(rows);arrivals=rows;
-    if(!PREVIEW&&user.chat_design_api)setPinned((await api(route+'pinned/',options)).message);
+    if(!PREVIEW&&user.chat_design_api){const pin=await api(route+'pinned/',options);if(authority.current!==generation)return;setPinned(pin.message);}
    }
    if(!older){
     const incoming=arrivals.filter(row=>row.id>previousMax.current&&row.author!==user.id).length;
     if(loaded.current&&!atBottom.current&&incoming)setBelow(n=>n+incoming);
     previousMax.current=Math.max(previousMax.current,...arrivals.map(row=>row.id));
    }
-   setError('');
-   try{await acknowledge(arrivals);}catch(e){record('chat_receipts',route,e.status||'network');}
-  }catch(e){if(e.status===403){setMessages([]);setPinned(null);syncCursor.current=null;}setError(e.message);}
+   if(authority.current!==generation)return;
+   if(!detail.current)setError('');
+   void acknowledge(arrivals).catch(e=>record('chat_receipts',route,e.status||'network'));
+   if(jumpId)void requestDetail(jumpId);
+  }catch(e){if(authority.current===generation){if(e.status===401||e.status===403)deny();setError(e.message);}}
   finally{syncing.current=false;}
- },[route,user.id,user.organization_id,user.chat_design_api,user.message_receipts_api,syncEnabled]);
+ },[route,user.id,user.organization_id,user.chat_design_api,user.message_receipts_api,syncEnabled,deny,requestDetail]);
  useEffect(()=>{if(initialMessage)onMessageOpened?.();},[]);
  useEffect(()=>{
   refresh();
@@ -166,8 +207,14 @@ export default function ChatMedia({user,data,initialReference,onReferenceChange,
   return()=>{clearInterval(timer);window.removeEventListener('online',reconnect);document.removeEventListener('visibilitychange',visible);};
  },[refresh,outbox?.revision]);
  const scrollBottom=()=>{messageId.current=null;atBottom.current=true;setBelow(0);end.current?.scrollIntoView({block:'nearest'});};
- const openMessage=async id=>{try{if(!messages.some(m=>m.id===id)){const row=await api(route+id+'/',{organization:user.organization_id});setMessages(rows=>[row,...rows]);await acknowledge([row]).catch(()=>{});}messageId.current=id;focused.current=false;atBottom.current=false;requestAnimationFrame(()=>document.getElementById('chat-message-'+id)?.scrollIntoView({block:'center',behavior:'smooth'}));}catch(e){setError(e.message);}};
- useEffect(()=>{const selected=selectedMessage();if(!messages.length)return;if(selected&&!focused.current){document.getElementById('chat-message-'+selected)?.scrollIntoView({block:'center'});focused.current=true;atBottom.current=false;}else if(!loaded.current||atBottom.current)end.current?.scrollIntoView({block:'nearest'});loaded.current=true;},[messages.length]);
+ const openMessage=id=>{
+  if(detail.current&&detail.current.id!==id)detail.current=null;
+  messageId.current=id;focused.current=false;atBottom.current=false;
+  const generation=authority.current;
+  if(!messagesRef.current.some(row=>row.id===id)){void requestDetail(id);return;}
+  requestAnimationFrame(()=>{if(authority.current===generation&&Number(selectedMessage())===id)document.getElementById('chat-message-'+id)?.scrollIntoView({block:'center',behavior:'smooth'});});
+ };
+ useEffect(()=>{const selected=selectedMessage();if(!messages.length)return;if(selected&&!focused.current){const node=document.getElementById('chat-message-'+selected);if(node){node.scrollIntoView({block:'center'});focused.current=true;atBottom.current=false;}}else if(!loaded.current||atBottom.current)end.current?.scrollIntoView({block:'nearest'});loaded.current=true;},[messages.length]);
  useEffect(()=>{
   const through=messages.reduce((last,row)=>Math.max(last,row.id),0);
   if(user.message_receipts_api||PREVIEW||!user.notification_counts_api||document.hidden||reading.current||through<=readThrough.current)return;
