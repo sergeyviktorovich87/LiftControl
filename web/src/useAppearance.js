@@ -1,11 +1,12 @@
 import {useEffect,useLayoutEffect,useState} from 'react';
-import {appearanceKey,readAppearance,normalizeAppearance,appearanceVariables} from './appearance';
+import {appearanceKey,readAppearanceRecord,resolveAppearance,editAppearanceRecord,hasPersonalAppearance,serializeAppearanceRecord,appearanceVariables} from './appearance';
 import {record} from './api';
 export default function useAppearance(user){
- const key=appearanceKey(user),[state,setState]=useState({key:null,value:readAppearance(null)});
- const read=()=>{try{return readAppearance(user,window.localStorage);}catch{return readAppearance(null);}};
- const value=state.key===key?state.value:read();
- useEffect(()=>setState(previous=>previous.key===key?previous:{key,value}),[key]);
+ const key=appearanceKey(user),[state,setState]=useState({key:null,record:readAppearanceRecord(null)});
+ const read=()=>{try{return readAppearanceRecord(user,window.localStorage);}catch{return readAppearanceRecord(user);}};
+ const saved=state.key===key?state.record:read();
+ const value={...resolveAppearance(user,saved),seasonInherited:!hasPersonalAppearance(user,saved,'season')};
+ useEffect(()=>setState(previous=>previous.key===key?previous:{key,record:saved}),[key]);
  useLayoutEffect(()=>{
   const preference=window.matchMedia('(prefers-color-scheme: dark)');
   const apply=()=>{
@@ -20,11 +21,11 @@ export default function useAppearance(user){
   };
   apply();preference.addEventListener('change',apply);return()=>preference.removeEventListener('change',apply);
  },[key,value.mode,value.color,value.font,value.scale,value.density,value.contrast]);
- useEffect(()=>{const change=event=>{if(event.key===key||event.key===null)setState({key,value:read()});};window.addEventListener('storage',change);return()=>window.removeEventListener('storage',change);},[key]);
- const save=input=>{
-  const next=normalizeAppearance(input);let persisted=false;
-  if(key)try{localStorage.setItem(key,JSON.stringify(next));persisted=true;}catch{}
-  setState({key,value:next});record('appearance','save',persisted?'ok':'session-only');return persisted;
+ useEffect(()=>{const change=event=>{if(event.key===key||event.key===null)setState({key,record:read()});};window.addEventListener('storage',change);return()=>window.removeEventListener('storage',change);},[key]);
+ const save=(input,options)=>{
+  const next=editAppearanceRecord(user,saved,input,options);let persisted=false;
+  if(key)try{localStorage.setItem(key,serializeAppearanceRecord(user,next));persisted=true;}catch{}
+  setState({key,record:next});record('appearance','save',persisted?'ok':'session-only');return persisted;
  };
  return [value,save];
 }
