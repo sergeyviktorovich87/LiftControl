@@ -3,6 +3,7 @@ import {Plus,ChevronRight,RefreshCw,TriangleAlert} from 'lucide-react';
 import {api,record} from './api';
 import {DutyAssignmentBanner} from './DutyAssignment';
 import {useLiveRefresh} from './liveRefresh';
+import {createHomeRead} from './homeRead.mjs';
 import {shareSnapshot} from './refreshSnapshots.mjs';
 import HomeTicketRows from './HomeTicketRows';
 import LegacyHomeTickets from './LegacyHomeTickets';
@@ -19,37 +20,41 @@ function FeedBackLayer({onBack}){useBackLayer(onBack);return null;}
 function DailyHome({user,data,onOpen,onCreate,onAll,onLift}){
  const [feed,setFeed]=useState(null),[condition,setCondition]=useState(null),[error,setError]=useState(''),[conditionError,setConditionError]=useState(''),[busy,setBusy]=useState(false);
  const [view,setView]=useState('today'),[filter,setFilter]=useState('all'),[mine,setMine]=useState(false),[page,setPage]=useState(1);
- const serial=useRef(0),conditionSerial=useRef(0),mounted=useRef(true);
+ const reads=useRef(null);
+ if(!reads.current)reads.current={feed:createHomeRead(),condition:createHomeRead()};
  const scope=user.id+':'+user.organization_id;
- useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;serial.current++;};},[]);
  const requestKey=[scope,view,filter,mine,page].join(':');
- const load=async(signal)=>{
-  const id=++serial.current;
+ const latestKey=useRef(requestKey);latestKey.current=requestKey;
+ const load=(invalidate=false)=>latestKey.current===requestKey&&reads.current.feed.run(requestKey,async(signal,active)=>{
+  const current=options=>latestKey.current===requestKey&&active(options);
   if(feed?.requestKey!==requestKey)setBusy(true);
   const params=new URLSearchParams({view,state:filter,page:String(page),mine:mine?'1':'0'});
-  const current=()=>mounted.current&&!signal?.aborted&&id===serial.current;
   try{
-   const value=await api('home/feed/?'+params,{signal});
+   const value=await api('home/feed/?'+params,{signal,organization:user.organization_id});
    if(current()){setFeed(old=>shareSnapshot(old,{...value,requestKey,criteria:{view,filter,mine}}));setError('');}
   }catch(e){
-   if(current()){if([401,403].includes(e.status))setFeed(null);setError(e.message);record('error','home/feed',e.status||'network');}
-  }finally{if(current())setBusy(false);}
- };
- const loadCondition=async signal=>{
-  const id=++conditionSerial.current;
-  const current=()=>mounted.current&&!signal?.aborted&&id===conditionSerial.current;
+   const denied=[401,403].includes(e.status);
+   if(denied&&current({allowTrailing:true}))setFeed(null);
+   if(current({allowTrailing:denied,allowTimeout:true})){setError(signal.aborted?'Сервер не ответил. Повторите обновление.':e.message);record('error','home/feed',e.status||'network');}
+  }finally{if(current({allowTimeout:true}))setBusy(false);}
+ },{invalidate});
+ const loadCondition=(invalidate=false)=>reads.current.condition.run(scope,async(signal,current)=>{
   try{
-   const value=await api('home/condition/',{signal});
+   const value=await api('home/condition/',{signal,organization:user.organization_id});
    if(current()){setCondition(old=>shareSnapshot(old,value));setConditionError('');}
-  }catch(e){if(current()){if([401,403].includes(e.status))setCondition(null);setConditionError('Не удалось обновить состояние лифтов.');}}
- };
- useEffect(()=>{const abort=new AbortController();loadCondition(abort.signal);return()=>abort.abort();},[scope]);
- useEffect(()=>{const abort=new AbortController();load(abort.signal);return()=>abort.abort();},[requestKey]);
+  }catch(e){
+   const denied=[401,403].includes(e.status);
+   if(denied&&current({allowTrailing:true}))setCondition(null);
+   if(current({allowTrailing:denied,allowTimeout:true}))setConditionError('Не удалось обновить состояние лифтов.');
+  }
+ },{invalidate});
+ useEffect(()=>{const read=reads.current.condition;loadCondition();return()=>read.cancel();},[scope]);
+ useEffect(()=>{const read=reads.current.feed;load();return()=>read.cancel();},[requestKey]);
  const delay=(feed?.preferences?.refresh_seconds||30)*1000;
- useLiveRefresh(load,scope,true,delay);
- useLiveRefresh(loadCondition,scope,true,delay);
- useEffect(()=>{const handler=()=>{load();loadCondition();};const events=['liftcontrol-home-settings-changed','liftcontrol-data-refreshed'];events.forEach(event=>window.addEventListener(event,handler));return()=>events.forEach(event=>window.removeEventListener(event,handler));},[requestKey]);
- useEffect(()=>{if(!feed?.until)return;const remaining=Date.parse(feed.until)-Date.parse(feed.through);if(remaining<=0)return;const timer=setTimeout(()=>load(),Math.min(remaining+100,2147483647));return()=>clearTimeout(timer);},[feed?.until,feed?.through,requestKey]);
+ useLiveRefresh(()=>load(),scope,true,delay);
+ useLiveRefresh(()=>loadCondition(),scope,true,delay);
+ useEffect(()=>{const handler=()=>{load(true);loadCondition(true);};const events=['liftcontrol-home-settings-changed','liftcontrol-data-refreshed'];events.forEach(event=>window.addEventListener(event,handler));return()=>events.forEach(event=>window.removeEventListener(event,handler));},[requestKey]);
+ useEffect(()=>{if(!feed?.until)return;const remaining=Date.parse(feed.until)-Date.parse(feed.through);if(remaining<=0)return;const timer=setTimeout(()=>load(true),Math.min(remaining+100,2147483647));return()=>clearTimeout(timer);},[feed?.until,feed?.through,requestKey]);
  const shown=feed?.criteria||{view,filter,mine};
  const counts=feed?.counts||{},rows=feed?.results||[];
  const transitioning=!!feed&&feed.requestKey!==requestKey;
