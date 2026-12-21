@@ -103,8 +103,15 @@ async function handlePush(data){
   if(!Number.isSafeInteger(recipient)||recipient<1)return;
   const {current,skip,confirm}=await ticketPushContent(`/api/push/ticket/${objectId}/?organization=${company}&event=${id}&recipient=${recipient}`);
   if(skip)return;
-  if(!current)return display(tag,id,data,title,body,url,critical,{confirm});
-  if(current.status!==data.status||(data.priority&&current.priority!==data.priority))return;
+  if(!current){
+   // Without current state, a delayed ordinary acceptance must not replace an alarm.
+   if(data.kind==='accepted'&&data.priority==='ENTRAPMENT')return;
+   return display(tag,id,data,title,body,url,critical,{confirm});
+  }
+  // An authoritative, still-pending dispatch remains urgent after accepting work;
+  // the hydrated actions always reflect the latest state, not the queued payload.
+  if((current.status!==data.status&&!(critical&&current.active_entrapment_alarm===true))
+     ||(data.priority&&current.priority!==data.priority))return;
   const heading=critical?'Застревание':compact(data.title)||'Заявка';
   title=[heading,compact(current.address)||compact(current.title)].filter(Boolean).join(' · ');
   body=[current.registered_label,current.body,compact(current.organization_name)].filter(Boolean).join('\n')||body;

@@ -29,7 +29,7 @@ jobs:
       - name: Check push recovery, probe and intentional opt-out
         run: |
           export PUSH_CHROME="$(command -v google-chrome || command -v chromium)"
-          node --test web/tests/ticket-delivery-label.test.mjs web/tests/reminder-delivery-window.test.mjs
+          node --test web/tests/ticket-delivery-label.test.mjs web/tests/reminder-delivery-window.test.mjs web/tests/entrapment-accept-delivery.test.mjs
           node web/tool/check-push-reliability.cjs
       - uses: actions/upload-artifact@v4
         if: always()
