@@ -355,7 +355,9 @@ const sectionTitles={profile:'Профиль',notifications:'Уведомлен�
     page.locator('.sidebar').getByRole('combobox',{name:'Организация'}).selectOption('2'),
    ]);
   }
-  await open('appearance');
+  // Prior scenarios can finish on the home page after switching organizations.
+  await page.goto(origin+'/#settings/appearance',{waitUntil:'domcontentloaded'});
+  await root.locator('.settings-section[aria-label="Оформление"]').waitFor();
   const defaults=page.getByRole('region',{name:'Общий стиль организаций'});
   assert.equal(await defaults.count(),admin?1:0,'Organization controls only show to a platform superadmin');
   if(admin){
@@ -367,6 +369,7 @@ const sectionTitles={profile:'Профиль',notifications:'Уведомлен�
    await defaults.getByRole('button',{name:'Предпросмотр изменений'}).click();
    await defaults.getByRole('heading',{name:'Подтвердите замену личного выбора'}).waitFor();
    await layout('Organization defaults at 320');
+   await page.screenshot({path:'/tmp/organization-appearance-superadmin-320.png',fullPage:true});
    assert(!posted.some(r=>r.path==='appearance-defaults/'),'Preview cannot write');
    await defaults.getByRole('button',{name:'Подтвердить замену выбранных настроек'}).click();
    await page.getByText('Общий стиль сохранён.',{exact:true}).waitFor();
