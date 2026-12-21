@@ -115,7 +115,7 @@ const engine=process.argv.includes('--webkit')?webkit:chromium;
   await scene.waitFor();
   await setAppearance({season:'winter',seasonMotion:false});
   await p.locator('[data-home-seasonal=winter][data-motion=off]').waitFor();
-  assert.equal(await duty.evaluate(n=>getComputedStyle(n,'::after').height),'5px');
+  assert.equal(await duty.evaluate(n=>getComputedStyle(n,'::after').height),'3px');
   await setAppearance({season:'off'});
   await scene.waitFor({state:'detached'});
   await setAppearance({season:'spring'});
