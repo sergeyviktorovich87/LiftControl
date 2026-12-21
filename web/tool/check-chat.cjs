@@ -75,7 +75,7 @@ const {chromium}=require('playwright');
   if(path==='chat/sync/'){
    const payload=req.postDataJSON();
    if(denied)return fulfilled(route,{detail:'Доступ отозван'},403);
-   return fulfilled(route,{deleted,pinned:pin,messages:payload.head?tail:payload.before?[{...mid,body:'Обновлённое закреплённое сообщение'}]:delta,more:!!payload.head,cursor:103,oldest:payload.before?101:102});
+   return fulfilled(route,{deleted:deleted.filter(id=>Object.hasOwn(payload.known||{},id)),pinned:pin,messages:payload.head?tail:payload.before?[{...mid,body:'Обновлённое закреплённое сообщение'}]:delta,more:!!payload.head,cursor:103,oldest:payload.before?101:102});
   }
   if(path==='chat/42/'){
    if(++linkRequests===1){firstLink=route;return;}
@@ -132,6 +132,9 @@ const {chromium}=require('playwright');
   await recovery.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
  };
  await waitPin(201,'Запись для теста удаления');
+ delta=[{...old,id:201,body:'Сначала сообщение попало в ленту'}];
+ await recovery.evaluate(()=>window.dispatchEvent(new Event('online')));
+ await recovery.locator('#chat-message-201').waitFor();
  deleted=[201];delta=[{...old,id:105,body:'Синхронизация удаления'}];pin=null;
  await recovery.evaluate(()=>window.dispatchEvent(new Event('online')));
  await recovery.locator('#chat-message-105').waitFor();
