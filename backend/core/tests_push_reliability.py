@@ -408,10 +408,15 @@ class PushReliabilityTests(TestCase):
         from .models import DutyShift
         from .self_push import _current_ticket
         from .native_push import stale as native_stale
-        from .models import NativePushDelivery
+        from .models import MobileSession, NativePushDelivery, NativePushDevice
 
         duty_tech = Technician.objects.create(full_name='Дежурный')
         duty = self.user('real-duty', 'MECHANIC', duty_tech)
+        session = MobileSession.objects.create(
+            user=duty, token_hash='d'*64, password_stamp=duty.get_session_auth_hash(),
+            device_name='Тест', expires_at=timezone.now()+timedelta(days=1),
+        )
+        device = NativePushDevice.objects.create(session=session, token='entrapment-duty-test-device')
         sub = PushSubscription.objects.create(
             organization=self.company, user=duty,
             endpoint='https://fcm.googleapis.com/fcm/send/real-duty',
@@ -452,8 +457,11 @@ class PushReliabilityTests(TestCase):
 
         original = PushDelivery.objects.get(ticket=ticket, subscription=sub, kind='created')
         replacement = PushDelivery.objects.get(ticket=ticket, subscription=sub, kind='accepted')
-        native = NativePushDelivery(ticket=original.ticket, event=event, kind='created', created_at=original.created_at)
+        native = NativePushDelivery.objects.get(ticket=ticket, device=device, kind='created')
+        self.assertEqual(native.event.ticket.status, 'IN_PROGRESS')
         self.assertFalse(native_stale(native))
+        native_update = NativePushDelivery.objects.get(ticket=ticket, device=device, kind='accepted')
+        self.assertTrue(native_stale(native_update))
         with patch('pywebpush.webpush') as transport:
             self.assertEqual(deliver_one(original, self.config), 'SENT')
             self.assertEqual(deliver_one(replacement, self.config), 'DISABLED')
@@ -489,8 +497,7 @@ class PushReliabilityTests(TestCase):
             self.assertEqual(deliver_one(original, self.config), 'SUPERSEDED')
             transport.assert_not_called()
         self.assertFalse(_current_ticket(event, timezone.now()))
-        native = NativePushDelivery(ticket=original.ticket, event=event, kind='created', created_at=original.created_at)
-        self.assertTrue(native_stale(native))
+        self.assertTrue(native_stale(NativePushDelivery.objects.get(pk=native.pk)))
         closed_alarm = observed.get(content_url, {
             'organization': self.company.pk, 'event': event.pk, 'recipient': duty.pk,
         })
