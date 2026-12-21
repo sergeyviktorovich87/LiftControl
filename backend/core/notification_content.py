@@ -199,6 +199,9 @@ def fetch_content(request):
         from .notification_inbox import _visible_inbox
         from .models import Organization
         row = get_object_or_404(_visible_inbox(user, Organization.objects.get(pk=company)), pk=event_id)
+        from .ticket_delivery import is_ordinary_delivery_warning, ordinary_delivery_warning_current
+        if is_ordinary_delivery_warning(row) and not ordinary_delivery_warning_current(row):
+            raise PermissionDenied('Оповещение устарело.')
         if row.event_type == 'ticket' and row.kind == 'duty_handover_blocked' and row.is_entrapment:
             from .commissioning_push import inbox_push_allowed
             if not inbox_push_allowed(row, timezone.now()):

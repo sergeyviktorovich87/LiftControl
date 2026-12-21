@@ -19,6 +19,26 @@ DISPATCH = ('created', 'reassigned', 'escalated')
 SALT = 'liftcontrol.ticket-delivery.v1'
 
 
+def is_ordinary_delivery_warning(item):
+    return (item.event_type == 'ticket_delivery' and item.target_type == 'ticket_delivery'
+            and item.kind == 'unconfirmed' and not item.is_entrapment)
+
+
+def ordinary_delivery_warning_current(item):
+    """Stop presenting an ordinary queued timeout once its dispatch is obsolete."""
+    from .models import TicketEvent
+    dispatch = TicketEvent.objects.filter(
+        pk=item.event_id, ticket_id=item.target_id, organization_id=item.organization_id,
+        ticket__organization_id=item.organization_id, ticket__status=Ticket.Status.NEW,
+        action__in=('created', 'reassigned'),
+    ).exclude(ticket__priority=Ticket.Priority.ENTRAPMENT).select_related('ticket').first()
+    if not dispatch or item.user_id != (dispatch.actor_id or dispatch.ticket.created_by_id):
+        return False
+    return (not TicketEvent.objects.filter(ticket_id=dispatch.ticket_id,
+                pk__gt=dispatch.pk, action__in=DISPATCH).exists()
+            and not TicketDeliveryReceipt.objects.filter(event=dispatch, received_at__isnull=False).exists())
+
+
 def active_confirmation_duty(ticket, members, now=None):
     """Match the eligible duty mechanics used when an alarm is dispatched."""
     from .models import DutyShift
