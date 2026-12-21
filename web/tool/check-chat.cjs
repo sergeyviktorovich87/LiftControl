@@ -62,5 +62,53 @@ const {chromium}=require('playwright');
  assert(posted.length===2&&posted[1].client_id&&posted[1].body==='Черновик с объекта','Queued message lost on reconnect');
  assert(errors.length===0,'JS errors: '+errors.join(';'));
  console.log(JSON.stringify({desktop:true,narrow:true,reply:true,scrollPreserved:true,jsErrors:errors}));
+
+ const recovery=await browser.newPage({viewport:{width:980,height:850}});
+ const tail=[{...rows[1],id:102,body:'Новое сообщение 102'},{...rows[2],id:103,body:'Новое сообщение 103'}];
+ const old={...rows[0],id:42,body:'Ссылка из уведомления'};
+ const mid={...rows[0],id:101,body:'Закреплённое сообщение'};
+ let firstLink=null,heldPin=null,linkRequests=0;
+ const fulfilled=(route,value,status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(value)});
+ await recovery.route('**/api/**',async route=>{
+  const req=route.request(),path=new URL(req.url()).pathname.replace('/api/','');
+  if(path==='me/')return fulfilled(route,{id:1,name:'Сергей',organization:'Мегаполис',organization_id:1,role:'ADMIN',timezone:'Asia/Chita',chat_design_api:1,chat_sync_api:1});
+  if(path==='chat/sync/'){
+   const payload=req.postDataJSON();
+   return fulfilled(route,{deleted:[],pinned:mid,messages:payload.head?tail:payload.before?[mid]:[],more:!!payload.head,cursor:103,oldest:payload.before?101:102});
+  }
+  if(path==='chat/42/'){
+   if(++linkRequests===1){firstLink=route;return;}
+   return fulfilled(route,old);
+  }
+  if(path==='chat/101/'){heldPin=route;return;}
+  if(path.startsWith('notifications/'))return fulfilled(route,{unread:0,chat:0});
+  return fulfilled(route,[]);
+ });
+ const linkRequested=recovery.waitForRequest(req=>new URL(req.url()).pathname.endsWith('/chat/42/'));
+ await recovery.goto('http://127.0.0.1:5173/?message=42#chat');
+ // The first jump response is still in flight: tail must already be visible.
+ await recovery.locator('#chat-message-103').waitFor();
+ await linkRequested;
+ for(let i=0;i<30&&!firstLink;i++)await recovery.waitForTimeout(20);
+ assert(firstLink,'Deep link request was not exercised');
+ await fulfilled(firstLink,{detail:'Временный сбой загрузки ссылки'},503);
+ await recovery.getByText('Временный сбой загрузки ссылки',{exact:true}).waitFor();
+ await recovery.locator('#chat-message-42').waitFor({state:'attached',timeout:16000});
+ assert(await recovery.locator('#chat-message-102').count()===1&&await recovery.locator('#chat-message-103').count()===1,
+  'Head batch went missing when deep link recovered');
+ await Promise.all([
+  recovery.waitForRequest(req=>new URL(req.url()).pathname.endsWith('/chat/101/')),
+  recovery.locator('.messenger-pinned').click(),
+ ]);
+ for(let i=0;i<30&&!heldPin;i++)await recovery.waitForTimeout(20);
+ assert(heldPin,'Pinned target request was not intercepted');
+ await recovery.getByRole('button',{name:'Загрузить предыдущие сообщения'}).click();
+ await recovery.locator('#chat-message-101').waitFor({state:'attached'});
+ const responseDelivered=recovery.waitForResponse(response=>new URL(response.url()).pathname.endsWith('/chat/101/'));
+ await fulfilled(heldPin,mid);await responseDelivered;
+ await recovery.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+ const idOrder=()=>recovery.locator('.messenger-bubble[id^="chat-message-"]').evaluateAll(els=>els.map(e=>Number(e.id.replace('chat-message-',''))));
+ assert(JSON.stringify(await idOrder())===JSON.stringify([42,101,102,103]),'Overlapping history and pin responses duplicated or moved a message');
+ await recovery.close();
  await browser.close();
 })();
