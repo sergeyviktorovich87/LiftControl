@@ -1,0 +1,58 @@
+name: Home seasonal decoration browser safety
+on:
+  pull_request:
+    paths:
+      - 'web/src/HomeSeasonalDecoration.jsx'
+      - 'web/src/home-seasonal*'
+      - 'web/src/TopbarDuty.jsx'
+      - 'web/tests/home-seasonal*'
+      - 'web/tool/home-seasonal*'
+      - 'web/tool/check-home-seasonal.cjs'
+      - '.github/workflows/home-seasonal-ui.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'web/src/HomeSeasonalDecoration.jsx'
+      - 'web/src/home-seasonal*'
+      - 'web/src/TopbarDuty.jsx'
+      - 'web/tests/home-seasonal*'
+      - 'web/tool/home-seasonal*'
+      - 'web/tool/check-home-seasonal.cjs'
+      - '.github/workflows/home-seasonal-ui.yml'
+permissions:
+  contents: read
+jobs:
+  seasonal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --prefix web --no-audit --no-fund
+      - run: node --test web/tests/home-seasonal.test.mjs
+      - run: |
+          cd web
+          npx playwright install --with-deps chromium webkit
+      - run: |
+          npm --prefix web run dev -- --host 127.0.0.1 --port 5173 >/tmp/liftcontrol-season-vite.log 2>&1 &
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:5173/tool/home-seasonal-fixture.html >/dev/null; then exit 0; fi
+            sleep 1
+          done
+          cat /tmp/liftcontrol-season-vite.log
+          exit 1
+      - run: |
+          node web/tool/check-home-seasonal.cjs
+          node web/tool/check-home-seasonal.cjs --webkit
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: liftcontrol-seasonal-preview
+          path: |
+            /tmp/liftcontrol-season-winter-*.png
+            /tmp/liftcontrol-season-vite.log
+          if-no-files-found: warn

@@ -29,7 +29,7 @@ export default function TopbarDuty({user,onOpen}){
  const label=name?(expired?'Прошлая смена: ':'Дежурный: ')+name:'Дежурный не назначен';
  const detail=expired?'Срок смены истёк, актуальный статус не подтверждён':null;
  const title=shift?`${label}. ${detail||(accepted?'Смена принята '+full(shift.acknowledged_at):'Смена не принята')}. До ${full(shift.end)}`:label;
- return <button type="button" className="topbar-duty" onClick={onOpen} aria-label={label} aria-describedby={shift?'current-duty-ack':undefined} title={medal?title+' · Лидер месяца. '+medal:title}>
+ return <button type="button" className="topbar-duty" data-seasonal-duty="" onClick={onOpen} aria-label={label} aria-describedby={shift?'current-duty-ack':undefined} title={medal?title+' · Лидер месяца. '+medal:title}>
   {name?<span className="topbar-duty-picture"><Avatar name={name} url={avatarUrl} className="topbar-duty-avatar"/>
    {medal&&<span className="topbar-duty-medal" aria-hidden="true"><Medal size={11}/></span>}</span>:<span className="topbar-duty-avatar" aria-hidden="true"><UserRound size={17}/></span>}
   <span className="topbar-duty-text"><small>{expired?'Прошлая смена':user.on_duty?'Вы дежурите':'Дежурный механик'}</small><b>{name||'Не назначен'}</b></span>
