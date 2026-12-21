@@ -148,7 +148,11 @@ export default function ChatMedia({user,data,initialReference,onReferenceChange,
      if(node){historyScroll.current={top:node.scrollTop,height:node.scrollHeight};atBottom.current=false;}
     }else{
      const loadedRows=messagesRef.current;
-     const known=Object.fromEntries(loadedRows.slice(0,200).map(row=>[row.id,row.sync_version||'']));
+     const knownRows=loadedRows.map(row=>[row.id,row.sync_version||'']);
+     const pendingDetail=detail.current;
+     if(pendingDetail&&!pendingDetail.invalid&&pendingDetail.generation===generation&&
+        !loadedRows.some(row=>row.id===pendingDetail.id))knownRows.push([pendingDetail.id,'']);
+     const known=Object.fromEntries(knownRows.slice(0,200));
      let page=await sync(syncCursor.current===null?{head:true,known}:{after:syncCursor.current,known});
      if(authority.current!==generation)return;
      setPinned(page.pinned);
@@ -159,8 +163,8 @@ export default function ChatMedia({user,data,initialReference,onReferenceChange,
       while(page.more)page=await sync({after:page.cursor});
       if(!oldest.current&&changes.size)oldest.current=Math.min(...changes.keys());
      }
-     for(let i=200;i<loadedRows.length;i+=200){
-      await sync({known:Object.fromEntries(loadedRows.slice(i,i+200).map(row=>[row.id,row.sync_version||'']))});
+     for(let i=200;i<knownRows.length;i+=200){
+      await sync({known:Object.fromEntries(knownRows.slice(i,i+200))});
      }
      checkpoint=page.cursor;
     }

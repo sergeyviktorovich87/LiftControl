@@ -67,6 +67,7 @@ const {chromium}=require('playwright');
  const tail=[{...rows[1],id:102,body:'Новое сообщение 102'},{...rows[2],id:103,body:'Новое сообщение 103'}];
  const old={...rows[0],id:42,body:'Ссылка из уведомления'};
  const mid={...rows[0],id:101,body:'Закреплённое сообщение'};
+ const knownBatches=[];
  let firstLink=null,heldPin=null,linkRequests=0,heldReceipt=null,receiptBatches=[],delta=[],deleted=[],denied=false,pin=mid;
  const fulfilled=(route,value,status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(value)});
  await recovery.route('**/api/**',async route=>{
@@ -74,6 +75,7 @@ const {chromium}=require('playwright');
   if(path==='me/')return fulfilled(route,{id:1,name:'Сергей',organization:'Мегаполис',organization_id:1,role:'ADMIN',timezone:'Asia/Chita',chat_design_api:1,chat_sync_api:1,message_receipts_api:1});
   if(path==='chat/sync/'){
    const payload=req.postDataJSON();
+   if(payload.known){assert(Object.keys(payload.known).length<=200);knownBatches.push(payload.known);}
    if(denied)return fulfilled(route,{detail:'Доступ отозван'},403);
    return fulfilled(route,{deleted:deleted.filter(id=>Object.hasOwn(payload.known||{},id)),pinned:pin,messages:payload.head?tail:payload.before?[{...mid,body:'Обновлённое закреплённое сообщение'}]:delta,more:!!payload.head,cursor:103,oldest:payload.before?101:102});
   }
@@ -81,7 +83,7 @@ const {chromium}=require('playwright');
    if(++linkRequests===1){firstLink=route;return;}
    return fulfilled(route,old);
   }
-  if(/^chat\/(101|201|202)\/$/.test(path)){heldPin=route;return;}
+  if(/^chat\/(101|81|202)\/$/.test(path)){heldPin=route;return;}
   if(path==='notifications/receipts/'){const ids=req.postDataJSON().ids;receiptBatches.push(ids);if(ids.includes(104)&&!heldReceipt){heldReceipt=route;return;}return fulfilled(route,{});}
   if(path.startsWith('notifications/'))return fulfilled(route,{unread:0,chat:0});
   return fulfilled(route,[]);
@@ -137,15 +139,15 @@ const {chromium}=require('playwright');
   await fulfilled(heldPin,{...mid,id});await response;
   await recovery.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
  };
- await waitPin(201,'Запись для теста удаления');
- delta=[{...old,id:201,body:'Сначала сообщение попало в ленту'}];
- await recovery.evaluate(()=>window.dispatchEvent(new Event('online')));
- await recovery.locator('#chat-message-201').waitFor();
- deleted=[201];delta=[{...old,id:105,body:'Синхронизация удаления'}];pin=null;
+ await waitPin(81,'Запись для теста удаления');
+ assert.equal(await recovery.locator('#chat-message-81').count(),0,'Old pinned detail was never in loaded history');
+ assert(!knownBatches.some(known=>Object.hasOwn(known,81)),'Old ID was never known before this detail fetch');
+ deleted=[81];delta=[{...old,id:105,body:'Синхронизация удаления'}];pin=null;
  await recovery.evaluate(()=>window.dispatchEvent(new Event('online')));
  await recovery.locator('#chat-message-105').waitFor();
- await releasePin(201);
- assert(await recovery.locator('#chat-message-201').count()===0,'Old detail resurrected deleted message');
+ assert(knownBatches.some(known=>known[81]===''),'Pending ID must be in known for the server to return its tombstone');
+ await releasePin(81);
+ assert(await recovery.locator('#chat-message-81').count()===0,'Old detail resurrected deleted message');
  deleted=[];delta=[];
  await waitPin(202,'Запись для теста отзыва');
  denied=true;
