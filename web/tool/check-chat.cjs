@@ -67,7 +67,7 @@ const {chromium}=require('playwright');
  const tail=[{...rows[1],id:102,body:'Новое сообщение 102'},{...rows[2],id:103,body:'Новое сообщение 103'}];
  const old={...rows[0],id:42,body:'Ссылка из уведомления'};
  const mid={...rows[0],id:101,body:'Закреплённое сообщение'};
- let firstLink=null,heldPin=null,linkRequests=0,heldReceipt=null,receiptCalls=0,delta=[],deleted=[],denied=false,pin=mid;
+ let firstLink=null,heldPin=null,linkRequests=0,heldReceipt=null,receiptBatches=[],delta=[],deleted=[],denied=false,pin=mid;
  const fulfilled=(route,value,status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(value)});
  await recovery.route('**/api/**',async route=>{
   const req=route.request(),path=new URL(req.url()).pathname.replace('/api/','');
@@ -82,7 +82,7 @@ const {chromium}=require('playwright');
    return fulfilled(route,old);
   }
   if(/^chat\/(101|201|202)\/$/.test(path)){heldPin=route;return;}
-  if(path==='notifications/receipts/'){if(++receiptCalls===1){heldReceipt=route;return;}return fulfilled(route,{});}
+  if(path==='notifications/receipts/'){const ids=req.postDataJSON().ids;receiptBatches.push(ids);if(ids.includes(104)&&!heldReceipt){heldReceipt=route;return;}return fulfilled(route,{});}
   if(path.startsWith('notifications/'))return fulfilled(route,{unread:0,chat:0});
   return fulfilled(route,[]);
  });
@@ -93,13 +93,17 @@ const {chromium}=require('playwright');
  await linkRequested;
  for(let i=0;i<30&&!firstLink;i++)await recovery.waitForTimeout(20);
  assert(firstLink,'Deep link request was not exercised');
- for(let i=0;i<80&&!heldReceipt;i++)await recovery.waitForTimeout(20);
- assert(heldReceipt,'First receipt must be in flight before exercising polling: '+receiptCalls);
- delta=[{...old,id:104,body:'Сообщение при задержанном запросе и квитанции'}];
+ delta=[{...old,id:104,body:'Сообщение при задержанной ссылке'}];
  await recovery.evaluate(()=>window.dispatchEvent(new Event('online')));
  await recovery.locator('#chat-message-104').waitFor();
- assert(heldReceipt&&receiptCalls===1,'Only one receipt request may be in flight');
- await fulfilled(heldReceipt,{});
+ for(let i=0;i<80&&!heldReceipt;i++)await recovery.waitForTimeout(20);
+ assert(heldReceipt,'Receipt for the arrived row must be in flight: '+JSON.stringify(receiptBatches));
+ delta=[{...old,id:106,body:'Сообщение при задержанной квитанции'}];
+ await recovery.evaluate(()=>window.dispatchEvent(new Event('online')));
+ await recovery.locator('#chat-message-106').waitFor();
+ assert(!receiptBatches.some(ids=>ids.includes(106)),'New receipt started before the first finished: '+JSON.stringify(receiptBatches));
+ const queuedReceipt=recovery.waitForRequest(req=>new URL(req.url()).pathname.endsWith('/notifications/receipts/')&&req.postDataJSON().ids.includes(106));
+ await fulfilled(heldReceipt,{});await queuedReceipt;
  delta=[];
  await fulfilled(firstLink,{detail:'Временный сбой загрузки ссылки'},503);
  await recovery.getByText('Временный сбой загрузки ссылки',{exact:true}).waitFor();
@@ -118,7 +122,7 @@ const {chromium}=require('playwright');
  await fulfilled(heldPin,mid);await responseDelivered;
  await recovery.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
  const idOrder=()=>recovery.locator('.messenger-bubble[id^="chat-message-"]').evaluateAll(els=>els.map(e=>Number(e.id.replace('chat-message-',''))));
- assert(JSON.stringify(await idOrder())===JSON.stringify([42,101,102,103,104]),'Overlapping history and pin responses duplicated or moved a message');
+ assert(JSON.stringify(await idOrder())===JSON.stringify([42,101,102,103,104,106]),'Overlapping history and pin responses duplicated or moved a message');
  assert((await recovery.locator('#chat-message-101').textContent()).includes('Обновлённое закреплённое сообщение'),'Old pin GET overwrote newer history');
  const waitPin=async (id,title)=>{
   heldPin=null;pin={...mid,id,body:title};
