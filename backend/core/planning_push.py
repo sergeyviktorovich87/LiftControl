@@ -15,6 +15,7 @@ from .notification_content import inbox_text
 from .commissioning_push import inbox_push_allowed, is_delivery_alarm
 from .push_notifications import push_config,valid_endpoint
 from .webpush_transport import send,retry_delay,confirmation_delay,MAX_ATTEMPTS
+from .ticket_delivery import is_ordinary_delivery_warning, ordinary_delivery_warning_current
 import logging
 log=logging.getLogger('liftcontrol.push')
 
@@ -46,6 +47,10 @@ def allowed(item,now):
     if item.target_type in ('private_chat','commissioning_private_chat'):
         from .notification_preferences import allows
         return allows(item.user_id,item.organization_id,'updates',personal=True,now=now)
+    if is_ordinary_delivery_warning(item):
+        from .notification_preferences import allows
+        return (ordinary_delivery_warning_current(item) and
+                allows(item.user_id, item.organization_id, 'updates', personal=True, now=now))
     if item.target_type=='ticket_delivery':
         if is_delivery_alarm(item):
             return inbox_push_allowed(item,now)
@@ -75,6 +80,8 @@ def content(request,pk):
 def inbox_content(request,pk):
     item=get_object_or_404(_visible_inbox(request.user,org(request.user)),pk=pk)
     handover_alarm = item.event_type == 'ticket' and item.kind == 'duty_handover_blocked' and item.is_entrapment
+    if is_ordinary_delivery_warning(item) and not ordinary_delivery_warning_current(item):
+        raise Http404
     if (handover_alarm or is_delivery_alarm(item) or item.event_type=='open_ticket_reminder') and not allowed(item, timezone.now()):
         raise Http404
     return Response({'id':item.pk,'title':item.title,'body':inbox_text(item),'organization_name':item.organization.name,'url':target(item),'read':bool(item.read_at),'urgent':handover_alarm or is_delivery_alarm(item)},headers={'Cache-Control':'private, no-store'})

@@ -45,3 +45,31 @@ export function createRefreshBarrier(){
   invalidate(){generation++;readEpoch++;},
  };
 }
+
+// Route-only reuse applies to directory snapshots already in App state, not response bytes.
+// All normal polls, signals and explicit writes still go to the server.
+const routeDirectories=new Set(['buildings','elevators','technicians']);
+export function createDirectoryRouteRefresh(now=()=>performance.now()){
+ const recent=new Map();
+ let identity=null,epoch=null;
+ const reset=()=>recent.clear();
+ const bind=(scope,read)=>{
+  if(scope!==identity||read!==epoch){reset();identity=scope;epoch=read;}
+ };
+ return{
+  select(names,scope,read,routeEntry){
+   bind(scope,read);
+   if(!routeEntry){reset();return names;}
+   const time=now();
+   return names.filter(name=>!routeDirectories.has(name)||!recent.has(name)||time-recent.get(name)>=2500);
+  },
+  complete(result,scope,read){
+   bind(scope,read);
+   if(result.denied.length){reset();return;}
+   const time=now();
+   for(const name of result.failed)recent.delete(name);
+   for(const name of Object.keys(result.values))if(routeDirectories.has(name))recent.set(name,time);
+  },
+  clear:reset,
+ };
+}
