@@ -399,7 +399,7 @@ export default function App(){
  const employee=id=>data.technicians.find(t=>t.id===Number(id))?.full_name||'Не назначен';const elevator=id=>data.elevators.find(e=>e.id===Number(id));
  const heading=page==='parts'&&user?.warehouse_api?'Склад':nav.find(n=>n[0]===page)?.[1]||'Главная';
  if(!user&&loading)return <div className="boot"><ArrowUp/><h1>Рабочая панель</h1><p>Загрузка рабочего пространства…</p></div>;
- if(!user)return <div className="boot"><h1>Вход в рабочую панель</h1><p className="error">{error||'Нет доступа к организации.'}</p><a className="button primary" href="/login/">Войти</a><button onClick={load}>Повторить</button><section className="panel settings-panel"><OrganizationControls/></section></div>;
+ if(!user)return <div className="boot"><h1>Вход в рабочую панель</h1><p className="error">{error||'Нет доступа к организации.'}</p><a className="button primary" href="/login/">Войти</a><button onClick={()=>load()}>Повторить</button></div>;
  const seasonalHome=page==='home'&&!user.commissioning_only&&Boolean(appearance.season)&&appearance.season!=='off';
  const holdSeasonal=seasonalHome&&(menu||Boolean(modal)||releaseHistoryOpen||data.tickets.some(ticket=>
    (ticket.priority==='ENTRAPMENT'||ticket.priority==='EMERGENCY')&&ticket.status!=='DONE'&&ticket.status!=='CANCELED'));

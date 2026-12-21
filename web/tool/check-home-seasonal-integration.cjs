@@ -22,11 +22,14 @@ const engine=process.argv.includes('--webkit')?webkit:chromium;
      return [user&&globalThis.__seasonFixture?{...value,...globalThis.__seasonFixture}:value,save];
     }`,
   }));
-  let alarms=0,ticketReads=0;
+  let alarms=0,ticketReads=0,profileStatus=503;
   await p.route('**/api/**',route=>{
    const path=new URL(route.request().url()).pathname;
    let value=[];
-   if(path==='/api/me/')value=profile;
+   if(path==='/api/me/') {
+    if(profileStatus!==200)return route.fulfill({status:profileStatus,json:{detail:'Профиль временно недоступен.'}});
+    value=profile;
+   }
    if(path==='/api/tickets/'){value=tickets;ticketReads++;}
    if(path==='/api/home/feed/')value={results:[],count:0,counts:{alarms}};
    if(path==='/api/home/condition/')value={};
@@ -34,6 +37,18 @@ const engine=process.argv.includes('--webkit')?webkit:chromium;
   });
   await p.clock.install({time:new Date('2026-12-21T09:00:00Z')});
   await p.goto(origin+'/#home');
+  const boot=p.getByRole('heading',{name:'Вход в рабочую панель'});
+  const retry=p.getByRole('button',{name:'Повторить',exact:true});
+  await boot.waitFor();
+  await p.getByText('Профиль временно недоступен.',{exact:true}).waitFor();
+  assert.equal(await p.getByRole('link',{name:'Войти',exact:true}).getAttribute('href'),'/login/');
+  assert.equal(await p.locator('.boot .settings-panel, .shell, [data-home-seasonal]').count(),0);
+  profileStatus=401;
+  await retry.click();
+  await p.getByText('Войдите в систему.',{exact:true}).waitFor();
+  assert.equal(await p.locator('.boot .settings-panel, .shell, [data-home-seasonal]').count(),0);
+  profileStatus=200;
+  await retry.click();
   await dismissWhatsNew(p);
   const scene=p.locator('.home-shell > [data-home-seasonal]'),CTA=p.locator('.daily-create'),duty=p.locator('[data-seasonal-duty]');
   await CTA.waitFor();await duty.waitFor();
@@ -109,8 +124,8 @@ const engine=process.argv.includes('--webkit')?webkit:chromium;
   await scene.waitFor({state:'detached'});
   // This phase uses only the genuine hook and the /me policy response shape.
   // Simulate a device preference surviving a rollout, then a confirmed selected-field replacement.
-  await p.unroute(appearanceShim);
   await p.evaluate(()=>{
+   delete globalThis.__seasonFixture;
    localStorage.setItem('workspace.appearance.v1:81:4',JSON.stringify({mode:'dark',density:'compact'}));
    localStorage.setItem('workspace.appearance.v1:81:4:personal',JSON.stringify({
     schema:3,values:{season:'autumn',seasonMotion:false,density:'compact'},seen:{season:0,density:0},
@@ -121,8 +136,15 @@ const engine=process.argv.includes('--webkit')?webkit:chromium;
   profile.appearance_defaults_api=1;
   profile.appearance_defaults=policy;
   const openHome=async()=>{
-   await p.goto(origin+'/#home');
-   await p.reload();
+   const result=p.waitForResponse(r=>new URL(r.url()).pathname==='/api/me/'&&r.ok());
+   await p.evaluate(()=>{
+    location.hash='home';
+    window.dispatchEvent(new StorageEvent('storage',{key:'workspace.appearance.v1:81:4'}));
+    window.dispatchEvent(new Event('focus'));
+   });
+   // The watchdog may be in flight: give it a deterministic polling boundary.
+   await p.clock.fastForward(16000);
+   await result;
   };
   await openHome();
   await p.locator('[data-home-seasonal=autumn][data-motion=off]').waitFor();
@@ -146,7 +168,7 @@ const engine=process.argv.includes('--webkit')?webkit:chromium;
   await p.locator('[data-home-seasonal=winter][data-motion=off]').waitFor();
   assert.equal(await p.locator('html').getAttribute('data-density'),'compact');
   assert.deepEqual(apiErrors,[]);
-  console.log('PASS actual LiftControl PWA seasonal wiring: default, clear position, menu and dialogs, normal and critical notices, direct/feed alarm, motion off and route restriction');
+  console.log('PASS actual LiftControl PWA seasonal wiring: 503/401/recovery, default, clear position, menu and dialogs, normal and critical notices, direct/feed alarm, motion off and route restriction');
   await p.close();
  }finally{await browser.close();}
 })().catch(err=>{console.error(err);process.exit(1);});
