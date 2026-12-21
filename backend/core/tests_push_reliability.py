@@ -208,6 +208,57 @@ class PushReliabilityTests(TestCase):
         with patch('core.push_notifications.push_config',return_value=self.config),patch('core.push_notifications.deliver_one') as send:
             process_batch();send.assert_not_called()
 
+    def test_ordinary_delivery_warning_rechecks_dispatch_and_receipt_before_display(self):
+        from .commissioning_push import inbox_push_allowed
+        from .models import MobileSession
+        from .notification_content import content_token
+        from .planning_push import deliver
+        from .ticket_delivery import enqueue_due_receipt_warnings
+        from .ticket_flow import add_event
+
+        sub = PushSubscription.objects.create(
+            organization=self.company, user=self.admin,
+            endpoint='https://fcm.googleapis.com/fcm/send/ordinary-warning',
+            p256dh='test-key', auth='test-auth',
+        )
+        now = timezone.now()
+        session = MobileSession.objects.create(
+            user=self.admin, token_hash='qa-ordinary-warning',
+            password_stamp=self.admin.get_session_auth_hash(),
+            expires_at=now+timedelta(hours=1),
+        )
+        for outcome in ('valid', 'reassigned', 'received', 'closed'):
+            with self.subTest(outcome=outcome):
+                ticket = self.ticket()
+                event = ticket.events.get(action='created')
+                receipt = TicketDeliveryReceipt.objects.get(event=event)
+                TicketDeliveryReceipt.objects.filter(pk=receipt.pk).update(warn_after=now-timedelta(seconds=1))
+                self.assertEqual(enqueue_due_receipt_warnings(), 1)
+                item = NotificationInbox.objects.get(event_type='ticket_delivery', event_id=event.pk)
+                delivery = PlanningPushDelivery.objects.get(notification=item, subscription=sub)
+                if outcome == 'reassigned':
+                    add_event(ticket, self.admin, 'reassigned')
+                elif outcome == 'received':
+                    TicketDeliveryReceipt.objects.filter(pk=receipt.pk).update(received_at=timezone.now())
+                elif outcome == 'closed':
+                    Ticket.objects.filter(pk=ticket.pk).update(status=Ticket.Status.DONE)
+                active = outcome == 'valid'
+                with self.subTest(path='web send'), patch('core.planning_push.send', return_value='SENT') as send:
+                    self.assertEqual(deliver(delivery, self.config), 'SENT' if active else 'DISABLED')
+                    self.assertEqual(send.call_count, int(active))
+                with self.subTest(path='web hydration'):
+                    response = self.client.get(f'/api/push/inbox/{item.pk}/?organization={self.company.pk}')
+                    self.assertEqual(response.status_code, 200 if active else 404)
+                with self.subTest(path='native send predicate'):
+                    self.assertEqual(inbox_push_allowed(item, timezone.now()), active)
+                with self.subTest(path='native content endpoint'):
+                    token = content_token(session, self.company.pk, 'inbox', item.pk)
+                    response = APIClient().post('/api/mobile/push/content/', {'token': token}, format='json')
+                    self.assertEqual(response.status_code, 200 if active else 403)
+                with self.subTest(path='inbox history retained'):
+                    history = self.client.get('/api/notifications/').data['results']
+                    self.assertIn(item.pk, [row['id'] for row in history])
+
     def test_sole_duty_actor_entrapment_has_privileged_warning(self):
         from datetime import time
         from .commissioning_push import inbox_push_allowed
