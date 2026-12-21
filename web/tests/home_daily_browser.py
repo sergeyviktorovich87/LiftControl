@@ -77,7 +77,60 @@ async def verify(company,sessions,accepted_time):
                 context=await browser.new_context(viewport={'width':width,'height':920},service_workers='block')
                 await context.add_cookies([{'name':'sessionid','value':sessions[0],'url':ORIGIN}])
                 page=await context.new_page();errors=[]
-                page.on('pageerror',lambda error:errors.append(str(error)))
+                trace=[]
+                tracing=engine_name=='webkit' and width==390
+                if tracing:
+                    from urllib.parse import urlsplit
+                    def safe_url(url):
+                        u=urlsplit(url)
+                        return f'{u.scheme}://{u.netloc}{u.path}'
+                    def log(kind,*details):
+                        trace.append((round(time.monotonic(),3),kind,*details))
+                    def is_revision(url):
+                        return urlsplit(url).path=='/api/notifications/revision/'
+                    def request_trace(r):
+                        if is_revision(r.url):
+                            log('request',safe_url(r.url),safe_url(r.frame.url),safe_url(r.redirected_from.url) if r.redirected_from else '-')
+                    def response_trace(r):
+                        if is_revision(r.url) or is_revision(r.request.redirected_from.url if r.request.redirected_from else ''):
+                            log('response',safe_url(r.url),r.status)
+                    page.on('request',request_trace)
+                    page.on('response',response_trace)
+                    page.on('requestfailed',lambda r:log('requestfailed',safe_url(r.url),r.failure) if is_revision(r.url) else None)
+                    page.on('requestfinished',lambda r:log('requestfinished',safe_url(r.url)) if is_revision(r.url) else None)
+                    page.on('framenavigated',lambda f:log('navigation',safe_url(f.url)) if f==page.main_frame else None)
+                    page.on('console',lambda msg:log('console',msg.text) if msg.text.startswith('revision-probe:') else None)
+                    add,remove=page.route,page.unroute
+                    async def trace_route(pattern,*args,**kwargs):
+                        log('route-before',str(pattern))
+                        result=await add(pattern,*args,**kwargs)
+                        log('route-after',str(pattern))
+                        return result
+                    async def trace_unroute(pattern,*args,**kwargs):
+                        log('unroute-before',str(pattern))
+                        result=await remove(pattern,*args,**kwargs)
+                        log('unroute-after',str(pattern))
+                        return result
+                    page.route=trace_route
+                    page.unroute=trace_unroute
+                    await page.add_init_script("""(() => {
+                     const mark=(kind,detail='')=>console.info('revision-probe:'+JSON.stringify({kind,detail,origin:location.origin,hidden:document.hidden}));
+                     window.addEventListener('pagehide',()=>mark('pagehide'));
+                     window.addEventListener('unhandledrejection',event=>mark('unhandledrejection',String(event.reason)));
+                     document.addEventListener('visibilitychange',()=>mark('visibility'));
+                     const realFetch=window.fetch;
+                     window.fetch=function(input,init){
+                      if(String(input).includes('/api/notifications/revision/')){
+                       mark('fetch',init?.credentials);
+                       init?.signal?.addEventListener('abort',()=>mark('abort'),{once:true});
+                      }
+                      return realFetch.apply(this,arguments);
+                     };
+                    })()""")
+                def remember_error(error):
+                    errors.append(str(error))
+                    if tracing:log('pageerror',getattr(error,'name',''),str(error),safe_url(page.url))
+                page.on('pageerror',remember_error)
                 if width==390:
                     # Model an app opened from its home-screen icon; keep API
                     # fixtures independent of actual OS PWA installation.
@@ -352,6 +405,8 @@ async def verify(company,sessions,accepted_time):
                 await expect(page.locator('.daily-ticket')).to_have_count(10)
                 await page.evaluate('scrollTo(0,0)')
                 await page.screenshot(path=f'/tmp/lift-home-daily-{engine_name}-{width}.png',full_page=True)
+                if tracing:
+                    for entry in trace: print('WEBKIT_REVISION_ROUTE_TRACE',entry,flush=True)
                 assert not errors,errors
                 await context.close()
             # Opening an alert must bypass What's New and recover from a
