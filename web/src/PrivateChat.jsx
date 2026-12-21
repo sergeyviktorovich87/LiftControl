@@ -1,4 +1,4 @@
-import {nextReceiptPage} from './liveRecovery.mjs';
+import {mergePrivateMessages,nextReceiptPage} from './liveRecovery.mjs';
 import React,{useCallback,useEffect,useLayoutEffect,useRef,useState,useSyncExternalStore} from 'react';
 import {ArrowLeft,Camera,ChevronRight,FileText,LockKeyhole,Paperclip,Plus,Search,Send,X} from 'lucide-react';
 import HomeNavigationButton from './HomeNavigationButton';
@@ -111,7 +111,7 @@ function PrivateDialog({request,id,user,section,onBack,onHome,onRead}){
  const [rows,setRows]=useState([]),[before,setBefore]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const [text,setText]=useState(''),[files,setFiles]=useState([]),[search,setSearch]=useState(false),[query,setQuery]=useState(''),[found,setFound]=useState([]),[searchMore,setSearchMore]=useState(null),[searchPending,setSearchPending]=useState(false);
  const operation=useRef(null),active=useRef(false),read=useRef(new Set()),pending=useRef(false),bottom=useRef(true),cursor=useRef(null),catchingUp=useRef(true);
- const receiptScan=useRef(0),accessGeneration=useRef(0);
+ const receiptScan=useRef(0),receiptFlight=useRef(null),accessGeneration=useRef(0);
  const isCurrent=useCallback(generation=>active.current&&accessGeneration.current===generation,[]);
  const viewport=useRef(null),tail=useRef(null),history=useRef(null),upload=useRef(null),field=useRef(null);
  const rowsRef=useRef(rows);rowsRef.current=rows;
@@ -123,6 +123,7 @@ function PrivateDialog({request,id,user,section,onBack,onHome,onRead}){
   accessGeneration.current++;
   cursor.current=null;
   receiptScan.current=0;
+  receiptFlight.current=null;
   read.current.clear();
   catchingUp.current=true;
   history.current=null;
@@ -162,29 +163,30 @@ function PrivateDialog({request,id,user,section,onBack,onHome,onRead}){
       if(complete)break;
      }
     }
-    // Older outgoing messages can gain a receipt without any new message.
-    // Never use a receipt-only response to advance the synchronization cursor.
-    const receiptAfter=nextReceiptPage(rowsRef.current,user.id,previous,receiptScan.current);
-    if(receiptAfter!==null&&complete){
+   }
+   // Publish a batch and its cursor together before refreshing optional receipts.
+   cursor.current=next;
+   catchingUp.current=!complete;
+   if(batch.length)setRows(current=>mergePrivateMessages(current,batch));
+   // Receipt reads are independent of new-message and history reads. Their
+   // responses can change only known rows, never the message cursor.
+   const receiptAfter=previous!==null&&complete&&!receiptFlight.current
+    ?nextReceiptPage(rowsRef.current,user.id,previous,receiptScan.current):null;
+   if(receiptAfter!==null){
+    const flight={};
+    receiptFlight.current=flight;
+    void (async()=>{
      try{
       const receipts=await request(endpoint+'messages/?after='+receiptAfter);
       if(!isCurrent(generation))return;
       const last=receipts.messages.at(-1)?.id;
       receiptScan.current=last&&last<previous?last:0;
-      const known=new Set(rowsRef.current.map(m=>m.id));
-      batch.push(...receipts.messages.filter(m=>m.id<=previous&&known.has(m.id)));
-     }catch(e){if(isDenied(e))throw e;}
-    }
+      const updates=receipts.messages.filter(m=>m.id<=previous&&m.read_at);
+      if(updates.length)setRows(current=>mergePrivateMessages(current,updates,true));
+     }catch(e){if(isDenied(e))errorHandler(e,generation);}
+     finally{if(receiptFlight.current===flight)receiptFlight.current=null;}
+    })();
    }
-   // Publish a batch and its cursor together. If any page fails, retry from
-   // the last rendered boundary rather than silently skipping the batch.
-   cursor.current=next;
-   catchingUp.current=!complete;
-   setRows(current=>{
-    const all=new Map(current.map(m=>[m.id,m]));
-    for(const m of batch)all.set(m.id,m);
-    return [...all.values()].sort((a,b)=>a.id-b.id);
-   });
    setDialog(meta.dialog);setPeople(meta.participants);setError('');
   }catch(e){errorHandler(e,generation);}finally{pending.current=false;}
  },[endpoint,request,errorHandler,isCurrent,user.id]);
@@ -226,7 +228,7 @@ function PrivateDialog({request,id,user,section,onBack,onHome,onRead}){
   try{
    const page=await request(endpoint+'messages/?before='+before);if(!isCurrent(generation))return;
    const el=viewport.current;if(el)history.current={top:el.scrollTop,height:el.scrollHeight};bottom.current=false;
-   setBefore(page.next_before);setRows(all=>[...page.messages.filter(m=>!all.some(x=>x.id===m.id)),...all]);
+   setBefore(page.next_before);setRows(all=>mergePrivateMessages(all,page.messages));
   }catch(e){errorHandler(e,generation);}finally{pending.current=false;}
  };
  useEffect(()=>{
@@ -266,7 +268,7 @@ function PrivateDialog({request,id,user,section,onBack,onHome,onRead}){
    const {message}=await request(endpoint+'messages/',{method:'POST',body});
    if(!isCurrent(generation))return;
    operation.current=null;setText('');setFiles([]);setSearch(false);setQuery('');if(upload.current)upload.current.value='';bottom.current=true;
-   setRows(current=>current.some(m=>m.id===message.id)?current:[...current,message]);onRead();
+   setRows(current=>mergePrivateMessages(current,[message]));onRead();
   }catch(e){errorHandler(e,generation);}finally{if(active.current)setBusy(false);}
  };
  const showing=query.trim()?found:rows;
