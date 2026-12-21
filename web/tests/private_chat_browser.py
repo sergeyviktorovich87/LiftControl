@@ -162,6 +162,52 @@ def exercise_catch_up(browser, base, company, accounts):
         print('PWA: opened empty dialog, 62 arrivals, recoverable HTTP 503 on page two, no skipped batch or marking unseen messages')
 
 
+def exercise_nonblocking_receipts(browser, base, company, accounts):
+    from django.contrib.auth import get_user_model
+    from django.db import connections
+    from core.models import PrivateChatDialog, PrivateChatMessage
+
+    def append(label):
+        try:
+            chat=PrivateChatDialog.objects.get(organization_id=company,scope='commissioning')
+            author=get_user_model().objects.get(username='private-browser-0')
+            return PrivateChatMessage.objects.create(dialog=chat,author=author,client_id=uuid4(),
+                    payload_hash='1'*64,body=label).pk
+        finally:
+            connections.close_all()
+
+    with browser_context(browser, base, accounts[1]) as recipient, ThreadPoolExecutor(max_workers=1) as db:
+        page=recipient.new_page()
+        page.goto(f'{base}/?organization={company}#commissioning-chat')
+        page.get_by_role('button',name='Личные',exact=True).click()
+        page.locator('.private-dialog-row').first.click()
+        expect(page.get_by_text('Пакет сообщение 62',exact=True)).to_be_visible()
+        page.locator('.private-chat textarea').fill('Непрочитанное исходящее')
+        page.get_by_role('button',name='Отправить личное сообщение',exact=True).click()
+        expect(page.get_by_text('Непрочитанное исходящее',exact=True)).to_be_visible()
+        with page.expect_response(lambda res: '/messages/?after=' in res.url and res.ok,timeout=14000) as completed:
+            page.evaluate("window.dispatchEvent(new Event('online'))")
+        own=max(m['id'] for m in completed.value.json()['messages'])
+        held=[]
+        def hold(route):
+            held.append(route)
+        page.route(re.compile(rf'/commissioning/chat-private/\d+/messages/\?after={own-1}\Z'),hold)
+        viewport=page.locator('.private-chat .messenger-scroll')
+        viewport.evaluate("(el)=>{el.scrollTop=0;el.dispatchEvent(new Event('scroll'));}")
+        top=viewport.evaluate('(el)=>el.scrollTop')
+        db.submit(append,'Свежий входящий при старой квитанции').result()
+        page.evaluate("window.dispatchEvent(new Event('online'))")
+        expect(page.get_by_text('Свежий входящий при старой квитанции',exact=True)).to_have_count(1)
+        assert len(held)==1
+        db.submit(append,'Второй входящий до ответа квитанции').result()
+        page.evaluate("window.dispatchEvent(new Event('online'))")
+        expect(page.get_by_text('Второй входящий до ответа квитанции',exact=True)).to_have_count(1)
+        assert len(held)==1
+        assert viewport.evaluate('(el)=>el.scrollTop')==top
+        held[0].continue_()
+        print('PWA: inflight read receipt does not block arrivals or scroll the older history')
+
+
 def exercise_access_restoration(browser, base, company, accounts):
     from django.db import connections
     from core.models import Membership
