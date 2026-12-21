@@ -85,7 +85,7 @@ export default function ChatWorkspace({user,commissioning=false,onBack,onHome,op
  if(!enabled)return <section className="messenger" aria-label="Личный чат недоступен"><header className="messenger-header">
   <button type="button" className="icon-button messenger-back" onClick={()=>openPrivate(false)} aria-label="В общий чат"><ArrowLeft/></button>{onHome&&<HomeNavigationButton compact onHome={onHome}/>}
   <div className="messenger-title"><h1>Личный чат недоступен</h1></div></header></section>;
- if(id)return <PrivateDialog key={id} request={request} id={id} user={user} section={section} onBack={()=>openPrivate()} onHome={onHome} onRead={notifyRead}/>;
+ if(id)return <PrivateDialog key={`${user.organization_id}:${user.id}:${route}:${id}`} request={request} id={id} user={user} section={section} onBack={()=>openPrivate()} onHome={onHome} onRead={notifyRead}/>;
  return <section className="messenger" aria-label="Личные чаты">
   <header className="messenger-header">
    <button type="button" className="icon-button messenger-back" onClick={()=>openPrivate(false)} aria-label="В общий чат"><ArrowLeft/></button>{onHome&&<HomeNavigationButton compact onHome={onHome}/>}
@@ -111,19 +111,32 @@ function PrivateDialog({request,id,user,section,onBack,onHome,onRead}){
  const [rows,setRows]=useState([]),[before,setBefore]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const [text,setText]=useState(''),[files,setFiles]=useState([]),[search,setSearch]=useState(false),[query,setQuery]=useState(''),[found,setFound]=useState([]),[searchMore,setSearchMore]=useState(null),[searchPending,setSearchPending]=useState(false);
  const operation=useRef(null),active=useRef(false),read=useRef(new Set()),pending=useRef(false),bottom=useRef(true),cursor=useRef(null),catchingUp=useRef(true);
- const receiptScan=useRef(0);
+ const receiptScan=useRef(0),accessGeneration=useRef(0);
+ const isCurrent=useCallback(generation=>active.current&&accessGeneration.current===generation,[]);
  const viewport=useRef(null),tail=useRef(null),history=useRef(null),upload=useRef(null),field=useRef(null);
  const rowsRef=useRef(rows);rowsRef.current=rows;
  const queryRef=useRef(query);queryRef.current=query;
- const errorHandler=useCallback(e=>{
-  if(active.current){setError(e.message);if(isDenied(e)){setDialog(null);setRows([]);setFound([]);setPeople([]);}}
- },[]);
+ const errorHandler=useCallback((e,generation)=>{
+  if(!isCurrent(generation))return;
+  setError(e.message);
+  if(!isDenied(e))return;
+  accessGeneration.current++;
+  cursor.current=null;
+  receiptScan.current=0;
+  read.current.clear();
+  catchingUp.current=true;
+  history.current=null;
+  bottom.current=true;
+  setBefore(null);setDialog(null);setRows([]);setFound([]);setPeople([]);
+  setSearch(false);setQuery('');setSearchMore(null);setSearchPending(false);setShowPeople(false);
+ },[isCurrent]);
  const refresh=useCallback(async()=>{
   if(pending.current||document.hidden)return;
+  const generation=accessGeneration.current;
   pending.current=true;
   try{
    const meta=await request(endpoint);
-   if(!active.current)return;
+   if(!isCurrent(generation))return;
    const previous=cursor.current;
    const newest=meta.dialog.last_message?.id||0;
    const batch=[];
@@ -131,7 +144,7 @@ function PrivateDialog({request,id,user,section,onBack,onHome,onRead}){
    let complete=true;
    if(previous===null){
     const page=await request(endpoint+'messages/');
-    if(!active.current)return;
+    if(!isCurrent(generation))return;
     setBefore(page.next_before);
     batch.push(...page.messages);
     next=page.messages.at(-1)?.id||0;
@@ -140,7 +153,7 @@ function PrivateDialog({request,id,user,section,onBack,onHome,onRead}){
      catchingUp.current=true;
      for(let round=0;round<4;round++){
       const gap=await request(endpoint+'messages/?after='+next);
-      if(!active.current)return;
+      if(!isCurrent(generation))return;
       const last=gap.messages.at(-1)?.id;
       if(!last||last<=next){throw new Error('Не удалось продолжить загрузку сообщений. Повторите попытку.');}
       batch.push(...gap.messages);
@@ -155,7 +168,7 @@ function PrivateDialog({request,id,user,section,onBack,onHome,onRead}){
     if(receiptAfter!==null&&complete){
      try{
       const receipts=await request(endpoint+'messages/?after='+receiptAfter);
-      if(!active.current)return;
+      if(!isCurrent(generation))return;
       const last=receipts.messages.at(-1)?.id;
       receiptScan.current=last&&last<previous?last:0;
       const known=new Set(rowsRef.current.map(m=>m.id));
@@ -173,8 +186,8 @@ function PrivateDialog({request,id,user,section,onBack,onHome,onRead}){
     return [...all.values()].sort((a,b)=>a.id-b.id);
    });
    setDialog(meta.dialog);setPeople(meta.participants);setError('');
-  }catch(e){errorHandler(e);}finally{pending.current=false;}
- },[endpoint,request,errorHandler,user.id]);
+  }catch(e){errorHandler(e,generation);}finally{pending.current=false;}
+ },[endpoint,request,errorHandler,isCurrent,user.id]);
  useEffect(()=>{active.current=true;refresh();const timer=setInterval(refresh,7000);
   document.addEventListener('visibilitychange',refresh);window.addEventListener('online',refresh);
   return()=>{active.current=false;clearInterval(timer);document.removeEventListener('visibilitychange',refresh);window.removeEventListener('online',refresh);};
@@ -196,56 +209,65 @@ function PrivateDialog({request,id,user,section,onBack,onHome,onRead}){
    return rect.bottom>viewportRect.top&&rect.top<viewportRect.bottom&&rect.height>0;
   }).map(node=>Number(node.dataset.incomingMessage)).filter(id=>!read.current.has(id)).slice(0,100);
   if(!ids.length)return;
+  const generation=accessGeneration.current;
   ids.forEach(id=>read.current.add(id));
-  request(endpoint+'read/',{method:'POST',body:{ids}}).then(()=>{if(active.current)onRead();}).catch(e=>{ids.forEach(id=>read.current.delete(id));errorHandler(e);});
- },[query,dialog,request,endpoint,onRead,errorHandler]);
+  request(endpoint+'read/',{method:'POST',body:{ids}}).then(()=>{if(isCurrent(generation))onRead();}).catch(e=>{
+   if(!isCurrent(generation))return;
+   ids.forEach(id=>read.current.delete(id));errorHandler(e,generation);
+  });
+ },[query,dialog,request,endpoint,onRead,errorHandler,isCurrent]);
  useEffect(()=>{mark();document.addEventListener('visibilitychange',mark);window.addEventListener('resize',mark);
   return()=>{document.removeEventListener('visibilitychange',mark);window.removeEventListener('resize',mark);};
  },[mark,rows]);
  const someHistory=async()=>{
   if(!before||pending.current)return;
+  const generation=accessGeneration.current;
   pending.current=true;
   try{
-   const page=await request(endpoint+'messages/?before='+before);if(!active.current)return;
+   const page=await request(endpoint+'messages/?before='+before);if(!isCurrent(generation))return;
    const el=viewport.current;if(el)history.current={top:el.scrollTop,height:el.scrollHeight};bottom.current=false;
    setBefore(page.next_before);setRows(all=>[...page.messages.filter(m=>!all.some(x=>x.id===m.id)),...all]);
-  }catch(e){errorHandler(e);}finally{pending.current=false;}
+  }catch(e){errorHandler(e,generation);}finally{pending.current=false;}
  };
  useEffect(()=>{
   setFound([]);setSearchMore(null);setSearchPending(Boolean(query.trim()));
   if(!query.trim())return;
+  const generation=accessGeneration.current;
   const controller=new AbortController();
+  const live=()=>isCurrent(generation)&&!controller.signal.aborted;
   const timer=setTimeout(()=>request(endpoint+'search/',{method:'POST',body:{query},signal:controller.signal})
-   .then(page=>{setFound(page.messages);setSearchMore(page.next_before);})
-   .catch(e=>{if(e.name!=='AbortError')errorHandler(e);})
-   .finally(()=>{if(!controller.signal.aborted)setSearchPending(false);}),250);
+   .then(page=>{if(live()){setFound(page.messages);setSearchMore(page.next_before);}})
+   .catch(e=>{if(live()&&e.name!=='AbortError')errorHandler(e,generation);})
+   .finally(()=>{if(live())setSearchPending(false);}),250);
   return()=>{clearTimeout(timer);controller.abort();};
- },[query,request,endpoint,errorHandler]);
+ },[query,request,endpoint,errorHandler,isCurrent]);
  const olderMatches=async()=>{
   if(!searchMore||searchPending)return;
-  const term=query;
+  const term=query,generation=accessGeneration.current;
   setSearchPending(true);
   try{const page=await request(endpoint+'search/',{method:'POST',body:{query:term,before:searchMore}});
-   if(active.current&&term===queryRef.current){setFound(current=>[...page.messages,...current]);setSearchMore(page.next_before);}
-  }catch(e){errorHandler(e);}finally{if(active.current&&term===queryRef.current)setSearchPending(false);}
+   if(isCurrent(generation)&&term===queryRef.current){setFound(current=>[...page.messages,...current]);setSearchMore(page.next_before);}
+  }catch(e){if(isDenied(e)||term===queryRef.current)errorHandler(e,generation);}finally{if(isCurrent(generation)&&term===queryRef.current)setSearchPending(false);}
  };
  const choose=async e=>{
   const selected=[...e.target.files];e.target.value='';
   if(selected.some(f=>!f.size||f.size>MAX_FILE_BYTES)||files.length+selected.length>MAX_MULTIPART_FILES){setError('До 5 файлов не больше 100 МБ каждый.');return;}
-  setBusy(true);setError('');try{const ready=await prepareImages(selected);if(active.current){operation.current=null;setFiles(v=>[...v,...ready]);}}
-  catch(e){errorHandler(e);}finally{if(active.current)setBusy(false);}
+  const generation=accessGeneration.current;
+  setBusy(true);setError('');try{const ready=await prepareImages(selected);if(isCurrent(generation)){operation.current=null;setFiles(v=>[...v,...ready]);}}
+  catch(e){errorHandler(e,generation);}finally{if(active.current)setBusy(false);}
  };
  const send=async e=>{
   e.preventDefault();if(!dialog||busy||(!text.trim()&&!files.length))return;
+  const generation=accessGeneration.current;
   setBusy(true);setError('');
   try{
    let body={body:text.trim(),client_id:operation.current??=crypto.randomUUID(),expected_sender:user.id};
    if(files.length){const form=new FormData();for(const [k,v] of Object.entries(body))form.append(k,String(v));for(const file of files)form.append('files',file);body=form;}
    const {message}=await request(endpoint+'messages/',{method:'POST',body});
-   if(!active.current)return;
+   if(!isCurrent(generation))return;
    operation.current=null;setText('');setFiles([]);setSearch(false);setQuery('');if(upload.current)upload.current.value='';bottom.current=true;
    setRows(current=>current.some(m=>m.id===message.id)?current:[...current,message]);onRead();
-  }catch(e){errorHandler(e);}finally{if(active.current)setBusy(false);}
+  }catch(e){errorHandler(e,generation);}finally{if(active.current)setBusy(false);}
  };
  const showing=query.trim()?found:rows;
  return <section className="messenger private-chat" aria-label="Личный диалог">
