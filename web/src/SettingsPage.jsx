@@ -85,7 +85,7 @@ export default function SettingsPage({user,data,onChanged,onAvatarChange,appeara
       {PREVIEW&&<div className="setting-row"><div><h2>Проверка ролей в макете</h2><p>В рабочей версии права назначаются администратором.</p><label className="field">Роль в макете<select value={user.role} onChange={e=>onPreviewRole(e.target.value)}>{Object.entries(roles).map(([id,title])=><option key={id} value={id}>{title}</option>)}</select></label></div></div>}
       <div className="setting-row"><div className="settings-account-exit"><div><h2>{PREVIEW?'Предпросмотр':'Вход в систему'}</h2><p>{PREVIEW?'Вы работаете с демонстрационными данными.':'Выход завершит текущий сеанс на этом устройстве.'}</p></div>{!PREVIEW&&<button className="danger" onClick={onLogout}><LogOut size={17}/>Выйти</button>}</div></div>
      </>)}
-     {panel('notifications',<><PushControls user={user}/><SoundControls user={user}/><NotificationPreferences key={user.organization_id} user={user}/></>)}
+     {panel('notifications',<><SoundControls user={user}/><NotificationPreferences key={user.organization_id} user={user}/><PushControls key={user.id+':'+user.organization_id} user={user}/></>)}
      {user.can_configure_home===true&&panel('home',<HomePreferences key={user.organization_id} user={user}/>)}
      {panel('appearance',<AppearanceSettings user={user} value={appearance} onSave={onAppearance} onNotice={onNotice} onDefaultsChanged={()=>onChanged(true)}/>)}
      {canConfigureRouting&&panel('work-schedule',<RoutingCalendar user={user} onSaved={()=>onChanged(true)}/>)}
