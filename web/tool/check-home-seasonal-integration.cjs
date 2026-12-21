@@ -13,7 +13,8 @@ const engine=process.argv.includes('--webkit')?webkit:chromium;
   await p.addInitScript(()=>Object.defineProperty(navigator,'standalone',{get:()=>true,configurable:true}));
   // A dev-only network shim augments the real hook's typed result during the test.
   // The actual App, real hook and renderer still execute; no test switch ships in runtime.
-  await p.route(u=>u.pathname==='/src/useAppearance.js'&&!u.searchParams.has('season-test-original'),route=>route.fulfill({
+  const appearanceShim=u=>u.pathname==='/src/useAppearance.js'&&!u.searchParams.has('season-test-original');
+  await p.route(appearanceShim,route=>route.fulfill({
    contentType:'application/javascript',
    body:`import original from '/src/useAppearance.js?season-test-original';
     export default function useAppearance(user) {
@@ -106,6 +107,44 @@ const engine=process.argv.includes('--webkit')?webkit:chromium;
   await scene.waitFor();
   await p.evaluate(()=>{location.hash='tickets';});
   await scene.waitFor({state:'detached'});
+  // This phase uses only the genuine hook and the /me policy response shape.
+  // Simulate a device preference surviving a rollout, then a confirmed selected-field replacement.
+  await p.unroute(appearanceShim);
+  await p.evaluate(()=>{
+   localStorage.setItem('workspace.appearance.v1:81:4',JSON.stringify({mode:'dark',density:'compact'}));
+   localStorage.setItem('workspace.appearance.v1:81:4:personal',JSON.stringify({
+    schema:3,values:{season:'autumn',seasonMotion:false,density:'compact'},seen:{season:0,density:0},
+    mirror:{mode:'dark',density:'compact'},known:{}
+   }));
+  });
+  const policy={values:{season:'winter',density:'spacious'},reset:{},generation:1};
+  profile.appearance_defaults_api=1;
+  profile.appearance_defaults=policy;
+  const openHome=async()=>{
+   await p.goto(origin+'/#home');
+   await p.reload();
+  };
+  await openHome();
+  await p.locator('[data-home-seasonal=autumn][data-motion=off]').waitFor();
+  assert.equal(await p.locator('html').getAttribute('data-density'),'compact');
+  // Same shape persisted by a successful PATCH with force/confirm on season alone.
+  profile.appearance_defaults={...policy,reset:{season:1},generation:2};
+  await openHome();
+  await p.locator('[data-home-seasonal=winter][data-motion=off]').waitFor();
+  assert.equal(await p.locator('html').getAttribute('data-density'),'compact');
+  assert.equal(await p.locator('[data-peek-anchor]').count(),0);
+  // An old server does not publish managed policy, but base personal choices are usable.
+  delete profile.appearance_defaults_api;delete profile.appearance_defaults;
+  await openHome();
+  await CTA.waitFor();
+  assert.equal(await scene.count(),0);
+  assert.equal(await p.locator('html').getAttribute('data-density'),'compact');
+  // On return to the new server the separate season-motion preference still applies.
+  profile.appearance_defaults_api=1;
+  profile.appearance_defaults={...policy,reset:{season:1},generation:2};
+  await openHome();
+  await p.locator('[data-home-seasonal=winter][data-motion=off]').waitFor();
+  assert.equal(await p.locator('html').getAttribute('data-density'),'compact');
   assert.deepEqual(apiErrors,[]);
   console.log('PASS actual LiftControl PWA seasonal wiring: default, clear position, menu and dialogs, normal and critical notices, direct/feed alarm, motion off and route restriction');
   await p.close();
