@@ -66,6 +66,7 @@ const assert=require('node:assert/strict');
   currentUser=2;
   await page.evaluate(()=>localStorage.setItem('fixture-shared-push-subscription','0'));
   await page.reload();
+  await controls.locator('summary').click();
   await page.waitForFunction(()=>window.__pushFixture.renewed===1);
   await controls.getByText('Подключено на этом устройстве.',{exact:true}).waitFor();
   assert.equal(await page.evaluate(()=>window.__pushFixture.permissionRequests),0,'Recovery with permission already granted never prompts');
@@ -103,6 +104,7 @@ const assert=require('node:assert/strict');
   await live.getByText('Уведомления отключены на этом устройстве.',{exact:true}).waitFor();
   assert.equal(boundUser,null);
   await next.reload();
+  await live.locator('summary').click();
   await live.getByRole('button',{name:'Включить уведомления',exact:true}).waitFor();
   assert.equal(boundUser,null,'Reload must not rebind after ambiguous opt-out and explicit retry');
 
