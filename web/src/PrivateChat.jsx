@@ -123,6 +123,7 @@ function PrivateDialog({request,id,user,section,onBack,onHome,onRead}){
   accessGeneration.current++;
   cursor.current=null;
   receiptScan.current=0;
+  receiptFlight.current?.abort();
   receiptFlight.current=null;
   read.current.clear();
   catchingUp.current=true;
@@ -173,18 +174,19 @@ function PrivateDialog({request,id,user,section,onBack,onHome,onRead}){
    const receiptAfter=previous!==null&&complete&&!receiptFlight.current
     ?nextReceiptPage(rowsRef.current,user.id,previous,receiptScan.current):null;
    if(receiptAfter!==null){
-    const flight={};
+    const flight=new AbortController();
+    const deadline=setTimeout(()=>flight.abort(),10000);
     receiptFlight.current=flight;
     void (async()=>{
      try{
-      const receipts=await request(endpoint+'messages/?after='+receiptAfter);
+      const receipts=await request(endpoint+'messages/?after='+receiptAfter,{signal:flight.signal});
       if(!isCurrent(generation))return;
       const last=receipts.messages.at(-1)?.id;
       receiptScan.current=last&&last<previous?last:0;
       const updates=receipts.messages.filter(m=>m.id<=previous&&m.read_at);
       if(updates.length)setRows(current=>mergePrivateMessages(current,updates,true));
      }catch(e){if(isDenied(e))errorHandler(e,generation);}
-     finally{if(receiptFlight.current===flight)receiptFlight.current=null;}
+     finally{clearTimeout(deadline);if(receiptFlight.current===flight)receiptFlight.current=null;}
     })();
    }
    setDialog(meta.dialog);setPeople(meta.participants);setError('');
@@ -192,7 +194,7 @@ function PrivateDialog({request,id,user,section,onBack,onHome,onRead}){
  },[endpoint,request,errorHandler,isCurrent,user.id]);
  useEffect(()=>{active.current=true;refresh();const timer=setInterval(refresh,7000);
   document.addEventListener('visibilitychange',refresh);window.addEventListener('online',refresh);
-  return()=>{active.current=false;clearInterval(timer);document.removeEventListener('visibilitychange',refresh);window.removeEventListener('online',refresh);};
+  return()=>{active.current=false;receiptFlight.current?.abort();receiptFlight.current=null;clearInterval(timer);document.removeEventListener('visibilitychange',refresh);window.removeEventListener('online',refresh);};
  },[refresh]);
  useLayoutEffect(()=>{
   const el=viewport.current;
