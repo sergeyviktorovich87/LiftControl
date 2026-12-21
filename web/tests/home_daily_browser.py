@@ -65,6 +65,95 @@ async def verify_directory_route_reuse(page):
     await page.locator('.daily-ticket').first.wait_for()
 
 
+async def probe_webkit_revision(browser, organization, session):
+    from playwright.async_api import Error as BrowserError
+    url=f'{ORIGIN}/?organization={organization}#home'
+    for mode in ('hide','navigate'):
+        context=await browser.new_context(viewport={'width':390,'height':920},service_workers='block')
+        await context.add_cookies([{'name':'sessionid','value':session,'url':ORIGIN}])
+        page=await context.new_page()
+        timeline=[]
+        phase='baseline'
+        started=asyncio.Event()
+        release=asyncio.Event()
+        route_done=asyncio.Event()
+        recovered=asyncio.Event()
+        def mark(kind, value=''):
+            timeline.append((round(time.monotonic(),3),mode,phase,kind,value))
+        def revision_url(url):
+            return url==ORIGIN+'/api/notifications/revision/'
+        page.on('request',lambda r:mark('request') if revision_url(r.url) else None)
+        page.on('response',lambda r:mark('response',r.status) if revision_url(r.url) else None)
+        page.on('requestfailed',lambda r:mark('failed',r.failure) if revision_url(r.url) else None)
+        def finished(req):
+            if revision_url(req.url):
+                mark('finished')
+                if phase=='recover':recovered.set()
+        page.on('requestfinished',finished)
+        page.on('pageerror',lambda e:mark('pageerror',str(e)))
+        page.on('console',lambda msg:mark('console',msg.text) if msg.text.startswith('revision-probe:') else None)
+        await page.add_init_script("""(() => {
+          const note=(event,value='')=>console.info('revision-probe:'+JSON.stringify({event,value,hidden:document.hidden}));
+          window.addEventListener('pagehide',()=>note('pagehide'));
+          document.addEventListener('visibilitychange',()=>note('visibility'));
+          window.addEventListener('unhandledrejection',e=>note('unhandledrejection',String(e.reason)));
+          window.addEventListener('error',e=>note('error',e.message));
+          window.addEventListener('liftcontrol-notifications-changed',()=>note('foreground-signal'));
+          const original=window.fetch;
+          window.fetch=function(input,init){
+            if(String(input).includes('/api/notifications/revision/')){
+              note('fetch');
+              init?.signal?.addEventListener('abort',()=>note('abort'),{once:true});
+            }
+            return original.apply(this,arguments);
+          };
+        })()""")
+        async def route_revision(route):
+            if phase!='hold' or started.is_set():
+                await route.continue_()
+                return
+            started.set()
+            mark('held-real-same-origin-request')
+            await release.wait()
+            try:
+                await route.continue_()
+            except BrowserError as error:
+                mark('held-route-already-cancelled',str(error).splitlines()[0])
+            finally:
+                route_done.set()
+        await page.route(ORIGIN+'/api/notifications/revision/',route_revision)
+        try:
+            async with page.expect_response(lambda r:revision_url(r.url) and r.ok,timeout=12000) as ready:
+                await page.goto(url)
+            await (await ready.value).finished()
+            await page.get_by_role('heading',name='Заявки за сегодня',exact=True).wait_for()
+            phase='hold'
+            await page.evaluate("window.dispatchEvent(new Event('focus'))")
+            await asyncio.wait_for(started.wait(),10)
+            phase=mode
+            if mode=='hide':
+                await page.evaluate("""() => {
+                  Object.defineProperty(document,'hidden',{value:true,configurable:true});
+                  document.dispatchEvent(new Event('visibilitychange'));
+                }""")
+                await page.wait_for_function("document.hidden")
+            else:
+                await page.goto(f'{ORIGIN}/?organization={organization}&probe=next#home')
+                await page.get_by_role('heading',name='Заявки за сегодня',exact=True).wait_for()
+            release.set()
+            await asyncio.wait_for(route_done.wait(),10)
+            phase='recover'
+            await page.evaluate("""() => {
+              delete document.hidden;
+              document.dispatchEvent(new Event('visibilitychange'));
+            }""")
+            await asyncio.wait_for(recovered.wait(),12)
+        finally:
+            release.set()
+            for item in timeline: print('WEBKIT_CONTROLLED_REVISION',item,flush=True)
+            await context.close()
+
+
 async def verify(company,sessions,accepted_time):
     from playwright.async_api import async_playwright,expect
     async with async_playwright() as p:
@@ -72,6 +161,7 @@ async def verify(company,sessions,accepted_time):
         if os.getenv('LIFTCONTROL_TEST_WEBKIT')=='1':engines.append(('webkit',p.webkit,{}))
         for engine_name,engine,options in engines:
             browser=await engine.launch(headless=True,**options)
+            if engine_name=='webkit':await probe_webkit_revision(browser,company,sessions[0])
             for width in ([320,390,1440] if engine_name=='chromium' else [390]):
                 # Service workers can bypass page.route even for same-origin API fetches.
                 context=await browser.new_context(viewport={'width':width,'height':920},service_workers='block')
