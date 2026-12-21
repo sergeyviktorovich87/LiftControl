@@ -126,11 +126,23 @@ def pending_alarm_after_accept(event):
             and not later.filter(action='entrapment_acknowledged').exists())
 
 
+def quiet_entrapment_acceptance(event):
+    """Do not let a routine status update replace an unacknowledged alarm."""
+    ticket = event.ticket
+    if event.action != 'accepted' or ticket.priority != 'ENTRAPMENT' or ticket.status != 'IN_PROGRESS':
+        return False
+    from .ticket_flow import entrapment_acknowledged
+    return not entrapment_acknowledged(ticket)
+
+
 def obsolete_alarm(event):
     if event.action not in NEW_TICKET_EVENTS:
         return False
-    # A resolved/escalated incident must not be brought back by a delayed original event.
-    return event.ticket.events.filter(pk__gt=event.pk, action='type_changed', before='ENTRAPMENT').exists()
+    later = event.ticket.events.filter(pk__gt=event.pk)
+    # A resolved or acknowledged incident must not be brought back by a delayed dispatch.
+    return (later.filter(action='type_changed', before='ENTRAPMENT').exists()
+            or event.ticket.priority == 'ENTRAPMENT'
+            and later.filter(action='entrapment_acknowledged').exists())
 
 
 class PreferenceSerializer(serializers.ModelSerializer):

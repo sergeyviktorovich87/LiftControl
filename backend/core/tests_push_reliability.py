@@ -418,7 +418,7 @@ class PushReliabilityTests(TestCase):
             p256dh='test-key', auth='test-auth',
         )
         NotificationPreference.objects.create(
-            organization=self.company, user=duty, entrapment=True, updates=False,
+            organization=self.company, user=duty, entrapment=True, updates=True,
         )
         observed = APIClient()
         observed.force_authenticate(duty)
@@ -461,6 +461,20 @@ class PushReliabilityTests(TestCase):
             payload = json.loads(transport.call_args.kwargs['data'])
         self.assertEqual((payload['event_id'], payload['priority'], payload['status']),
                          (event.pk, 'ENTRAPMENT', 'IN_PROGRESS'))
+        content_url = f'/api/push/ticket/{ticket.pk}/'
+        alarm_content = observed.get(content_url, {
+            'organization': self.company.pk, 'event': event.pk, 'recipient': duty.pk,
+        })
+        self.assertEqual(alarm_content.status_code, 200, alarm_content.data)
+        self.assertTrue(alarm_content.data['active_entrapment_alarm'])
+        self.assertEqual(alarm_content.data['status'], 'IN_PROGRESS')
+        self.assertFalse(alarm_content.data['can_accept'])
+        self.assertTrue(alarm_content.data['can_acknowledge_entrapment'])
+        accept_content = observed.get(content_url, {
+            'organization': self.company.pk, 'event': ticket.events.get(action='accepted').pk,
+            'recipient': duty.pk,
+        })
+        self.assertEqual(accept_content.status_code, 404, accept_content.data)
         signal = observed.get(sound_url, {'after': cursor})
         self.assertEqual(signal.status_code, 200, signal.data)
         notice = NotificationInbox.objects.get(user=duty, event_type='ticket', event_id=event.pk)
@@ -477,6 +491,31 @@ class PushReliabilityTests(TestCase):
         self.assertFalse(_current_ticket(event, timezone.now()))
         native = NativePushDelivery(ticket=original.ticket, event=event, kind='created', created_at=original.created_at)
         self.assertTrue(native_stale(native))
+        closed_alarm = observed.get(content_url, {
+            'organization': self.company.pk, 'event': event.pk, 'recipient': duty.pk,
+        })
+        self.assertEqual(closed_alarm.status_code, 404, closed_alarm.data)
+
+    def test_acknowledgement_while_new_supersedes_queued_entrapment(self):
+        from .self_push import _current_ticket
+
+        created = self.client.post('/api/tickets/', {
+            'elevator': self.lift.pk, 'title': 'Люди в кабине', 'priority': 'ENTRAPMENT',
+            'assigned_to': self.tech.pk,
+        }, format='json')
+        self.assertEqual(created.status_code, 201, created.data)
+        ticket = Ticket.objects.get(pk=created.data['id'])
+        event = ticket.events.get(action='created')
+        worker = APIClient()
+        worker.force_authenticate(self.worker)
+        result = worker.post(f'/api/tickets/{ticket.pk}/acknowledge-entrapment/', {}, format='json')
+        self.assertEqual(result.status_code, 200, result.data)
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.status, 'NEW')
+        with patch('pywebpush.webpush') as transport:
+            self.assertEqual(deliver_one(PushDelivery.objects.get(ticket=ticket), self.config), 'SUPERSEDED')
+            transport.assert_not_called()
+        self.assertFalse(_current_ticket(event, timezone.now()))
 
     def test_created_assigned_entrapment_can_be_acknowledged_during_duty_gap(self):
         ticket_data = self.client.post('/api/tickets/', {

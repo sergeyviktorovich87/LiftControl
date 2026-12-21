@@ -100,8 +100,8 @@ def valid_recipient(item):
 
 
 def stale(item):
-    from .notification_preferences import obsolete_alarm, pending_alarm_after_accept
-    if obsolete_alarm(item.event):
+    from .notification_preferences import obsolete_alarm, pending_alarm_after_accept, quiet_entrapment_acceptance
+    if obsolete_alarm(item.event) or quiet_entrapment_acceptance(item.event):
         return True
     current = EVENT_STATUS.get(item.kind) if item.kind!='escalated' else None
     pending_alarm = pending_alarm_after_accept(item.event)

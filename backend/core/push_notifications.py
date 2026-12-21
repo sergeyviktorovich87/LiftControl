@@ -102,11 +102,13 @@ def deliver_one(item, config):
     # A former employee must not receive previously queued notifications.
     ticket = item.ticket
     if ticket.status=='CANCELED':return 'SUPERSEDED'
-    from .notification_preferences import allows, category, is_duty_alarm, obsolete_alarm, pending_alarm_after_accept, personal_ticket, ticket_recipients
+    from .notification_preferences import allows, category, is_duty_alarm, obsolete_alarm, pending_alarm_after_accept, personal_ticket, quiet_entrapment_acceptance, ticket_recipients
     event = ticket.events.filter(action=item.kind, created_at__lte=item.created_at).order_by('-pk').first()
     if event is not None and event.actor_id==sub.user_id:return 'DISABLED'
     if event is not None and obsolete_alarm(event):
         return 'SUPERSEDED'
+    if event is not None and quiet_entrapment_acceptance(event):
+        return 'DISABLED'
     if not ticket_recipients(ticket, item.kind).filter(user_id=sub.user_id).exists():
         return 'DISABLED'
     if not allows(sub.user_id, item.organization_id, category(ticket.priority, item.kind),

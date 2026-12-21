@@ -20,7 +20,7 @@ from .access import MemberAccess, membership, org
 from .commissioning_push import INBOX_PUSH_TARGET_KEYS, inbox_push_allowed, inbox_push_payload
 from .notification_inbox import _visible_inbox
 from .models import MobileSession, NotificationPreference, PersonalTaskEvent, TicketEvent
-from .notification_preferences import category, is_duty_alarm, obsolete_alarm, pending_alarm_after_accept, personal_ticket, preferences_allow, ticket_recipients
+from .notification_preferences import category, is_duty_alarm, obsolete_alarm, pending_alarm_after_accept, personal_ticket, preferences_allow, quiet_entrapment_acceptance, ticket_recipients
 
 TICKET_ACTIONS = ('created', 'escalated', 'accepted', 'completed', 'stopped', 'resumed', 'reassigned', 'long_repair')
 TASK_ACTIONS = ('created', 'assigned', 'accepted', 'completed', 'canceled')
@@ -47,7 +47,7 @@ def _cursor(value, label):
 
 
 def _current_ticket(event, now):
-    if event.created_at < now - MAX_AGE or obsolete_alarm(event):
+    if event.created_at < now - MAX_AGE or obsolete_alarm(event) or quiet_entrapment_acceptance(event):
         return False
     ticket = event.ticket
     if ticket.status=='CANCELED':return False

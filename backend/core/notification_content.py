@@ -2,6 +2,7 @@
 from zoneinfo import ZoneInfo
 
 from django.core import signing
+from django.http import Http404
 from django.middleware.csrf import get_token
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -76,7 +77,8 @@ def action_session(request):
 @api_view(['GET'])
 @permission_classes([MemberAccess])
 def web_ticket(request, pk):
-    from .notification_preferences import ticket_recipients
+    from .notification_preferences import NEW_TICKET_EVENTS, quiet_entrapment_acceptance, ticket_recipients
+    from .self_push import _current_ticket
     from .push_actions import ticket_accept_context
     from .ticket_flow import can_accept_ticket, can_acknowledge_entrapment, entrapment_acknowledged
 
@@ -96,9 +98,13 @@ def web_ticket(request, pk):
     ticket = event.ticket
     if not ticket_recipients(ticket, event.action).filter(user_id=recipient_id).exists():
         raise PermissionDenied('Нет доступа.')
+    active_alarm = ticket.priority == 'ENTRAPMENT' and event.action in NEW_TICKET_EVENTS
+    if quiet_entrapment_acceptance(event) or (active_alarm and not _current_ticket(event, timezone.now())):
+        raise Http404
     can_accept = can_accept_ticket(request.user, ticket)
     return Response({
         'status': ticket.status,
+        'active_entrapment_alarm': active_alarm,
         'priority': ticket.priority,
         'updated_at': ticket.updated_at.isoformat(),
         'title': ticket.title,
