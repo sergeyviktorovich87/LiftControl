@@ -13,6 +13,7 @@ import Vacations from './Vacations';
 import Warehouse from './Warehouse';
 import PartsList from './PartsList';
 import HomeTickets from './HomeTickets';
+import NewTicketNotice,{NEW_TICKET_NOTICE_LIFETIME} from './NewTicketNotice';
 import TopbarDuty from './TopbarDuty';
 import PwaSwipeHint,{usePwaSwipeMenu} from './PwaSwipeHint';
 import StaffDirectory from './StaffDirectory';
@@ -237,7 +238,9 @@ export default function App(){
    const before=ticketIds.current;
    if(result.values.tickets){
      const newest=next.tickets.find(t=>t.status==='NEW'&&t.created_by!==user.id&&before&&!before.has(t.id));
-     if(newest)setNotice('Новая заявка #'+newest.id+' · '+newest.address);
+     if(newest)setNotice(newest.priority==='NORMAL'
+       ?{kind:'new-ticket',id:newest.id,address:newest.address}
+       :'Новая заявка #'+newest.id+' · '+newest.address);
      ticketIds.current=new Set(next.tickets.map(t=>t.id));
    }
    setData(current=>shareSnapshot(current,{...current,...next}));
@@ -322,7 +325,7 @@ export default function App(){
    if(Object.hasOwn(labels,result)){setNotice(labels[result]);record('push_action','notification',result);}
    url.searchParams.delete('pushResult');history.replaceState(history.state,'',url);
  },[]);
- useEffect(()=>{if(!notice)return;const timer=setTimeout(()=>setNotice(''),6500);return()=>clearTimeout(timer);},[notice]);
+ useEffect(()=>{if(!notice)return;const timer=setTimeout(()=>setNotice(''),notice.kind==='new-ticket'?NEW_TICKET_NOTICE_LIFETIME:6500);return()=>clearTimeout(timer);},[notice]);
  const go=(p,target=p)=>{if(!canOpenWorkspace(user,p)){p='home';target='home';}backNavigation.clear();if(p==='home')window.dispatchEvent(new Event('liftcontrol-home-requested'));const leavingPrivate=/^#(?:chat|commissioning-chat)\/private(?:\/|$)/.test(location.hash);if(location.hash!=='#'+target&&(target!==p||pageFromHash()!==p||leavingPrivate)){
     history.pushState({lcPage:true},'','#'+target);
     if(target!==p||leavingPrivate)window.dispatchEvent(new HashChangeEvent('hashchange'));
@@ -485,7 +488,8 @@ export default function App(){
      : modal?.type.startsWith('archive-')?<ArchiveDialog type={modal.type.slice(8)} item={modal.item} data={data} onClose={()=>closeModal(modal.viewKey)} onSaved={load}/>
      : modal&&<Editor key={modal.type+'-'+(modal.item?.id||'new')} type={modal.type} item={modal.item}
          data={data} user={user} onClose={()=>closeModal(modal.viewKey)} onSaved={()=>load(['buildings','elevators'].includes(modal.type))} onDiscuss={row=>discuss('part',row)}/>}</div>)}
- {notice&&<button className="toast" onClick={()=>setNotice('')}>{notice}</button>}
+ <div className="new-ticket-notices" role="status" aria-atomic="true">{notice?.kind==='new-ticket'&&<NewTicketNotice key={notice.id} notice={notice} onDismiss={()=>setNotice('')}/>}</div>
+ {typeof notice==='string'&&notice&&<button className="toast" onClick={()=>setNotice('')}>{notice}</button>}
  </>;
 }
 function DeleteObject({type,item,onClose,onSaved}){

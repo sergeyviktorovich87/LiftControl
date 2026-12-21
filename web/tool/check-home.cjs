@@ -2,6 +2,73 @@ const {dismissWhatsNew}=require('./dismiss-whats-new.cjs');
 const {chromium}=require('playwright');
 const assert=require('node:assert/strict');
 const origin=process.env.HOME_TEST_ORIGIN||'http://127.0.0.1:5173';
+async function checkNewTicketNotice(browser){
+ const context=await browser.newContext({viewport:{width:320,height:740},locale:'ru-RU',serviceWorkers:'block'});
+ try{
+  await context.addInitScript(()=>Object.defineProperty(navigator,'standalone',{get:()=>true}));
+  const page=await context.newPage();
+  const apiErrors=[];page.on('pageerror',error=>apiErrors.push(error.message));
+  const address='ул. Северная, 44';
+  const notice=page.locator('.new-ticket-notice');
+  const generalToast=page.locator('.toast');
+  const tickets=[];
+  let ticketReads=0;
+  await page.route('**/api/**',async route=>{
+   const path=new URL(route.request().url()).pathname;
+   let value=[];
+   if(path==='/api/me/')value={id:10,name:'Диспетчер',role:'ADMIN',organization_id:1,organization:'Мегаполис',organizations:[],timezone:'Asia/Yakutsk',csrf:'test',can_create_ticket:true,home_feed_api:1};
+   if(path==='/api/tickets/'){value=tickets;ticketReads++;}
+   if(path==='/api/home/feed/')value={results:[],count:0,counts:{}};
+   if(path==='/api/home/condition/')value={};
+   await route.fulfill({json:value});
+  });
+  await page.goto(origin+'/#home');
+  await dismissWhatsNew(page);
+  const cta=page.locator('.daily-create');
+  await cta.waitFor();
+  await page.getByText('Заявок за сегодня нет',{exact:true}).waitFor();
+  assert(ticketReads>0);
+  const heading=page.locator('.home-heading');
+  const originalHeading=await heading.boundingBox(),originalCTA=await cta.boundingBox();
+  async function add(id,priority='NORMAL',createdBy=20){
+   tickets.unshift({id,address,priority,status:'NEW',created_by:createdBy,title:'Заклинило двери'});
+   const reply=page.waitForResponse(async r=>new URL(r.url()).pathname==='/api/tickets/'&&r.ok()&&(await r.json()).some(ticket=>ticket.id===id));
+   const signal=()=>page.evaluate(()=>window.dispatchEvent(new Event('liftcontrol-notifications-changed'))).catch(()=>{});
+   await signal();
+   const retry=setInterval(signal,150);
+   try{await reply;}finally{clearInterval(retry);}
+  }
+  await add(328);
+  await notice.getByText('Новая заявка №328',{exact:true}).waitFor();
+  await notice.getByText(address,{exact:true}).waitFor();
+  assert.equal(await notice.evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(21, 41, 64)');
+  assert.equal(await generalToast.count(),0);
+  assert.match(await notice.evaluate(el=>getComputedStyle(el).animationName),/new-ticket-enter, new-ticket-exit/);
+  assert.deepEqual(await heading.boundingBox(),originalHeading,'Do not shift the underlying layout');
+  assert.deepEqual(await cta.boundingBox(),originalCTA,'Do not move the create action');
+  const bounds=await notice.boundingBox();
+  assert(bounds.x>=0&&bounds.x+bounds.width<=320&&bounds.y+bounds.height<originalCTA.y,'Toast must fit above the create action');
+  await cta.click({trial:true});
+  await notice.getByRole('button',{name:'Скрыть уведомление о заявке'}).click();
+  await notice.waitFor({state:'detached'});
+
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await add(329);
+  await notice.getByText('Новая заявка №329',{exact:true}).waitFor();
+  assert.equal(await notice.evaluate(el=>getComputedStyle(el).animationName),'none');
+  await notice.waitFor({state:'detached',timeout:6500});
+
+  await add(330,'ENTRAPMENT');
+  await generalToast.getByText('Новая заявка #330 · '+address,{exact:true}).waitFor();
+  assert.equal(await notice.count(),0,'An emergency does not take the ordinary card path');
+  await generalToast.click();
+  await add(331,'NORMAL',10);
+  await page.waitForFunction(()=>document.querySelector('.daily-main'));
+  assert.equal(await notice.count(),0,'Do not notify the person who created the ticket');
+  assert.deepEqual(apiErrors,[]);
+  console.log('PASS new-ticket notice: mobile clearance, dismissal, reduced motion, timeout and unchanged emergency fallback');
+ }finally{await context.close();}
+}
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.HOME_CHROME_EXECUTABLE||'/usr/bin/chromium',args:['--no-sandbox']});
  let activePage;
@@ -143,6 +210,7 @@ const origin=process.env.HOME_TEST_ORIGIN||'http://127.0.0.1:5173';
   console.log('PASS home: '+role+'; urgency, filters, 320–2560px, pagination, creation, shift acceptance, refresh and empty states');
   await context.close();
  }
+ await checkNewTicketNotice(browser);
  await browser.close();
  }catch(error){if(activePage&&!activePage.isClosed())await activePage.screenshot({path:'/tmp/liftcontrol-home-failed.png',fullPage:true});await browser.close();throw error;}
 })().catch(error=>{console.error(error);process.exit(1);});
