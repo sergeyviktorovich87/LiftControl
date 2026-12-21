@@ -62,5 +62,98 @@ const {chromium}=require('playwright');
  assert(posted.length===2&&posted[1].client_id&&posted[1].body==='Черновик с объекта','Queued message lost on reconnect');
  assert(errors.length===0,'JS errors: '+errors.join(';'));
  console.log(JSON.stringify({desktop:true,narrow:true,reply:true,scrollPreserved:true,jsErrors:errors}));
+
+ const recovery=await browser.newPage({viewport:{width:980,height:850}});
+ const tail=[{...rows[1],id:102,body:'Новое сообщение 102'},{...rows[2],id:103,body:'Новое сообщение 103'}];
+ const old={...rows[0],id:42,body:'Ссылка из уведомления'};
+ const mid={...rows[0],id:101,body:'Закреплённое сообщение'};
+ let firstLink=null,heldPin=null,linkRequests=0,heldReceipt=null,receiptBatches=[],delta=[],deleted=[],denied=false,pin=mid;
+ const fulfilled=(route,value,status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(value)});
+ await recovery.route('**/api/**',async route=>{
+  const req=route.request(),path=new URL(req.url()).pathname.replace('/api/','');
+  if(path==='me/')return fulfilled(route,{id:1,name:'Сергей',organization:'Мегаполис',organization_id:1,role:'ADMIN',timezone:'Asia/Chita',chat_design_api:1,chat_sync_api:1,message_receipts_api:1});
+  if(path==='chat/sync/'){
+   const payload=req.postDataJSON();
+   if(denied)return fulfilled(route,{detail:'Доступ отозван'},403);
+   return fulfilled(route,{deleted:deleted.filter(id=>Object.hasOwn(payload.known||{},id)),pinned:pin,messages:payload.head?tail:payload.before?[{...mid,body:'Обновлённое закреплённое сообщение'}]:delta,more:!!payload.head,cursor:103,oldest:payload.before?101:102});
+  }
+  if(path==='chat/42/'){
+   if(++linkRequests===1){firstLink=route;return;}
+   return fulfilled(route,old);
+  }
+  if(/^chat\/(101|201|202)\/$/.test(path)){heldPin=route;return;}
+  if(path==='notifications/receipts/'){const ids=req.postDataJSON().ids;receiptBatches.push(ids);if(ids.includes(104)&&!heldReceipt){heldReceipt=route;return;}return fulfilled(route,{});}
+  if(path.startsWith('notifications/'))return fulfilled(route,{unread:0,chat:0});
+  return fulfilled(route,[]);
+ });
+ const linkRequested=recovery.waitForRequest(req=>new URL(req.url()).pathname.endsWith('/chat/42/'));
+ await recovery.goto('http://127.0.0.1:5173/?message=42#chat');
+ // The first jump response is still in flight: tail must already be visible.
+ await recovery.locator('#chat-message-103').waitFor();
+ await linkRequested;
+ for(let i=0;i<30&&!firstLink;i++)await recovery.waitForTimeout(20);
+ assert(firstLink,'Deep link request was not exercised');
+ delta=[{...old,id:104,body:'Сообщение при задержанной ссылке'}];
+ await recovery.evaluate(()=>window.dispatchEvent(new Event('online')));
+ await recovery.locator('#chat-message-104').waitFor();
+ for(let i=0;i<80&&!heldReceipt;i++)await recovery.waitForTimeout(20);
+ assert(heldReceipt,'Receipt for the arrived row must be in flight: '+JSON.stringify(receiptBatches));
+ delta=[{...old,id:106,body:'Сообщение при задержанной квитанции'}];
+ await recovery.evaluate(()=>window.dispatchEvent(new Event('online')));
+ await recovery.locator('#chat-message-106').waitFor();
+ assert(!receiptBatches.some(ids=>ids.includes(106)),'New receipt started before the first finished: '+JSON.stringify(receiptBatches));
+ const queuedReceipt=recovery.waitForRequest(req=>new URL(req.url()).pathname.endsWith('/notifications/receipts/')&&req.postDataJSON().ids.includes(106));
+ await fulfilled(heldReceipt,{});await queuedReceipt;
+ delta=[];
+ await fulfilled(firstLink,{detail:'Временный сбой загрузки ссылки'},503);
+ await recovery.getByText('Временный сбой загрузки ссылки',{exact:true}).waitFor();
+ await recovery.locator('#chat-message-42').waitFor({state:'attached',timeout:16000});
+ assert(await recovery.locator('#chat-message-102').count()===1&&await recovery.locator('#chat-message-103').count()===1,
+  'Head batch went missing when deep link recovered');
+ await Promise.all([
+  recovery.waitForRequest(req=>new URL(req.url()).pathname.endsWith('/chat/101/')),
+  recovery.locator('.messenger-pinned').click(),
+ ]);
+ for(let i=0;i<30&&!heldPin;i++)await recovery.waitForTimeout(20);
+ assert(heldPin,'Pinned target request was not intercepted');
+ await recovery.getByRole('button',{name:'Загрузить предыдущие сообщения'}).click();
+ await recovery.locator('#chat-message-101').waitFor({state:'attached'});
+ const responseDelivered=recovery.waitForResponse(response=>new URL(response.url()).pathname.endsWith('/chat/101/'));
+ await fulfilled(heldPin,mid);await responseDelivered;
+ await recovery.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+ const idOrder=()=>recovery.locator('.messenger-bubble[id^="chat-message-"]').evaluateAll(els=>els.map(e=>Number(e.id.replace('chat-message-',''))));
+ assert(JSON.stringify(await idOrder())===JSON.stringify([42,101,102,103,104,106]),'Overlapping history and pin responses duplicated or moved a message');
+ assert((await recovery.locator('#chat-message-101').textContent()).includes('Обновлённое закреплённое сообщение'),'Old pin GET overwrote newer history');
+ const waitPin=async (id,title)=>{
+  heldPin=null;pin={...mid,id,body:title};
+  await recovery.evaluate(()=>window.dispatchEvent(new Event('online')));
+  await recovery.locator('.messenger-pinned').getByText(title,{exact:false}).waitFor();
+  await Promise.all([recovery.waitForRequest(req=>new URL(req.url()).pathname.endsWith('/chat/'+id+'/')),recovery.locator('.messenger-pinned').click()]);
+  for(let i=0;i<30&&!heldPin;i++)await recovery.waitForTimeout(20);
+  assert(heldPin,'Detail request was not held');
+ };
+ const releasePin=async id=>{
+  const response=recovery.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/chat/'+id+'/'));
+  await fulfilled(heldPin,{...mid,id});await response;
+  await recovery.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+ };
+ await waitPin(201,'Запись для теста удаления');
+ delta=[{...old,id:201,body:'Сначала сообщение попало в ленту'}];
+ await recovery.evaluate(()=>window.dispatchEvent(new Event('online')));
+ await recovery.locator('#chat-message-201').waitFor();
+ deleted=[201];delta=[{...old,id:105,body:'Синхронизация удаления'}];pin=null;
+ await recovery.evaluate(()=>window.dispatchEvent(new Event('online')));
+ await recovery.locator('#chat-message-105').waitFor();
+ await releasePin(201);
+ assert(await recovery.locator('#chat-message-201').count()===0,'Old detail resurrected deleted message');
+ deleted=[];delta=[];
+ await waitPin(202,'Запись для теста отзыва');
+ denied=true;
+ await recovery.evaluate(()=>window.dispatchEvent(new Event('online')));
+ await recovery.getByText('Доступ отозван',{exact:true}).waitFor();
+ await releasePin(202);
+ assert(await recovery.locator('#chat-message-202').count()===0,'Old detail bypassed a newer denial');
+ assert(await recovery.locator('.messenger-pinned').count()===0,'Pinned strip must disappear on denial');
+ await recovery.close();
  await browser.close();
 })();
