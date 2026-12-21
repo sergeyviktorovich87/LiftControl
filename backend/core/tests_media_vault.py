@@ -59,7 +59,7 @@ class MediaVaultTests(TestCase):
         preview = self.client.get(f'/api/media/{asset.pk}/preview/', HTTP_IF_NONE_MATCH=tag)
         self.assertEqual(preview.status_code, 200)
         self.assertEqual(preview['Cache-Control'], 'private, no-store')
-        preview.close()
+        self.assertTrue(b''.join(preview.streaming_content).startswith(b'RIFF'))
         self.client.force_authenticate(None)
         self.assertIn(self.client.get(f'/api/media/{asset.pk}/preview/').status_code,(401,403))
         self.assertIn(self.client.get(f'/api/media/{asset.pk}/download/', HTTP_IF_NONE_MATCH=tag).status_code,(401,403))

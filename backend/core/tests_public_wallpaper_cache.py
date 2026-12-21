@@ -33,7 +33,6 @@ class BundledWallpaperCacheTests(SimpleTestCase):
                         self.assertEqual(response.status_code, 200)
                         self.assertEqual(response['Cache-Control'], 'public, max-age=31536000, immutable')
                         self.assertEqual(b''.join(response.streaming_content), b'local public fixture bytes')
-                        response.close()
                         response = client.get('/static/' + name, HTTP_IF_NONE_MATCH=response['ETag'])
                         self.assertEqual(response.status_code, 304)
                         self.assertEqual(response['Cache-Control'], 'public, max-age=31536000, immutable')
@@ -42,10 +41,10 @@ class BundledWallpaperCacheTests(SimpleTestCase):
                         response = client.get('/static/' + name)
                         self.assertEqual(response.status_code, 200)
                         self.assertEqual(response['Cache-Control'], 'max-age=60, public')
-                        response.close()
+                        self.assertEqual(b''.join(response.streaming_content), b'local public fixture bytes')
                 worker = client.get('/sw.js')
                 self.assertEqual(worker['Cache-Control'], 'no-cache')
-                worker.close()
+                self.assertTrue(b''.join(worker.streaming_content))
 
     def test_private_paths_never_receive_an_override(self):
         for url in (
