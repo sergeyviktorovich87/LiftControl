@@ -247,7 +247,7 @@ function PrivateDialog({request,id,user,section,onBack,onHome,onRead}){
   setSearchPending(true);
   try{const page=await request(endpoint+'search/',{method:'POST',body:{query:term,before:searchMore}});
    if(isCurrent(generation)&&term===queryRef.current){setFound(current=>[...page.messages,...current]);setSearchMore(page.next_before);}
-  }catch(e){if(term===queryRef.current)errorHandler(e,generation);}finally{if(isCurrent(generation)&&term===queryRef.current)setSearchPending(false);}
+  }catch(e){if(isDenied(e)||term===queryRef.current)errorHandler(e,generation);}finally{if(isCurrent(generation)&&term===queryRef.current)setSearchPending(false);}
  };
  const choose=async e=>{
   const selected=[...e.target.files];e.target.value='';

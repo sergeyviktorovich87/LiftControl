@@ -206,6 +206,61 @@ def exercise_access_restoration(browser, base, company, accounts):
         print('PWA: active peer membership restored, private history reloads without leaving the dialog')
 
 
+def exercise_delayed_search_denial(browser, base, company, accounts):
+    with browser_context(browser, base, accounts[0], service_workers='block') as context:
+        page = context.new_page()
+        page.goto(f'{base}/?organization={company}#chat')
+        page.get_by_role('button',name=re.compile('^Личные')).click()
+        page.get_by_role('button',name=re.compile('Тестовый диспетчер')).click()
+        chat = page.locator('.private-chat')
+        composer = chat.get_by_role('textbox',name='Личное сообщение')
+        expect(composer).to_be_visible()
+        held = []
+        meta = []
+        hold_meta = False
+
+        def search_route(route):
+            if route.request.post_data_json.get('before'):
+                held.append(route)
+                return
+            route.fulfill(json={'messages':[], 'next_before':42})
+
+        def meta_route(route):
+            if hold_meta:
+                meta.append(route)
+            else:
+                route.continue_()
+
+        page.route(re.compile(r'/api/chat-private/\d+/search/$'),search_route)
+        page.route(re.compile(r'/api/chat-private/\d+/$'),meta_route)
+        chat.get_by_role('button',name='Поиск по личному диалогу').click()
+        query = chat.get_by_role('textbox',name='Текст для поиска')
+        query.fill('Исходный поиск')
+        older = chat.get_by_role('button',name='Предыдущие результаты')
+        expect(older).to_be_enabled()
+        with page.expect_request(lambda request: request.method == 'POST' and
+                                 request.url.endswith('/search/') and
+                                 request.post_data_json.get('before') == 42):
+            older.click()
+        expect(older).to_be_disabled()
+        hold_meta = True
+        try:
+            with page.expect_response(lambda response: response.request.method == 'POST' and
+                                      response.url.endswith('/search/') and
+                                      response.request.post_data_json.get('query') == 'Другой поиск'):
+                query.fill('Другой поиск')
+            assert len(held) == 1
+            held.pop().fulfill(status=403,json={'detail':'Тестовый отказ запоздалой страницы поиска'})
+            expect(chat.get_by_role('alert')).to_contain_text('Тестовый отказ запоздалой страницы поиска')
+            expect(composer).to_have_count(0)
+            expect(query).to_have_count(0)
+        finally:
+            hold_meta = False
+            for route in [*held,*meta]:
+                route.continue_()
+        print('PWA: denial from held search page clears dialog after query changes')
+
+
 def exercise_home_navigation(browser, base, company, accounts):
     for width in (320, 390):
         with browser_context(browser, base, accounts[0]) as context:
@@ -495,6 +550,7 @@ def main():
                     try:
                         exercise(browser,base,company.pk,cookies)
                         exercise_access_restoration(browser,base,company.pk,cookies)
+                        exercise_delayed_search_denial(browser,base,company.pk,cookies)
                         exercise_catch_up(browser,base,company.pk,cookies)
                         exercise_home_navigation(browser,base,company.pk,cookies)
                         exercise_presence(browser,base,company.pk,cookies)
@@ -504,6 +560,7 @@ def main():
                     browser = playwright.webkit.launch()
                     try:
                         exercise_access_restoration(browser,base,company.pk,cookies)
+                        exercise_delayed_search_denial(browser,base,company.pk,cookies)
                         exercise_home_navigation(browser,base,company.pk,cookies)
                         exercise_presence(browser,base,company.pk,cookies)
                         exercise_owner_migration_ui(browser,base,company.pk,owner_cookie,cookies[0])
