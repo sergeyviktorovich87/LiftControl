@@ -133,11 +133,27 @@ test('an unobserved reset remains authoritative over old-shell edits, other fiel
  assert.equal(read.mode,'dark');assert.equal(read.density,'compact');assert.equal(read.seasonMotion,false);
 });
 test('shared metadata never duplicates a local wallpaper photo',()=>{
- const user={id:3,organization_id:9},storage=memoryStorage(),photo='data:image/jpeg;base64,/9j/2Q==';
+ const user={id:3,organization_id:9,appearance_defaults_api:1},storage=memoryStorage(),photo='data:image/jpeg;base64,/9j/2Q==';
  writeAppearanceRecord(user,storage,{values:{wallpaper:'custom',customWallpaper:photo},seen:{}});
  assert(!storage.getItem(appearanceMetadataKey(user)).includes(photo));
  assert.equal(readAppearance(user,storage).customWallpaper,photo);
  oldShell(user,storage,{customWallpaper:'',wallpaper:'none'});
  assert.equal(readAppearance(user,storage).wallpaper,'none');
  assert.equal(readAppearance(user,storage).customWallpaper,'');
+});
+
+test('a live new PWA uses the flat projection with a rolled-back server, then reconciles on re-upgrade',()=>{
+ const oldServer={id:1,organization_id:2},storage=memoryStorage();
+ const current={...oldServer,appearance_defaults_api:1,appearance_defaults:{values:{mode:'dark',color:'#abcdef'},reset:{mode:1}}};
+ writeAppearanceRecord(current,storage,{values:{mode:'light',season:'off',seasonMotion:false},seen:{mode:1}});
+ const before=storage.getItem(appearanceMetadataKey(current));
+ assert.equal(readAppearance(oldServer,storage).mode,'light');
+ const previous=readAppearanceRecord(oldServer,storage);
+ const edited=editAppearanceRecord(oldServer,previous,{...resolveAppearance(oldServer,previous),mode:'auto'});
+ writeAppearanceRecord(oldServer,storage,edited);
+ assert.equal(storage.getItem(appearanceMetadataKey(current)),before,'Rolled-back server cannot overwrite reset metadata');
+ const upgraded={...current,appearance_defaults:{values:{mode:'dark',color:'#445577'},reset:{mode:1}}};
+ const restored=readAppearance(upgraded,storage);
+ assert.equal(restored.mode,'auto');assert.equal(restored.color,'#445577');
+ assert.equal(restored.seasonMotion,false);assert.equal(restored.season,'off');
 });

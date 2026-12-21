@@ -32,6 +32,7 @@ export function normalizeAppearance(input){
 export function appearanceKey(user){return user?.id&&user?.organization_id?`workspace.appearance.v1:${user.id}:${user.organization_id}`:null;}
 const appearanceFields=Object.keys(DEFAULT_APPEARANCE);
 const oldFields=appearanceFields.filter(key=>!['season','seasonMotion'].includes(key));
+export const hasOrganizationAppearance=user=>user?.appearance_defaults_api===1||!!user?.appearance_defaults;
 export const appearanceMetadataKey=user=>appearanceKey(user)?appearanceKey(user)+':personal':null;
 function plain(input){return input&&typeof input==='object'&&!Array.isArray(input)?input:{};}
 function acceptedValues(input, personal=false){
@@ -49,7 +50,10 @@ export function readAppearanceRecord(user,storage){
  if(!appearanceKey(user))return {values:{},seen:{}};
  try{
   const saved=storage.getItem(appearanceKey(user));
-  let sidecar={};try{sidecar=plain(JSON.parse(storage.getItem(appearanceMetadataKey(user))));}catch{}
+  let sidecar={};
+  if(hasOrganizationAppearance(user)){
+   try{sidecar=plain(JSON.parse(storage.getItem(appearanceMetadataKey(user))));}catch{}
+  }
   if(sidecar.schema===3){
    let old={};try{old=acceptedValues(plain(JSON.parse(saved)),true);}catch{}
    const values=acceptedValues({...plain(sidecar.values),customWallpaper:old.customWallpaper||''},true),seen={...plain(sidecar.seen)};
@@ -67,8 +71,8 @@ export function readAppearanceRecord(user,storage){
   }
   if(saved){
    const v=plain(JSON.parse(saved));
-   return v.schema===2?{values:acceptedValues(v.values,true),seen:plain(v.seen)}
-    :{values:acceptedValues(v,true),seen:{}};
+   return v.schema===2&&hasOrganizationAppearance(user)?{values:acceptedValues(v.values,true),seen:plain(v.seen)}
+    :{values:acceptedValues(hasOrganizationAppearance(user)?v:Object.fromEntries(oldFields.filter(key=>Object.hasOwn(v,key)).map(key=>[key,v[key]])),true),seen:{}};
   }
   const old=storage.getItem('liftcontrol-theme');
   const legacy={blue:'#28589d',green:'#2b6c33',purple:'#6e4199',graphite:'#475569'};
@@ -96,6 +100,11 @@ export function writeAppearanceRecord(user,storage,record){
  const oldKey=appearanceKey(user),metaKey=appearanceMetadataKey(user);
  const value=resolveAppearance(user,record);
  const bridge=Object.fromEntries(oldFields.map(key=>[key,value[key]]));
+ if(!hasOrganizationAppearance(user)){
+  // A rolled-back server does not know reset generations. Stay on the old
+  // device-local contract and leave the newer metadata intact for re-upgrade.
+  storage.setItem(oldKey,JSON.stringify(bridge));return;
+ }
  const mirror=Object.fromEntries(oldFields.filter(key=>key!=='customWallpaper').map(key=>[key,bridge[key]]));
  const values=Object.fromEntries(Object.entries(record.values).filter(([key])=>key!=='customWallpaper'));
  const known=Object.fromEntries(oldFields.map(key=>[key,resetVersion(user.appearance_defaults,key)]));
