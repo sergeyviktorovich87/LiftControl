@@ -403,6 +403,75 @@ class PushReliabilityTests(TestCase):
         self.assertEqual(ticket.events.filter(action='escalated').count(),1)
         self.assertEqual(TicketDeliveryReceipt.objects.get(event=event).recipient_id,self.worker.pk)
 
+
+    def test_accept_before_delivery_keeps_unacknowledged_entrapment_alarm(self):
+        from .models import DutyShift
+        from .self_push import _current_ticket
+
+        duty_tech = Technician.objects.create(full_name='Дежурный')
+        duty = self.user('real-duty', 'MECHANIC', duty_tech)
+        sub = PushSubscription.objects.create(
+            organization=self.company, user=duty,
+            endpoint='https://fcm.googleapis.com/fcm/send/real-duty',
+            p256dh='test-key', auth='test-auth',
+        )
+        NotificationPreference.objects.create(
+            organization=self.company, user=duty, entrapment=True, updates=False,
+        )
+        observed = APIClient()
+        observed.force_authenticate(duty)
+        sound_url = '/api/notifications/sound-events/'
+        start = observed.get(sound_url)
+        self.assertEqual(start.status_code, 200, start.data)
+        cursor = start.data['after']
+        created = self.client.post('/api/tickets/', {
+            'elevator': self.lift.pk, 'title': 'Люди в кабине', 'priority': 'ENTRAPMENT',
+            'assigned_to': self.tech.pk,
+        }, format='json')
+        self.assertEqual(created.status_code, 201, created.data)
+        ticket = Ticket.objects.get(pk=created.data['id'])
+        event = ticket.events.get(action='created')
+        now = timezone.now()
+        DutyShift.objects.create(
+            organization=self.company, technician=duty_tech,
+            start=now-timedelta(seconds=1), end=now+timedelta(hours=1),
+        )
+        assigned = APIClient()
+        assigned.force_authenticate(self.worker)
+        url = f'/api/tickets/{ticket.pk}/'
+        worker_card = assigned.get(url).data
+        self.assertTrue(worker_card['can_accept'])
+        self.assertFalse(worker_card['can_acknowledge_entrapment'])
+        self.assertTrue(observed.get(url).data['can_acknowledge_entrapment'])
+        accepted = assigned.post(url+'accept/', {}, format='json')
+        self.assertEqual(accepted.status_code, 200, accepted.data)
+        self.assertFalse(ticket.events.filter(action='entrapment_acknowledged').exists())
+        self.assertEqual(observed.get(url).data['status'], 'IN_PROGRESS')
+
+        original = PushDelivery.objects.get(ticket=ticket, subscription=sub, kind='created')
+        replacement = PushDelivery.objects.get(ticket=ticket, subscription=sub, kind='accepted')
+        with patch('pywebpush.webpush') as transport:
+            self.assertEqual(deliver_one(original, self.config), 'SENT')
+            self.assertEqual(deliver_one(replacement, self.config), 'DISABLED')
+            transport.assert_called_once()
+            payload = json.loads(transport.call_args.kwargs['data'])
+        self.assertEqual((payload['event_id'], payload['priority'], payload['status']),
+                         (event.pk, 'ENTRAPMENT', 'IN_PROGRESS'))
+        signal = observed.get(sound_url, {'after': cursor})
+        self.assertEqual(signal.status_code, 200, signal.data)
+        notice = NotificationInbox.objects.get(user=duty, event_type='ticket', event_id=event.pk)
+        self.assertIn({'id': notice.pk, 'important': True}, signal.data['events'])
+        self.assertEqual(observed.get(sound_url, {'after': signal.data['after']}).data['events'], [])
+
+        acknowledged = observed.post(url+'acknowledge-entrapment/', {}, format='json')
+        self.assertEqual(acknowledged.status_code, 200, acknowledged.data)
+        event.refresh_from_db()
+        original.refresh_from_db()
+        with patch('pywebpush.webpush') as transport:
+            self.assertEqual(deliver_one(original, self.config), 'SUPERSEDED')
+            transport.assert_not_called()
+        self.assertFalse(_current_ticket(event, timezone.now()))
+
     def test_created_assigned_entrapment_can_be_acknowledged_during_duty_gap(self):
         ticket_data = self.client.post('/api/tickets/', {
             'elevator': self.lift.pk, 'title': 'Люди в кабине', 'priority': 'ENTRAPMENT',
