@@ -328,6 +328,47 @@ class PushReliabilityTests(TestCase):
         self.assertFalse(inbox_push_allowed(row, now), 'never send the old dispatch warning')
         self.assertEqual(self.client.get(content_url).status_code, 404)
 
+    def test_reassigned_alarm_reaches_sole_off_duty_confirmer_without_overriding_category(self):
+        from datetime import datetime, time, timezone as utc
+        from .notification_preferences import is_duty_alarm, preferences_allow
+        from .ticket_flow import add_event, can_acknowledge_entrapment
+        ticket = self.ticket()
+        ticket.priority = Ticket.Priority.ENTRAPMENT
+        ticket.assigned_to = self.tech
+        ticket.save(update_fields=['priority', 'assigned_to'])
+        observer = self.user('alarm-observer', 'MECHANIC', Technician.objects.create(full_name='Наблюдатель'))
+        self.worker._organization_id = observer._organization_id = self.company.pk
+        event = add_event(ticket, self.admin, 'reassigned')
+        self.assertTrue(can_acknowledge_entrapment(self.worker, ticket))
+        self.assertFalse(can_acknowledge_entrapment(observer, ticket))
+        self.company.timezone = 'Asia/Yakutsk'
+        self.company.save(update_fields=['timezone'])
+        pref = NotificationPreference.objects.create(
+            user=self.worker, organization=self.company, quiet_enabled=True,
+            quiet_start=time(22), quiet_end=time(8))
+        now = datetime(2026, 12, 22, 16, tzinfo=utc.utc)  # 01:00 local, overnight quiet hours
+        def permits(kind, group, event_id):
+            return preferences_allow(pref, group, now=now, duty_alarm=is_duty_alarm(
+                ticket, kind, self.worker.pk, now, event_id=event_id))
+        self.assertFalse(permits('created', 'entrapment', event.pk))
+        self.assertFalse(permits('accepted', 'updates', event.pk))
+        self.assertFalse(is_duty_alarm(ticket, 'reassigned', observer.pk, now, event_id=event.pk))
+        self.assertTrue(permits('reassigned', 'entrapment', event.pk))
+        pref.muted_weekdays = list(range(7))
+        pref.save()
+        row = PushDelivery.objects.get(ticket=ticket, subscription=self.sub, kind='reassigned')
+        with patch('pywebpush.webpush') as transport:
+            self.assertEqual(deliver_one(row, self.config), 'SENT')
+            transport.assert_called_once()
+        pref.entrapment = False
+        pref.save()
+        with patch('pywebpush.webpush') as transport:
+            self.assertEqual(deliver_one(row, self.config), 'DISABLED')
+            transport.assert_not_called()
+        pref.entrapment = True
+        add_event(ticket, self.worker, 'entrapment_acknowledged')
+        self.assertFalse(permits('reassigned', 'entrapment', event.pk))
+
     def test_reassignment_requires_fresh_entrapment_acknowledgment(self):
         from .models import DutyShift
         from .ticket_delivery import enqueue_due_receipt_warnings
