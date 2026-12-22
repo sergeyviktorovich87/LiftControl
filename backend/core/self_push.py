@@ -155,7 +155,7 @@ def feed(request):
         group = category(row.ticket.priority, row.action)
         if not preferences_allow(preference, group, now=now,
                                  personal=lambda: personal_ticket(row.ticket, request.user.pk, now),
-                                 duty_alarm=is_duty_alarm(row.ticket, row.action, request.user.pk, now)):
+                                 duty_alarm=is_duty_alarm(row.ticket, row.action, request.user.pk, now, event_id=row.pk)):
             continue
         events.append({
             'target': 'ticket', 'organization_id': organization.pk,
