@@ -105,12 +105,22 @@ def allows(user_id, organization_id, group, *, personal=True, now=None, duty_ala
     return preferences_allow(row, group, personal=personal, now=now, duty_alarm=duty_alarm)
 
 
-def is_duty_alarm(ticket, kind, user_id, now=None):
+def is_duty_alarm(ticket, kind, user_id, now=None, *, event_id=None):
     if category(ticket.priority, kind) != 'entrapment':
         return False
     now = now or timezone.now()
     mechanics = Membership.objects.filter(organization_id=ticket.organization_id, user_id=user_id,
         active=True, user__is_active=True, role='MECHANIC', technician__active=True).values('technician_id')
+    # Reassignment makes the active assigned mechanic the sole confirmer,
+    # even outside the shift. Confirm this exact, still-pending dispatch.
+    if (kind == 'reassigned' and event_id and ticket.responsible_id and ticket.assigned_to_id
+            and ticket.status not in ('DONE', 'CANCELED')
+            and mechanics.filter(technician_id=ticket.assigned_to_id,
+                                 technician__organization_id=ticket.organization_id).exists()):
+        from .ticket_delivery import DISPATCH
+        latest = ticket.events.filter(action__in=(*DISPATCH, 'entrapment_acknowledged')).order_by('-pk')
+        if latest.values_list('pk', 'action').first() == (event_id, 'reassigned'):
+            return True
     return DutyShift.objects.filter(organization_id=ticket.organization_id, technician_id__in=mechanics,
         start__lte=now, end__gt=now).exists()
 
