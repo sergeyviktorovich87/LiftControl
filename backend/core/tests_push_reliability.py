@@ -330,7 +330,9 @@ class PushReliabilityTests(TestCase):
 
     def test_reassigned_alarm_reaches_sole_off_duty_confirmer_without_overriding_category(self):
         from datetime import datetime, time, timezone as utc
-        from .notification_preferences import is_duty_alarm, preferences_allow
+        from .notification_preferences import is_duty_alarm, is_reassigned_alarm, preferences_allow
+        from .models import MobileSession, NativePushDevice, NativePushDelivery
+        from .native_push import valid_recipient
         from .ticket_flow import add_event, can_acknowledge_entrapment
         ticket = self.ticket()
         ticket.priority = Ticket.Priority.ENTRAPMENT
@@ -338,6 +340,11 @@ class PushReliabilityTests(TestCase):
         ticket.save(update_fields=['priority', 'assigned_to'])
         observer = self.user('alarm-observer', 'MECHANIC', Technician.objects.create(full_name='Наблюдатель'))
         self.worker._organization_id = observer._organization_id = self.company.pk
+        session = MobileSession.objects.create(user=self.worker, token_hash='d'*64,
+            password_stamp=self.worker.get_session_auth_hash(), device_name='Android',
+            expires_at=timezone.now()+timedelta(days=1))
+        NativePushDevice.objects.create(session=session,token='reassigned-test-token-123456789')
+        stale = add_event(ticket, self.admin, 'reassigned')
         event = add_event(ticket, self.admin, 'reassigned')
         self.assertTrue(can_acknowledge_entrapment(self.worker, ticket))
         self.assertFalse(can_acknowledge_entrapment(observer, ticket))
@@ -348,20 +355,34 @@ class PushReliabilityTests(TestCase):
             quiet_start=time(22), quiet_end=time(8))
         now = datetime(2026, 12, 22, 16, tzinfo=utc.utc)  # 01:00 local, overnight quiet hours
         def permits(kind, group, event_id):
-            return preferences_allow(pref, group, now=now, duty_alarm=is_duty_alarm(
-                ticket, kind, self.worker.pk, now, event_id=event_id))
+            return preferences_allow(pref, group, now=now, personal=False,
+                duty_alarm=is_duty_alarm(ticket, kind, self.worker.pk, now),
+                reassigned_alarm=is_reassigned_alarm(ticket, kind, self.worker.pk, event_id))
         self.assertFalse(permits('created', 'entrapment', event.pk))
         self.assertFalse(permits('accepted', 'updates', event.pk))
-        self.assertFalse(is_duty_alarm(ticket, 'reassigned', observer.pk, now, event_id=event.pk))
-        self.assertTrue(permits('reassigned', 'entrapment', event.pk))
+        self.assertFalse(is_reassigned_alarm(ticket, 'reassigned', observer.pk, event.pk))
+        self.assertFalse(is_reassigned_alarm(ticket, 'reassigned', self.worker.pk, stale.pk))
+        for only_mine in (False, True):
+            pref.only_mine = only_mine
+            self.assertTrue(permits('reassigned', 'entrapment', event.pk))
+            self.assertFalse(permits('reassigned', 'entrapment', stale.pk))
         pref.muted_weekdays = list(range(7))
         pref.save()
-        row = PushDelivery.objects.get(ticket=ticket, subscription=self.sub, kind='reassigned')
+        row = PushDelivery.objects.filter(ticket=ticket, subscription=self.sub, kind='reassigned').latest('pk')
+        native = NativePushDelivery.objects.get(event=event, device__session=session)
+        self.assertTrue(valid_recipient(native))
+        self.client.force_authenticate(self.worker)
+        result = self.client.get('/api/notifications/sounds/', {'after':stale.pk})
+        self.assertEqual(result.status_code,200)
+        self.assertEqual([entry['id'] for entry in result.data['events']],[event.pk])
         with patch('pywebpush.webpush') as transport:
             self.assertEqual(deliver_one(row, self.config), 'SENT')
             transport.assert_called_once()
         pref.entrapment = False
         pref.save()
+        self.assertFalse(valid_recipient(native))
+        result = self.client.get('/api/notifications/sounds/', {'after':stale.pk})
+        self.assertEqual(result.data['events'],[])
         with patch('pywebpush.webpush') as transport:
             self.assertEqual(deliver_one(row, self.config), 'DISABLED')
             transport.assert_not_called()
