@@ -78,14 +78,14 @@ def personal_commissioning(item):
     return assignments.exists()
 
 
-def preferences_allow(row, group, *, personal=True, now=None, duty_alarm=False):
+def preferences_allow(row, group, *, personal=True, now=None, duty_alarm=False, reassigned_alarm=False):
     if row is None:
         return True
     if group and not getattr(row, group):
         return False
     if duty_alarm:
         return True
-    if row.quiet_enabled or row.muted_weekdays:
+    if not reassigned_alarm and (row.quiet_enabled or row.muted_weekdays):
         local = (now or timezone.now()).astimezone(ZoneInfo(row.organization.timezone))
         if local.weekday() in row.muted_weekdays:
             return False
@@ -95,32 +95,37 @@ def preferences_allow(row, group, *, personal=True, now=None, duty_alarm=False):
             quiet = start <= clock < end if start < end else clock >= start or clock < end
             if quiet:
                 return False
-    return not row.only_mine or (personal() if callable(personal) else personal)
+    return not row.only_mine or reassigned_alarm or (personal() if callable(personal) else personal)
 
 
-def allows(user_id, organization_id, group, *, personal=True, now=None, duty_alarm=False):
+def allows(user_id, organization_id, group, *, personal=True, now=None, duty_alarm=False, reassigned_alarm=False):
     row = NotificationPreference.objects.select_related('organization').filter(
         user_id=user_id, organization_id=organization_id,
     ).first()
-    return preferences_allow(row, group, personal=personal, now=now, duty_alarm=duty_alarm)
+    return preferences_allow(row, group, personal=personal, now=now, duty_alarm=duty_alarm, reassigned_alarm=reassigned_alarm)
 
 
-def is_duty_alarm(ticket, kind, user_id, now=None, *, event_id=None):
+def is_reassigned_alarm(ticket, kind, user_id, event_id):
+    """Match only the current pending dispatch owed by the direct assignee."""
+    if (kind != 'reassigned' or ticket.priority != 'ENTRAPMENT' or not event_id
+            or not ticket.responsible_id or not ticket.assigned_to_id
+            or ticket.status in ('DONE', 'CANCELED')):
+        return False
+    if not Membership.objects.filter(organization_id=ticket.organization_id, user_id=user_id,
+            active=True, user__is_active=True, role='MECHANIC', technician__active=True,
+            technician_id=ticket.assigned_to_id, technician__organization_id=ticket.organization_id).exists():
+        return False
+    from .ticket_delivery import DISPATCH
+    latest = ticket.events.filter(action__in=(*DISPATCH, 'entrapment_acknowledged')).order_by('-pk')
+    return latest.values_list('pk', 'action').first() == (event_id, 'reassigned')
+
+
+def is_duty_alarm(ticket, kind, user_id, now=None):
     if category(ticket.priority, kind) != 'entrapment':
         return False
     now = now or timezone.now()
     mechanics = Membership.objects.filter(organization_id=ticket.organization_id, user_id=user_id,
         active=True, user__is_active=True, role='MECHANIC', technician__active=True).values('technician_id')
-    # Reassignment makes the active assigned mechanic the sole confirmer,
-    # even outside the shift. Confirm this exact, still-pending dispatch.
-    if (kind == 'reassigned' and event_id and ticket.responsible_id and ticket.assigned_to_id
-            and ticket.status not in ('DONE', 'CANCELED')
-            and mechanics.filter(technician_id=ticket.assigned_to_id,
-                                 technician__organization_id=ticket.organization_id).exists()):
-        from .ticket_delivery import DISPATCH
-        latest = ticket.events.filter(action__in=(*DISPATCH, 'entrapment_acknowledged')).order_by('-pk')
-        if latest.values_list('pk', 'action').first() == (event_id, 'reassigned'):
-            return True
     return DutyShift.objects.filter(organization_id=ticket.organization_id, technician_id__in=mechanics,
         start__lte=now, end__gt=now).exists()
 
