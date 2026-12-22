@@ -366,6 +366,11 @@ class PushReliabilityTests(TestCase):
             pref.only_mine = only_mine
             self.assertTrue(permits('reassigned', 'entrapment', event.pk))
             self.assertFalse(permits('reassigned', 'entrapment', stale.pk))
+        pref.quiet_enabled = False
+        self.assertFalse(permits('accepted', 'updates', event.pk), 'only_mine still excludes unowned ordinary events outside quiet hours')
+        pref.only_mine = False
+        self.assertTrue(permits('accepted', 'updates', event.pk))
+        pref.only_mine = True
         pref.muted_weekdays = list(range(7))
         pref.save()
         row = PushDelivery.objects.filter(ticket=ticket, subscription=self.sub, kind='reassigned').latest('pk')
