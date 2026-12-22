@@ -96,7 +96,7 @@ def valid_recipient(item):
             and ticket_recipients(item.ticket, item.kind).filter(user_id=session.user_id).exists()
             and allows(session.user_id, item.ticket.organization_id, category(item.ticket.priority, item.kind),
                        personal=lambda: personal_ticket(item.ticket, session.user_id),
-                       duty_alarm=is_duty_alarm(item.ticket, item.kind, session.user_id)))
+                       duty_alarm=is_duty_alarm(item.ticket, item.kind, session.user_id, event_id=item.event_id)))
 
 
 def stale(item):
