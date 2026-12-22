@@ -112,7 +112,7 @@ def deliver_one(item, config):
     if not ticket_recipients(ticket, item.kind).filter(user_id=sub.user_id).exists():
         return 'DISABLED'
     if not allows(sub.user_id, item.organization_id, category(ticket.priority, item.kind),
-                  personal=lambda: personal_ticket(ticket, sub.user_id), duty_alarm=is_duty_alarm(ticket, item.kind, sub.user_id)):
+                  personal=lambda: personal_ticket(ticket, sub.user_id), duty_alarm=is_duty_alarm(ticket, item.kind, sub.user_id, event_id=event.pk if event else None)):
         return 'DISABLED'
     expected = {'created':'NEW','escalated':ticket.status,'accepted':'IN_PROGRESS','completed':'DONE',
                 'canceled':'CANCELED','stopped':'STOPPED','resumed':'IN_PROGRESS',
