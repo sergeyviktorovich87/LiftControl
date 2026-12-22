@@ -89,14 +89,15 @@ def enqueue_native(ticket, kind):
 
 
 def valid_recipient(item):
-    from .notification_preferences import allows, category, is_duty_alarm, personal_ticket, ticket_recipients
+    from .notification_preferences import allows, category, is_duty_alarm, is_reassigned_alarm, personal_ticket, ticket_recipients
     session = item.device.session
     return (item.kind!='canceled' and item.ticket.status!='CANCELED' and item.event.actor_id!=session.user_id and item.device.active and session.revoked_at is None and session.expires_at > timezone.now()
             and session.user.is_active and constant_time_compare(session.password_stamp, session.user.get_session_auth_hash())
             and ticket_recipients(item.ticket, item.kind).filter(user_id=session.user_id).exists()
             and allows(session.user_id, item.ticket.organization_id, category(item.ticket.priority, item.kind),
                        personal=lambda: personal_ticket(item.ticket, session.user_id),
-                       duty_alarm=is_duty_alarm(item.ticket, item.kind, session.user_id, event_id=item.event_id)))
+                       duty_alarm=is_duty_alarm(item.ticket, item.kind, session.user_id),
+                       reassigned_alarm=is_reassigned_alarm(item.ticket, item.kind, session.user_id, item.event_id)))
 
 
 def stale(item):
