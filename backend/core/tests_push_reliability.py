@@ -371,17 +371,19 @@ class PushReliabilityTests(TestCase):
         row = PushDelivery.objects.filter(ticket=ticket, subscription=self.sub, kind='reassigned').latest('pk')
         native = NativePushDelivery.objects.get(event=event, device__session=session)
         self.assertTrue(valid_recipient(native))
+        inbox = NotificationInbox.objects.get(user=self.worker,event_type='ticket',event_id=event.pk)
+        old_inbox = NotificationInbox.objects.get(user=self.worker,event_type='ticket',event_id=stale.pk)
         self.client.force_authenticate(self.worker)
-        result = self.client.get('/api/notifications/sounds/', {'after':stale.pk})
+        result = self.client.get('/api/notifications/sounds/', {'after':old_inbox.pk})
         self.assertEqual(result.status_code,200)
-        self.assertEqual([entry['id'] for entry in result.data['events']],[event.pk])
+        self.assertEqual([entry['id'] for entry in result.data['events']],[inbox.pk])
         with patch('pywebpush.webpush') as transport:
             self.assertEqual(deliver_one(row, self.config), 'SENT')
             transport.assert_called_once()
         pref.entrapment = False
         pref.save()
         self.assertFalse(valid_recipient(native))
-        result = self.client.get('/api/notifications/sounds/', {'after':stale.pk})
+        result = self.client.get('/api/notifications/sounds/', {'after':old_inbox.pk})
         self.assertEqual(result.data['events'],[])
         with patch('pywebpush.webpush') as transport:
             self.assertEqual(deliver_one(row, self.config), 'DISABLED')
