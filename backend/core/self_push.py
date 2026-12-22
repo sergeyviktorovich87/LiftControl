@@ -20,7 +20,7 @@ from .access import MemberAccess, membership, org
 from .commissioning_push import INBOX_PUSH_TARGET_KEYS, inbox_push_allowed, inbox_push_payload
 from .notification_inbox import _visible_inbox
 from .models import MobileSession, NotificationPreference, PersonalTaskEvent, TicketEvent
-from .notification_preferences import category, is_duty_alarm, obsolete_alarm, pending_alarm_after_accept, personal_ticket, preferences_allow, quiet_entrapment_acceptance, ticket_recipients
+from .notification_preferences import category, is_duty_alarm, is_reassigned_alarm, obsolete_alarm, pending_alarm_after_accept, personal_ticket, preferences_allow, quiet_entrapment_acceptance, ticket_recipients
 
 TICKET_ACTIONS = ('created', 'escalated', 'accepted', 'completed', 'stopped', 'resumed', 'reassigned', 'long_repair')
 TASK_ACTIONS = ('created', 'assigned', 'accepted', 'completed', 'canceled')
@@ -155,7 +155,8 @@ def feed(request):
         group = category(row.ticket.priority, row.action)
         if not preferences_allow(preference, group, now=now,
                                  personal=lambda: personal_ticket(row.ticket, request.user.pk, now),
-                                 duty_alarm=is_duty_alarm(row.ticket, row.action, request.user.pk, now, event_id=row.pk)):
+                                 duty_alarm=is_duty_alarm(row.ticket, row.action, request.user.pk, now),
+                                 reassigned_alarm=is_reassigned_alarm(row.ticket, row.action, request.user.pk, row.pk)):
             continue
         events.append({
             'target': 'ticket', 'organization_id': organization.pk,
