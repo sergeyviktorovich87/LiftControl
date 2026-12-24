@@ -1,0 +1,115 @@
+name: Verify 0.13.139 exact artifact against 0.13.138 rollback
+on:
+  push:
+    branches:
+      - 'check/rollback-0.13.139'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      CANDIDATE_COMMIT: b1daacd97a2269d0d482e9113be11b4af337d76f
+      PREVIOUS_COMMIT: 5722387d583e561546d0906b3578e10bb3fc4151
+      SOURCE_RUN: '51482436138'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: b1daacd97a2269d0d482e9113be11b4af337d76f
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Confirm exact code and wait for validated candidate artifact
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_COMMIT"
+          test "$(cat deploy/offline/release-version.txt)" = 0.13.139
+          for i in $(seq 1 80); do
+            result=$(gh api "repos/$GH_REPO/actions/runs/$SOURCE_RUN" --jq .head_sha)
+            test "$result" = "$CANDIDATE_COMMIT"
+            count=$(gh api "repos/$GH_REPO/actions/runs/$SOURCE_RUN/artifacts" --jq '[.artifacts[] | select(.name=="LiftControl-v0.13.139-server" and .expired==false)]|length')
+            if [[ "$count" == 1 ]]; then
+              gh api "repos/$GH_REPO/actions/runs/$SOURCE_RUN/artifacts" --jq '.artifacts[] | select(.name=="LiftControl-v0.13.139-server") | {id,name,digest,size_in_bytes}'
+              exit 0
+            fi
+            state=$(gh api "repos/$GH_REPO/actions/runs/$SOURCE_RUN" --jq .status)
+            [[ "$state" != completed ]] || exit 1
+            sleep 15
+          done
+          exit 1
+      - uses: actions/download-artifact@v4
+        with:
+          name: LiftControl-v0.13.139-server
+          run-id: 51482436138
+          github-token: ${{ github.token }}
+          path: /tmp/lc139-artifact
+      - name: Verify actual downloaded artifact and source identity
+        run: |
+          set -euo pipefail
+          test "$(docker info --format '{{.Driver}}')" = overlay2
+          mkdir /tmp/lc139-package
+          cd /tmp/lc139-artifact
+          sha256sum LiftControl-v0.13.139-update.zip LiftControl-v0.13.139-server-image.tar.gz
+          unzip -q LiftControl-v0.13.139-update.zip -d /tmp/lc139-package
+          cd /tmp/lc139-package/LiftControl-v0.13.139-update
+          test "$(cat SOURCE_COMMIT.txt)" = "$CANDIDATE_COMMIT"
+          test "$(cat VERSION.txt)" = 0.13.139
+          sha256sum --strict --check PATCH.sha256
+          expected=$(jq -er .sha256 SERVER_IMAGE.json)
+          image=/tmp/lc139-artifact/LiftControl-v0.13.139-server-image.tar.gz
+          test "$(stat -c %s "$image")" = "$(jq -er .bytes SERVER_IMAGE.json)"
+          printf '%s  %s\n' "$expected" "$image" | sha256sum -c
+          cp "$image" .
+          python3 load-release-image.py "$PWD" 0.13.139 "$CANDIDATE_COMMIT" liftcontrol-api:reviewed139
+          cd "$GITHUB_WORKSPACE"
+          python3 - <<'PY'
+          import hashlib, json, pathlib, subprocess
+          base=pathlib.Path('.')
+          package=pathlib.Path('/tmp/lc139-package/LiftControl-v0.13.139-update')
+          paths=[p for p in subprocess.check_output(['git','ls-files','-z','backend/core','backend/liftcontrol','backend/requirements.txt']).decode().split('\0') if p]
+          expected={}
+          for name in paths:
+              rel=pathlib.Path(name).relative_to('backend')
+              if '__pycache__' in rel.parts or rel.suffix in ('.pyc','.sqlite3'): continue
+              source=pathlib.Path(name).read_bytes()
+              assert (package/'payload'/rel).read_bytes()==source, name
+              expected[rel.as_posix()]=hashlib.sha256(source).hexdigest()
+          probe='import hashlib,json,pathlib,sys; print(json.dumps({n:hashlib.sha256((pathlib.Path("/app")/n).read_bytes()).hexdigest() for n in json.loads(sys.argv[1])}))'
+          actual=json.loads(subprocess.check_output(['docker','run','--rm','--network','none','--read-only','--entrypoint','python','liftcontrol-api:reviewed139','-c',probe,json.dumps(list(expected))]).decode())
+          assert actual==expected, 'Backend files in prebuilt image differ from source'
+          print('EXACT PACKAGE AND IMAGE BACKEND FILES VERIFIED:',len(expected))
+          PY
+      - name: Build exact previous server and legacy fixture baseline
+        run: |
+          set -euo pipefail
+          mkdir /tmp/lc-legacy /tmp/lc-previous
+          git archive 549bfeba8589a731e968b751884e4c48c9fb8e1e backend | tar -x -C /tmp/lc-legacy
+          git archive "$PREVIOUS_COMMIT" backend | tar -x -C /tmp/lc-previous
+          docker build -t liftcontrol-api:baseline0138 /tmp/lc-legacy/backend
+          docker build --build-arg BUILD_COMMIT="$PREVIOUS_COMMIT" -t liftcontrol-api:rollback139-old138 /tmp/lc-previous/backend
+          old_hash=$(git show "$PREVIOUS_COMMIT:backend/core/archiving.py" | sha256sum | cut -d' ' -f1)
+          actual_hash=$(docker run --rm --network none --read-only --entrypoint sha256sum liftcontrol-api:rollback139-old138 /app/core/archiving.py | cut -d' ' -f1)
+          test "$actual_hash" = "$old_hash"
+      - name: Prepare disposable rollback test harness only
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import ast
+          p=Path('deploy/offline/verify-installer.py')
+          s=p.read_text()
+          replacements=[["        if options.seasonal_rollback_image:\n","        if options.seasonal_rollback_image:\n            warehouse_seed = \"from uuid import uuid4\\nfrom django.contrib.auth import get_user_model\\nfrom rest_framework.test import APIClient\\nfrom core.models import Membership, Organization, Technician, WarehouseHolding, WarehouseItem, WarehouseMovement\\ncompany = Organization.objects.get(pk=1)\\nmech = get_user_model().objects.create_user('rollback139-mechanic')\\ntech = Technician.objects.create(organization=company, full_name='Rollback warehouse mechanic')\\nMembership.objects.create(organization=company, user=mech, role=Membership.Role.MECHANIC, technician=tech)\\nitem = WarehouseItem.objects.create(organization=company, name='Rollback part', article='LC139-RB', on_hand=7)\\nclient = APIClient(HTTP_HOST='localhost')\\nclient.force_authenticate(mech)\\nresponse = client.post(f'/api/warehouse/items/{item.code}/operations/', {'kind':'take','quantity':3,'token':str(uuid4())}, format='json', HTTP_X_ORGANIZATION_ID='1')\\nassert response.status_code==200, response.content\\nprint('WAREHOUSE FIXTURE SEEDED THROUGH API')\\n\"\n            warehouse_check = \"from django.contrib.auth import get_user_model\\nfrom rest_framework.test import APIClient\\nfrom core.models import Membership, Technician, WarehouseHolding, WarehouseItem, WarehouseMovement, Ticket, TicketPhoto, MediaAsset\\nitem = WarehouseItem.objects.get(organization_id=1, article='LC139-RB')\\nmech = get_user_model().objects.get(username='rollback139-mechanic')\\nmember = Membership.objects.get(organization_id=1,user=mech)\\nassert member.active and member.technician.active\\nassert item.on_hand==4 and item.reserved==0\\nassert WarehouseHolding.objects.get(item=item,technician=member.technician).quantity==3\\nassert WarehouseMovement.objects.filter(item=item).count()==1\\nclient = APIClient(HTTP_HOST='localhost')\\nclient.force_authenticate(mech)\\nresponse = client.get(f'/api/warehouse/items/{item.code}/', HTTP_X_ORGANIZATION_ID='1')\\nassert response.status_code==200 and response.json()['mine']==3, response.content\\nticket=Ticket.objects.get()\\nassert ticket.priority=='ENTRAPMENT' and ticket.status=='NEW' and ticket.description=='Keep report'\\nassert TicketPhoto.objects.get().asset_id==MediaAsset.objects.get().pk\\nprint('WAREHOUSE AND LIVE ENTRAPMENT DATA VERIFIED')\\n\"\n            warehouse_guard = \"from django.contrib.auth import get_user_model\\nfrom rest_framework.test import APIClient\\nfrom core.models import Membership, WarehouseHolding, WarehouseItem, WarehouseMovement, AuditEvent\\nowner=get_user_model().objects.filter(is_superuser=True).first()\\nassert owner is not None\\nmember=Membership.objects.get(organization_id=1,user__username='rollback139-mechanic')\\nitem=WarehouseItem.objects.get(organization_id=1,article='LC139-RB')\\nclient=APIClient(HTTP_HOST='localhost')\\nclient.force_authenticate(owner)\\nresponse=client.post(f'/api/technicians/{member.technician_id}/archive/', {'reason':'Rollback check'},format='json',HTTP_X_ORGANIZATION_ID='1')\\nassert response.status_code==400 and 'числятся запчасти' in str(response.json()),response.content\\nmember.refresh_from_db();item.refresh_from_db()\\nassert member.active and member.technician.active and item.on_hand==4\\nassert WarehouseHolding.objects.get(item=item,technician=member.technician).quantity==3\\nassert WarehouseMovement.objects.filter(item=item).count()==1\\nassert not AuditEvent.objects.filter(organization_id=1,action='technician.archived',object_id=str(member.technician_id)).exists()\\nprint('ARCHIVE GUARD VERIFIED THROUGH API')\\n\"\n            run(*current,'exec','-T','api','python','manage.py','shell','-c',warehouse_seed,cwd=root)\n            run(*current,'exec','-T','api','python','manage.py','shell','-c',warehouse_check,cwd=root)\n            run(*current,'exec','-T','api','python','manage.py','shell','-c',warehouse_guard,cwd=root)\n"],["health_version('0.13.131')","health_version('0.13.138')"],["assert profile.status_code == 200 and 'appearance_defaults_api' not in profile.json()\nassert client.get('/api/appearance-defaults/').status_code == 404","assert profile.status_code == 200 and 'appearance_defaults_api' in profile.json()\nassert client.get('/api/appearance-defaults/').status_code == 200"],["            run(*old,'exec','-T','api','python','manage.py','shell','-c',old_probe,cwd=root)\n","            run(*old,'exec','-T','api','python','manage.py','shell','-c',old_probe,cwd=root)\n            run(*old,'exec','-T','api','python','manage.py','shell','-c',warehouse_check,cwd=root)\n"],["            print('POSTGRES SAME-DATABASE 0.13.131 ROLLBACK AND RE-UPGRADE VERIFIED')","            run(*current,'exec','-T','api','python','manage.py','shell','-c',warehouse_check,cwd=root)\n            run(*current,'exec','-T','api','python','manage.py','shell','-c',warehouse_guard,cwd=root)\n            print('POSTGRES SAME-DATABASE 0.13.138 ROLLBACK AND 0.13.139 RE-UPGRADE VERIFIED')"],["        print('REAL INSTALLER, REPEATED MIGRATION AND DATABASE+MEDIA RESTORE VERIFIED')","        if options.seasonal_rollback_image:\n            run(*current,'run','--rm','--no-deps','-T','-e','DB_NAME=lc_media_restore','--entrypoint','python','api','manage.py','shell','-c',warehouse_check,cwd=root)\n        print('REAL INSTALLER, REPEATED MIGRATION AND DATABASE+MEDIA RESTORE VERIFIED')"]]
+          for old,new in replacements:
+              assert s.count(old)==1, repr(old)
+              s=s.replace(old,new)
+          ast.parse(s)
+          p.write_text(s)
+          print('Test-only exact rollback harness prepared; candidate source unchanged in repository')
+          PY
+      - name: Real installer, prior code rollback, re-upgrade and backup restore
+        run: |
+          set -euo pipefail
+          sudo --preserve-env=GITHUB_ACTIONS,DOCKER_HOST env "PATH=$PATH" python3 deploy/offline/verify-installer.py --baseline-image liftcontrol-api:baseline0138 --package /tmp/lc139-package/LiftControl-v0.13.139-update --seasonal-rollback-image liftcontrol-api:rollback139-old138
