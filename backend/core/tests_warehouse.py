@@ -75,6 +75,42 @@ class WarehouseTests(Fixtures, TestCase):
         archived = self.request(self.first, 'post', chat, {'warehouse_item': code})
         self.assertEqual(archived.status_code, 400)
 
+
+    def test_staff_archive_requires_cleared_holdings(self):
+        self.move(self.first, 'take', quantity=3)
+        archive = f'/api/technicians/{self.tech.pk}/archive/'
+        payload = {'reason': 'Сотрудник увольняется'}
+        response = self.request(self.owner, 'post', archive, payload)
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertIn('числятся запчасти', str(response.json()))
+        self.tech.refresh_from_db()
+        self.item.refresh_from_db()
+        self.assertTrue(self.tech.active)
+        self.assertTrue(Membership.objects.get(technician=self.tech).active)
+        self.assertEqual(WarehouseHolding.objects.get(item=self.item, technician=self.tech).quantity, 3)
+        self.assertEqual(self.item.on_hand, 4)
+        self.assertEqual(WarehouseMovement.objects.filter(item=self.item).count(), 1)
+        self.assertFalse(AuditEvent.objects.filter(organization=self.org, action='technician.archived', object_id=str(self.tech.pk)).exists())
+        self.move(self.first, 'return', quantity=3)
+        response = self.request(self.owner, 'post', archive, payload)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.tech.refresh_from_db()
+        self.assertFalse(self.tech.active)
+        self.assertFalse(Membership.objects.get(technician=self.tech).active)
+        self.assertTrue(AuditEvent.objects.filter(organization=self.org, action='technician.archived', object_id=str(self.tech.pk)).exists())
+
+    def test_urgent_account_deactivation_is_independent_of_holdings(self):
+        self.move(self.first, 'take', quantity=3)
+        member = Membership.objects.get(technician=self.tech)
+        response = self.request(self.owner, 'patch', f'/api/organizations/members/{member.pk}/', {'active': False})
+        self.assertEqual(response.status_code, 200, response.content)
+        member.refresh_from_db()
+        self.tech.refresh_from_db()
+        self.assertFalse(member.active)
+        self.assertTrue(self.tech.active)
+        self.assertEqual(WarehouseHolding.objects.get(item=self.item, technician=self.tech).quantity, 3)
+        self.move(self.first, 'return', expected=403, quantity=3)
+
     def test_self_issue_and_return_with_idempotency(self):
         token = str(uuid4())
         original = self.move(self.first,'take',quantity=3,token=token)
@@ -328,6 +364,38 @@ class WarehouseTests(Fixtures, TestCase):
 
 
 class WarehouseConcurrencyTests(Fixtures, TransactionTestCase):
+
+    @skipUnlessDBFeature('has_select_for_update')
+    def test_staff_archive_and_take_serialize(self):
+        start = Barrier(2)
+        archive = f'/api/technicians/{self.tech.pk}/archive/'
+        def send(user, url, data):
+            try:
+                start.wait(timeout=10)
+                return self.request(user, 'post', url, data).status_code
+            finally:
+                connections.close_all()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            archive_result = pool.submit(send, self.owner, archive, {'reason':'Сотрудник увольняется'})
+            take_result = pool.submit(send, self.first, self.url+'operations/', {'token':str(uuid4()),'kind':'take','quantity':3})
+            archive_status, take_status = archive_result.result(), take_result.result()
+        self.assertIn((archive_status,take_status), [(200,403),(400,200)])
+        self.tech.refresh_from_db()
+        self.item.refresh_from_db()
+        member = Membership.objects.get(technician=self.tech)
+        if archive_status == 200:
+            self.assertFalse(self.tech.active)
+            self.assertFalse(member.active)
+            self.assertEqual(self.item.on_hand,7)
+            self.assertFalse(WarehouseHolding.objects.filter(technician=self.tech,quantity__gt=0).exists())
+            self.assertFalse(WarehouseMovement.objects.filter(item=self.item).exists())
+        else:
+            self.assertTrue(self.tech.active)
+            self.assertTrue(member.active)
+            self.assertEqual(self.item.on_hand,4)
+            self.assertEqual(WarehouseHolding.objects.get(item=self.item,technician=self.tech).quantity,3)
+            self.assertEqual(WarehouseMovement.objects.filter(item=self.item).count(),1)
+
     @skipUnlessDBFeature('has_select_for_update')
     def test_last_part_cannot_be_taken_twice(self):
         self.item.on_hand = 1

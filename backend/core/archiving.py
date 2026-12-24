@@ -5,7 +5,7 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from .access import org, role, audit
-from .models import Organization, Membership, Technician, Elevator, Ticket, DutyShift
+from .models import Organization, Membership, Technician, Elevator, Ticket, DutyShift, WarehouseHolding
 
 
 def reason(data):
@@ -62,6 +62,8 @@ def archive_technician(user, pk, data):
         raise ValidationError('Сначала оформите подмену действующего дежурного.')
     if Ticket.objects.filter(assigned_to=tech).exclude(status__in=['DONE', 'CANCELED']).exists():
         raise ValidationError('У сотрудника остались незавершённые заявки.')
+    if WarehouseHolding.objects.filter(technician=tech, quantity__gt=0).exists():
+        raise ValidationError('За сотрудником ещё числятся запчасти. Сначала оформите возврат или передачу остатков.')
     lifts = Elevator.objects.filter(organization=organization, assigned_technician=tech, active=True)
     shifts = DutyShift.objects.filter(organization=organization, technician=tech, start__gt=now)
     replacement = _replacement(data['replacement'], tech, organization) if data.get('replacement') else None
