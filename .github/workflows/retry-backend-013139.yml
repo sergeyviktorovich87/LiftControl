@@ -1,0 +1,61 @@
+name: Scoped CI recovery 0.13.139
+on:
+  push:
+    branches: ['check/retry-backend-013139']
+    paths: ['.github/workflows/retry-backend-013139.yml']
+permissions:
+  contents: read
+  actions: write
+jobs:
+  cancel-exact-stalled-run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    if: github.repository == 'sergeyviktorovich87/LiftControl' && github.ref == 'refs/heads/check/retry-backend-013139'
+    steps:
+      - name: Verify and cancel only stalled backend attempt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import datetime as dt, json, os, urllib.request
+          repo = 'sergeyviktorovich87/LiftControl'
+          sha = 'b1daacd97a2269d0d482e9113be11b4af337d76f'
+          run_id, job_id = 51484630669, 159105340786
+          base = 'https://api.github.com/repos/' + repo
+          headers = {'Authorization': 'Bearer ' + os.environ['GH_TOKEN'],
+                     'Accept': 'application/vnd.github+json',
+                     'X-GitHub-Api-Version': '2022-11-28'}
+          def get(path):
+              req = urllib.request.Request(base + path, headers=headers)
+              with urllib.request.urlopen(req, timeout=15) as response:
+                  return json.load(response)
+          run = get(f'/actions/runs/{run_id}')
+          assert run['repository']['full_name'] == repo
+          assert (run['id'], run['head_branch'], run['head_sha'], run['name'], run['run_attempt'], run['event']) == (run_id, 'main', sha, 'Django backend tests', 1, 'push')
+          if run['status'] != 'in_progress':
+              print('Run no longer in_progress; no write.')
+              raise SystemExit(0)
+          job = get(f'/actions/jobs/{job_id}')
+          assert (job['id'], job['run_id'], job['head_sha']) == (job_id, run_id, sha)
+          if job['status'] != 'in_progress':
+              print('Job no longer in_progress; no write.')
+              raise SystemExit(0)
+          active = [s for s in job['steps'] if s['status'] == 'in_progress']
+          if len(active) != 1 or active[0]['name'] != 'Install video validation tools' or active[0]['number'] != 5:
+              print('Stalled step no longer active; no write.')
+              raise SystemExit(0)
+          started = dt.datetime.fromisoformat(active[0]['started_at'].replace('Z', '+00:00'))
+          elapsed = dt.datetime.now(dt.timezone.utc) - started
+          assert elapsed.total_seconds() >= 45 * 60
+          # Refetch to narrow race; no force-cancel, no retries.
+          assert get(f'/actions/runs/{run_id}')['status'] == 'in_progress'
+          latest = get(f'/actions/jobs/{job_id}')
+          assert latest['status'] == 'in_progress'
+          assert [s['name'] for s in latest['steps'] if s['status'] == 'in_progress'] == ['Install video validation tools']
+          req = urllib.request.Request(base + f'/actions/runs/{run_id}/cancel',
+                                       headers=headers, data=b'{}', method='POST')
+          with urllib.request.urlopen(req, timeout=15) as response:
+              assert response.status == 202
+          print('Accepted exact cancellation:', run_id, job_id, sha)
+          PY
