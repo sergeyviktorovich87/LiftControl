@@ -106,8 +106,8 @@ def allows(user_id, organization_id, group, *, personal=True, now=None, duty_ala
 
 
 def is_reassigned_alarm(ticket, kind, user_id, event_id):
-    """Match only the current pending dispatch owed by the direct assignee."""
-    if (kind != 'reassigned' or ticket.priority != 'ENTRAPMENT' or not event_id
+    """Match a pending alarm owed by the direct assignee, including duty gaps."""
+    if (kind not in NEW_TICKET_EVENTS or ticket.priority != 'ENTRAPMENT' or not event_id
             or not ticket.responsible_id or not ticket.assigned_to_id
             or ticket.status in ('DONE', 'CANCELED')):
         return False
@@ -117,7 +117,14 @@ def is_reassigned_alarm(ticket, kind, user_id, event_id):
         return False
     from .ticket_delivery import DISPATCH
     latest = ticket.events.filter(action__in=(*DISPATCH, 'entrapment_acknowledged')).order_by('-pk')
-    return latest.values_list('pk', 'action').first() == (event_id, 'reassigned')
+    if latest.values_list('pk', 'action').first() != (event_id, kind):
+        return False
+    if kind == 'reassigned':
+        return True
+    # The assigned mechanic is the fallback confirmer only while there is no
+    # eligible current duty mechanic (same rule as can_acknowledge_entrapment).
+    from .ticket_delivery import active_confirmation_duty
+    return not active_confirmation_duty(ticket, ticket_recipients(ticket, kind).filter(role='MECHANIC')).exists()
 
 
 def is_duty_alarm(ticket, kind, user_id, now=None):

@@ -435,6 +435,8 @@ class PushReliabilityTests(TestCase):
 
     def test_escalation_without_duty_can_be_acknowledged_by_receipt_recipient(self):
         ticket = self.ticket()
+        NotificationPreference.objects.create(user=self.worker, organization=self.company,
+            muted_weekdays=list(range(7)), only_mine=True)
         self.assertEqual(ticket.responsible_id, self.tech.pk)
         changed = self.client.post(f'/api/tickets/{ticket.pk}/change-type/', {
             'priority':'ENTRAPMENT','reason':'Поступило сообщение о людях в кабине',
@@ -693,3 +695,70 @@ class PushReliabilityTests(TestCase):
         self.assertFalse(unassigned.data['assigned_to'])
         self.assertEqual(assigned.post(f"/api/tickets/{unassigned.data['id']}/acknowledge-entrapment/",
                                        {}, format='json').status_code, 403)
+
+    def test_created_alarm_reaches_only_fallback_assignee_during_duty_gap(self):
+        from .models import DutyShift, MobileSession, NativePushDevice, NativePushDelivery
+        from .native_push import valid_recipient
+        from .notification_preferences import is_reassigned_alarm
+        from .ticket_flow import add_event, can_acknowledge_entrapment
+        observer_tech = Technician.objects.create(full_name='Наблюдатель')
+        observer = self.user('created-quiet-observer', 'MECHANIC', observer_tech)
+        self.worker._organization_id = observer._organization_id = self.company.pk
+        now = timezone.now()
+        session = MobileSession.objects.create(user=self.worker, token_hash='e'*64,
+            password_stamp=self.worker.get_session_auth_hash(), device_name='Android',
+            expires_at=now+timedelta(days=1))
+        NativePushDevice.objects.create(session=session,token='created-gap-test-token-123456789')
+        pref = NotificationPreference.objects.create(user=self.worker, organization=self.company,
+            muted_weekdays=list(range(7)), only_mine=True)
+        NotificationPreference.objects.create(user=observer, organization=self.company,
+            muted_weekdays=list(range(7)), only_mine=True)
+        previous = NotificationInbox.objects.filter(user=self.worker).order_by('-pk').values_list('pk',flat=True).first() or 0
+        created = self.client.post('/api/tickets/', {
+            'elevator': self.lift.pk, 'title': 'Люди в кабине', 'priority': 'ENTRAPMENT',
+            'assigned_to': self.tech.pk,
+        }, format='json')
+        self.assertEqual(created.status_code, 201, created.data)
+        ticket = Ticket.objects.get(pk=created.data['id'])
+        event = ticket.events.get(action='created')
+        row = PushDelivery.objects.get(ticket=ticket, subscription=self.sub, kind='created')
+        native = NativePushDelivery.objects.get(event=event, device__session=session)
+        self.assertTrue(can_acknowledge_entrapment(self.worker, ticket))
+        self.assertFalse(can_acknowledge_entrapment(observer, ticket))
+        self.assertFalse(is_reassigned_alarm(ticket, 'created', observer.pk, event.pk))
+        with patch('pywebpush.webpush') as transport:
+            self.assertEqual(deliver_one(row, self.config), 'SENT')
+            payload = json.loads(transport.call_args.kwargs['data'])
+            self.assertEqual(payload['priority'], 'ENTRAPMENT')
+            self.assertEqual(payload['recipient_id'], self.worker.pk)
+            self.assertEqual(payload['event_id'], event.pk)
+        self.assertTrue(valid_recipient(native))
+        self.client.force_authenticate(self.worker)
+        inbox = NotificationInbox.objects.get(user=self.worker,event_type='ticket',event_id=event.pk)
+        sounds = self.client.get('/api/notifications/sounds/', {'after':previous})
+        self.assertEqual(sounds.status_code,200)
+        self.assertIn(inbox.pk,[entry['id'] for entry in sounds.data['events']])
+        # Duty becomes available: the fallback override must cease.
+        shift = DutyShift.objects.create(organization=self.company, technician=observer_tech,
+            start=now-timedelta(minutes=1), end=now+timedelta(hours=1))
+        self.assertFalse(is_reassigned_alarm(ticket,'created',self.worker.pk,event.pk))
+        self.assertFalse(valid_recipient(native))
+        with patch('pywebpush.webpush') as transport:
+            self.assertEqual(deliver_one(row,self.config),'DISABLED')
+            transport.assert_not_called()
+        shift.delete()
+        # Explicit category opt-out remains authoritative on every channel.
+        pref.entrapment = False
+        pref.save(update_fields=['entrapment'])
+        self.assertFalse(valid_recipient(native))
+        self.assertNotIn(inbox.pk,[entry['id'] for entry in self.client.get('/api/notifications/sounds/',{'after':previous}).data['events']])
+        with patch('pywebpush.webpush') as transport:
+            self.assertEqual(deliver_one(row,self.config),'DISABLED')
+            transport.assert_not_called()
+        pref.entrapment = True
+        pref.save(update_fields=['entrapment'])
+        self.assertEqual(self.client.post(f'/api/tickets/{ticket.pk}/acknowledge-entrapment/',{},format='json').status_code,200)
+        self.assertFalse(is_reassigned_alarm(ticket,'created',self.worker.pk,event.pk))
+        with patch('pywebpush.webpush') as transport:
+            self.assertEqual(deliver_one(row,self.config),'SUPERSEDED')
+            transport.assert_not_called()
