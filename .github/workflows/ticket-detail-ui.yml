@@ -32,6 +32,7 @@ jobs:
           node web/tool/check-ticket-detail.cjs
           AUDIT_CHROME="$TICKET_CHROME" node web/tool/check-audit.cjs
           PUSH_CHROME="$TICKET_CHROME" node web/tool/check-ticket-corrections.cjs --correction-only
+          PUSH_CHROME="$TICKET_CHROME" node web/tool/check-stale-entrapment.cjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:

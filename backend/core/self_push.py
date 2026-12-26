@@ -20,7 +20,7 @@ from .access import MemberAccess, membership, org
 from .commissioning_push import INBOX_PUSH_TARGET_KEYS, inbox_push_allowed, inbox_push_payload
 from .notification_inbox import _visible_inbox
 from .models import MobileSession, NotificationPreference, PersonalTaskEvent, TicketEvent
-from .notification_preferences import category, is_duty_alarm, is_reassigned_alarm, obsolete_alarm, pending_alarm_after_accept, personal_ticket, preferences_allow, quiet_entrapment_acceptance, ticket_recipients
+from .notification_preferences import auto_accepted_creation, category, is_duty_alarm, is_reassigned_alarm, obsolete_alarm, pending_alarm_after_accept, personal_ticket, preferences_allow, quiet_entrapment_acceptance, ticket_recipients
 
 TICKET_ACTIONS = ('created', 'escalated', 'accepted', 'completed', 'stopped', 'resumed', 'reassigned', 'long_repair')
 TASK_ACTIONS = ('created', 'assigned', 'accepted', 'completed', 'canceled')
@@ -55,7 +55,8 @@ def _current_ticket(event, now):
         return False
     pending_alarm = pending_alarm_after_accept(event)
     if (not pending_alarm and event.action != 'escalated' and event.action in EXPECTED_TICKET_STATUS
-            and ticket.status != EXPECTED_TICKET_STATUS[event.action]):
+            and ticket.status != EXPECTED_TICKET_STATUS[event.action]
+            and not auto_accepted_creation(event)):
         return False
     later_actions = [action for action in TICKET_ACTIONS if action != 'accepted' or not pending_alarm]
     if ticket.events.filter(pk__gt=event.pk, action__in=later_actions).exists():

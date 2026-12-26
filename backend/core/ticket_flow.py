@@ -4,13 +4,40 @@ import re
 
 from django.db import transaction
 from django.utils import timezone
-from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
+from django.utils.dateparse import parse_datetime
 from .push_actions import check_push_context
 from .access import org, role, technician_id, audit
 from .models import AuditEvent, DutyShift, Membership, Ticket, TicketComment, TicketEvent, PushSubscription, PushDelivery
 
 
 PRIVILEGED = frozenset(('ADMIN', 'DIRECTOR', 'DISPATCHER'))
+
+class StaleTicketConfirmation(APIException):
+    status_code = 409
+    default_detail = 'Заявка изменилась или приложение устарело. Обновите приложение, откройте актуальную карточку и подтвердите действие заново.'
+
+
+def check_confirmation_version(ticket, expected_updated_at):
+    # Compare under the row lock. Old clients cannot silently resolve a live
+    # entrapment (including when they omit the field); ordinary tickets remain
+    # compatible with old clients.
+    if expected_updated_at is None and ticket.priority != Ticket.Priority.ENTRAPMENT:
+        return
+    try:
+        expected = parse_datetime(expected_updated_at) if isinstance(expected_updated_at, str) else None
+    except (ValueError, TypeError):
+        expected = None
+    if expected is None or expected != ticket.updated_at:
+        raise StaleTicketConfirmation()
+
+
+
+
+def check_result_evidence_version(ticket, expected_updated_at):
+    if expected_updated_at is None and ticket.priority == Ticket.Priority.ENTRAPMENT:
+        raise StaleTicketConfirmation('Результат застревания прикрепляйте из актуальной карточки заявки после обновления приложения.')
+    check_confirmation_version(ticket, expected_updated_at)
 
 
 def is_on_duty(user, at=None):
@@ -190,15 +217,33 @@ def create_ticket(user, validated, *, offline_at=None):
     if (duty_shift is None and selected and routing and assignee and assignee.pk == routing.technician_id
             and (route != 'lift' or priority == Ticket.Priority.ENTRAPMENT)):
         duty_shift = routing
+    # The administrator's assignment and a mechanic's deliberate self-registration
+    # can start ordinary work without another tap. Emergency entrapment retains
+    # its existing explicit acceptance and acknowledgement workflow.
+    from .notification_preferences import AUTO_DUTY_ACCEPT_REASON
+    auto_accept = bool(
+        priority != Ticket.Priority.ENTRAPMENT and assignee and (
+            duty_shift is not None and route != 'lift'
+            or role(user) == 'MECHANIC' and assignee.pk == technician_id(user)
+            and is_on_duty(user, routing_at)
+        )
+    )
     ticket = Ticket.objects.create(
-        organization=org(user), created_by=user, status=Ticket.Status.NEW,
+        organization=org(user), created_by=user,
+        status=Ticket.Status.IN_PROGRESS if auto_accept else Ticket.Status.NEW,
+        accepted_at=timezone.now() if auto_accept else None,
         assigned_to=assignee, duty_shift=duty_shift, repair='', **validated,
     )
     if extras:
         ticket.extra_elevators.set([lifts[row.pk] for row in extras])
-    add_event(ticket, user, 'created', after=Ticket.Status.NEW,
-              reason='Дежурный недоступен. Срочно назначьте исполнителя.'
-              if (ticket.priority == Ticket.Priority.ENTRAPMENT or route != 'lift') and assignee is None else '')
+    add_event(ticket, user, 'created', after=ticket.status,
+              reason=AUTO_DUTY_ACCEPT_REASON if auto_accept else (
+                  'Дежурный недоступен. Срочно назначьте исполнителя.'
+                  if (ticket.priority == Ticket.Priority.ENTRAPMENT or route != 'lift') and assignee is None else ''))
+    if auto_accept:
+        AuditEvent.objects.create(organization=company, action='ticket.auto_accepted',
+                                  object_id=str(ticket.pk), details={'technician': assignee.pk,
+                                      'route': route, 'duty_shift': duty_shift.pk if duty_shift else None})
     return ticket
 
 
@@ -253,18 +298,20 @@ def can_acknowledge_entrapment(user, ticket):
 
 
 @transaction.atomic
-def acknowledge_entrapment(user, ticket_id, *, push_context=None):
+def acknowledge_entrapment(user, ticket_id, *, push_context=None, expected_updated_at=None):
     ticket = Ticket.objects.select_for_update().get(pk=ticket_id, organization=org(user))
     check_push_context(user, ticket, push_context)
     if not can_acknowledge_entrapment(user, ticket):
         raise PermissionDenied('Активное застревание подтверждает назначенный механик или дежурный, если вызов не переназначен.')
+    if push_context is None or expected_updated_at is not None:
+        check_confirmation_version(ticket, expected_updated_at)
     if not entrapment_acknowledged(ticket):
         add_event(ticket, user, 'entrapment_acknowledged', before=ticket.status, after=ticket.status)
     return ticket
 
 
 @transaction.atomic
-def complete_ticket(user, ticket_id, work_description, people_released=False):
+def complete_ticket(user, ticket_id, work_description, people_released=False, *, expected_updated_at=None):
     ticket = Ticket.objects.select_for_update().get(pk=ticket_id, organization=org(user))
     # Serialize physical lift state across concurrent tickets for the same lift.
     from .models import Elevator
@@ -280,6 +327,7 @@ def complete_ticket(user, ticket_id, work_description, people_released=False):
     text = work_description.strip() if isinstance(work_description, str) else ''
     if not 3 <= len(text) <= 4000:
         raise ValidationError({'work_description': 'Укажите выполненные работы (3–4000 символов).'})
+    check_confirmation_version(ticket, expected_updated_at)
     previous = ticket.status
     ticket.repair = text
     ticket.completed_at = timezone.now()
@@ -355,7 +403,7 @@ def defer_repair(user, ticket_id, reason, expected_date=None):
 
 
 @transaction.atomic
-def cancel_ticket(user, ticket_id, reason, outcome=None):
+def cancel_ticket(user, ticket_id, reason, outcome=None, *, expected_updated_at=None):
     ticket = Ticket.objects.select_for_update().get(pk=ticket_id, organization=org(user))
     if ticket.status == Ticket.Status.CANCELED:
         raise ValidationError('Заявка уже отменена.')
@@ -374,6 +422,7 @@ def cancel_ticket(user, ticket_id, reason, outcome=None):
         if outcome != 'false_alarm':
             raise ValidationError({'outcome': 'Отменить застревание можно после подтверждения ложного вызова. Если люди освобождены, завершите заявку или переведите её в ремонт.'})
         text = ('Подтверждён ложный вызов: ' + text)[:1000]
+    check_confirmation_version(ticket, expected_updated_at)
     previous = ticket.status
     ticket.status = Ticket.Status.CANCELED
     ticket.canceled_by = user
@@ -515,7 +564,7 @@ def record_ticket_type_change(ticket, user, previous_priority, reason):
 
 
 @transaction.atomic
-def change_ticket_type(user, ticket_id, priority, reason, people_released=False):
+def change_ticket_type(user, ticket_id, priority, reason, people_released=False, *, expected_updated_at=None):
     company = org(user)
     if priority == Ticket.Priority.ENTRAPMENT:
         from .duty_flow import lock_duty_boundary
@@ -534,6 +583,7 @@ def change_ticket_type(user, ticket_id, priority, reason, people_released=False)
     if before==priority:
         raise ValidationError({'priority':'Этот тип уже установлен.'})
     require_entrapment_release(before, people_released)
+    check_confirmation_version(ticket, expected_updated_at)
     ticket.priority=priority
     ticket.title=current_ticket_title(ticket)
     ticket.save(update_fields=['priority','title','updated_at'])
@@ -542,7 +592,7 @@ def change_ticket_type(user, ticket_id, priority, reason, people_released=False)
 
 
 @transaction.atomic
-def transfer_to_repair(user, ticket_id, description='', people_released=False, assigned_to=None):
+def transfer_to_repair(user, ticket_id, description='', people_released=False, assigned_to=None, *, expected_updated_at=None):
     ticket = Ticket.objects.select_for_update().get(pk=ticket_id, organization=org(user))
     if not isinstance(description, str) or len(description.strip()) > 900:
         raise ValidationError({'description': 'Описание должно быть текстом до 900 символов.'})
@@ -558,7 +608,8 @@ def transfer_to_repair(user, ticket_id, description='', people_released=False, a
             return ticket
         raise ValidationError('В ремонт переводится открытая заявка на застревание.')
     # Keep the existing type-change guard, tenant lock and immutable event history.
-    ticket = change_ticket_type(user, ticket_id, Ticket.Priority.NORMAL, reason, people_released)
+    ticket = change_ticket_type(user, ticket_id, Ticket.Priority.NORMAL, reason, people_released,
+                                expected_updated_at=expected_updated_at)
     assignee = repair_assignee(user, ticket, assigned_to)
     add_event(ticket,user,'repair_requested',before=ticket.status,after=ticket.status,reason=text or 'Требуется дальнейший ремонт после освобождения людей.')
     if text:

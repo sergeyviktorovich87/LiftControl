@@ -89,7 +89,7 @@ def synchronize(request):
         raise ValidationError('Некорректные данные операции.')
     payload = json.dumps(operation, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode()
     if uploaded is not None:
-        if operation.get('type') != 'photo' or set(body) != {'name'} or not isinstance(body['name'], str):
+        if operation.get('type') != 'photo' or set(body) - {'name','expected_updated_at'} or 'name' not in body or not isinstance(body['name'], str):
             raise ValidationError('В этой операции нельзя прикрепить файл.')
         uploaded.name = body['name'][:180]
         payload += b'\0' + hashlib.file_digest(uploaded, 'sha256').digest()
@@ -123,23 +123,24 @@ def synchronize(request):
         get_object_or_404(Ticket, pk=ticket_id, organization=org(request.user))
         if kind == 'accept' and not body:
             ticket = flow.accept_ticket(request.user, ticket_id)
-        elif kind == 'complete' and set(body) in ({'work_description'}, {'work_description', 'people_released'}):
-            ticket = flow.complete_ticket(request.user, ticket_id, body['work_description'], body.get('people_released'))
+        elif kind == 'complete' and 'work_description' in body and not set(body) - {'work_description','people_released','expected_updated_at'}:
+            ticket = flow.complete_ticket(request.user, ticket_id, body['work_description'], body.get('people_released'),
+                                          expected_updated_at=body.get('expected_updated_at'))
         elif kind == 'stop' and set(body) == {'reason'}:
             ticket = flow.stop_ticket(request.user, ticket_id, body['reason'])
         elif kind == 'resume' and not body:
             ticket = flow.resume_ticket(request.user, ticket_id)
         elif kind == 'long-repair' and set(body) in ({'reason'}, {'reason', 'expected_date'}):
             ticket = flow.defer_repair(request.user, ticket_id, body['reason'], body.get('expected_date'))
-        elif kind == 'cancel' and set(body) == {'reason'}:
-            ticket = flow.cancel_ticket(request.user, ticket_id, body['reason'])
+        elif kind == 'cancel' and 'reason' in body and not set(body) - {'reason','expected_updated_at'}:
+            ticket = flow.cancel_ticket(request.user, ticket_id, body['reason'], expected_updated_at=body.get('expected_updated_at'))
         elif kind == 'assign' and set(body) == {'assigned_to', 'reason'}:
             ticket = flow.reassign_ticket(request.user, ticket_id, body['assigned_to'], body['reason'])
         elif kind == 'comment' and set(body) == {'body'}:
             comment = flow.add_comment(request.user, ticket_id, body['body'])
             ticket = comment.ticket
             result = {'id':comment.pk, 'body':comment.body, 'created_at':comment.created_at.isoformat()}
-        elif kind == 'photo' and (uploaded is not None or set(body) in ({'file'}, {'file', 'name'})):
+        elif kind == 'photo' and (uploaded is not None or ('file' in body and not set(body) - {'file','name','expected_updated_at'})):
             if uploaded is None:
                 try:
                     encoded = body['file']
@@ -151,7 +152,7 @@ def synchronize(request):
                 uploaded = SimpleUploadedFile(str(body.get('name', 'repair.jpg'))[:180], image)
             from .ticket_photos import save_photo
             ticket = get_object_or_404(Ticket, pk=ticket_id, organization=org(request.user))
-            photo = save_photo(request.user, ticket, uploaded)
+            photo = save_photo(request.user, ticket, uploaded, expected_updated_at=body.get('expected_updated_at'))
             result = {'id':photo.pk}
         else:
             raise ValidationError('Неподдерживаемая операция или поля.')

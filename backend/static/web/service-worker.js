@@ -78,11 +78,13 @@ async function handlePush(data){
  if(!data)return;
  const company=Number(data.organization_id),id=Number(data.event_id);
  if(!Number.isSafeInteger(company)||company<1||!Number.isSafeInteger(id)||id<1)return;
- const reminder=data.target==='open-ticket-reminder';
+ const dutyReminder=data.target==='duty-shift-reminder';
+ const reminder=data.target==='open-ticket-reminder'||dutyReminder;
  const expiresAt=reminder?data.reminder_until*1000:Infinity;
  if(reminder&&(!Number.isSafeInteger(data.reminder_until)||Date.now()>=expiresAt))return;
  if(data.target==='planning'||data.target==='inbox'||reminder){
   const inbox=Number(data.inbox_id);if(!Number.isSafeInteger(inbox)||inbox<1)return;
+  const commands=[];
   let title='Рабочая панель',body='Новое уведомление. Откройте приложение для просмотра.',url=`/?organization=${company}#notifications`,urgent=data.urgent===true,confirm=false;
   try{const response=await privateFetch(`/api/${data.target==='planning'?'planning/notifications':'push/inbox'}/${inbox}/?organization=${company}`);
    if(response.status===404)return;
@@ -91,10 +93,11 @@ async function handlePush(data){
    if(response.ok){const item=await response.json();if(item.read||item.id!==inbox||!safeURL(item.url)||Number(new URL(item.url,self.location.origin).searchParams.get('organization'))!==company)return;url=item.url;urgent=item.urgent===true;
     const heading=compact(item.title)||title,preview=compact(item.body);
     title=preview?heading+' · '+preview:heading;
-    body=[preview,compact(item.organization_name)].filter(Boolean).join(' · ')||body;confirm=true;}
+    body=[preview,compact(item.organization_name)].filter(Boolean).join(' · ')||body;confirm=true;
+    if(dutyReminder){const ctx=item.duty_context;if(!ctx||ctx.inbox_id!==inbox||!Number.isSafeInteger(ctx.shift_id)||ctx.shift_id<1||!Number.isSafeInteger(ctx.recipient)||ctx.recipient<1||typeof ctx.updated_at!=='string')return;commands.push({...ctx,name:'accept-duty',label:'Принять смену'});}}
   }catch{}
   if(reminder&&!confirm)return;
-  await display(`org-${company}-${data.target}-${inbox}`,id,data,title,body,url,urgent,{confirm,expiresAt});return;
+  await display(`org-${company}-${data.target}-${inbox}`,id,data,title,body,url,urgent,{commands,confirm,expiresAt});return;
  }
  const url=ticketURL(data);if(!url)return;
  const personal=data.target==='task',objectId=Number(personal?data.task_id:data.ticket_id),tag=`org-${company}-${personal?'task':'ticket'}-${objectId}`;
@@ -149,6 +152,18 @@ async function handleClick(notification,action){
  const {url:raw,commands,command:legacyCommand}=notification.data||{};
  const command=commands?.find(item=>item.name===action)||legacyCommand;
  const url=safeURL(raw)?raw:'/#notifications';
+ if(command&&action==='accept-duty'&&command.name===action&&safeURL(raw)){
+  const route=new URL(raw,self.location.origin),company=route.searchParams.get('organization');
+  if(route.hash!=='#duty'||!Number.isSafeInteger(command.shift_id)||command.shift_id<1)return openPush(url);
+  let result='review';
+  try{const response=await privateFetch('/api/me/?organization='+company);
+   if(response.ok){const me=await response.json();if(me.id===command.recipient&&String(me.organization_id)===company&&me.csrf){
+    const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),8000);
+    try{const saved=await fetch('/api/duty/'+command.shift_id+'/acknowledge/',{method:'POST',credentials:'same-origin',cache:'no-store',signal:abort.signal,headers:{'Content-Type':'application/json','X-CSRFToken':me.csrf,'X-Organization-ID':company},body:JSON.stringify({push_context:{recipient:command.recipient,shift_id:command.shift_id,inbox_id:command.inbox_id,updated_at:command.updated_at}})});if(saved.ok)result='duty-accepted';}finally{clearTimeout(timer);}
+   }}
+  }catch{}
+  route.searchParams.set('pushResult',result);return openPush(route.pathname+route.search+route.hash);
+ }
  if(!command||action!==command.name||!safeURL(raw)||!['accept','acknowledge-entrapment'].includes(action))return openPush(url);
  const route=new URL(raw,self.location.origin),personal=route.hash==='#tasks';
  const id=route.searchParams.get(personal?'task':'ticket'),company=route.searchParams.get('organization');

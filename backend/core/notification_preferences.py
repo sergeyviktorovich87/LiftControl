@@ -17,6 +17,19 @@ CATEGORIES = ('ordinary', 'urgent', 'entrapment', 'updates', 'tasks')
 FIELDS = (*CATEGORIES, 'only_mine', 'quiet_enabled', 'quiet_start', 'quiet_end', 'muted_weekdays')
 NEW_TICKET_EVENTS = ('created', 'reassigned', 'escalated')
 
+# Immutable, server-generated marker on the creation event. Unlike a manual
+# acceptance event, it proves no delivery/reading or physical action.
+AUTO_DUTY_ACCEPT_REASON = 'Заявка автоматически принята дежурным.'
+
+
+def auto_accepted_creation(event):
+    ticket = event.ticket
+    return (event.action == 'created' and event.after == 'IN_PROGRESS'
+            and event.reason == AUTO_DUTY_ACCEPT_REASON
+            and ticket.priority != 'ENTRAPMENT' and ticket.status == 'IN_PROGRESS'
+            and ticket.accepted_at is not None and ticket.assigned_to_id is not None)
+
+
 
 def ticket_recipients(ticket, kind):
     members = Membership.objects.filter(

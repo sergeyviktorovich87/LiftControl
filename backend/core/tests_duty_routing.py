@@ -49,10 +49,12 @@ class DutyRoutingTests(fixture.TestCase):
         self.lift.assigned_technician = self.tech
         self.lift.save(update_fields=['assigned_technician'])
         shift = self.shift(assignment_mode='DUTY')
-        new_id, accepted_id, finished_id = [self.create().data['id'] for _ in range(3)]
+        # Entrapment still requires explicit acceptance; ordinary duty work is
+        # automatically accepted on creation, including before handover.
+        new_id = self.create(priority=Ticket.Priority.ENTRAPMENT).data['id']
+        accepted_id, finished_id = [self.create().data['id'] for _ in range(2)]
         self.login(self.colleague)
-        accepted = self.client.post(f'/api/tickets/{accepted_id}/accept/', {}, format='json')
-        self.assertEqual(accepted.status_code, 200, accepted.data)
+        self.assertEqual(Ticket.objects.get(pk=accepted_id).status, Ticket.Status.IN_PROGRESS)
         finished = self.client.post(f'/api/tickets/{finished_id}/complete/',
                                     {'work_description':'Двери отрегулированы'}, format='json')
         self.assertEqual(finished.status_code, 200, finished.data)
@@ -90,7 +92,7 @@ class DutyRoutingTests(fixture.TestCase):
             self.assertEqual(handover_due_tickets(), 1)
             self.assertEqual(handover_due_tickets(), 0)
         blocked = Ticket.objects.get(pk=blocked_id)
-        self.assertEqual((blocked.assigned_to_id, blocked.status), (self.second.pk, 'NEW'))
+        self.assertEqual((blocked.assigned_to_id, blocked.status), (self.second.pk, 'IN_PROGRESS'))
         event = blocked.events.get(action='duty_handover_blocked')
         self.assertEqual(set(NotificationInbox.objects.filter(event_type='ticket', event_id=event.pk)
                              .values_list('user_id', flat=True)), {self.owner.pk})

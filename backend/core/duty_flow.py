@@ -56,13 +56,18 @@ def early_shift(organization, now, current=None, *, lock=False):
 
 
 @transaction.atomic
-def acknowledge(user, shift_id, early=False):
+def acknowledge(user, shift_id, early=False, push_context=None):
     company = org(user)
     lock_duty_boundary(company.pk)
     shift = get_object_or_404(DutyShift.objects.select_for_update(), pk=shift_id, organization=company)
     now = timezone.now()
     if role(user) != 'MECHANIC' or technician_id(user) != shift.technician_id or shift.end <= now:
         raise PermissionDenied('Принять можно только своё незавершённое дежурство.')
+    if push_context is not None:
+        from .duty_shift_reminders import check_acknowledgement
+        check_acknowledgement(user, shift, push_context, now)
+        if early or now < shift.start:
+            raise ValidationError("Принять смену из уведомления можно только после её начала.")
     if shift.acknowledged_at:
         return shift_data(shift)
     scheduled_start = shift.start

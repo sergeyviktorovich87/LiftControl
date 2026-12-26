@@ -101,10 +101,12 @@ def valid_recipient(item):
 
 
 def stale(item):
-    from .notification_preferences import obsolete_alarm, pending_alarm_after_accept, quiet_entrapment_acceptance
+    from .notification_preferences import auto_accepted_creation, obsolete_alarm, pending_alarm_after_accept, quiet_entrapment_acceptance
     if obsolete_alarm(item.event) or quiet_entrapment_acceptance(item.event):
         return True
     current = EVENT_STATUS.get(item.kind) if item.kind!='escalated' else None
+    if auto_accepted_creation(item.event):
+        current = 'IN_PROGRESS'
     pending_alarm = pending_alarm_after_accept(item.event)
     later_actions = [action for action in EVENT_STATUS if action != 'accepted' or not pending_alarm]
     return (item.kind == 'escalated' and item.ticket.priority != 'ENTRAPMENT'

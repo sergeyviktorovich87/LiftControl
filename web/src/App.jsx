@@ -325,7 +325,7 @@ export default function App(){
  useEffect(()=>{
    const url=new URL(location.href),result=url.searchParams.get('pushResult');
    if(!result)return;
-   const labels={accepted:url.searchParams.has('task')?'Задание принято':'Заявка принята',acknowledged:'Получение вызова подтверждено',review:'Не удалось подтвердить действие. Проверьте статус в карточке.'};
+   const labels={'duty-accepted':'Смена принята',accepted:url.searchParams.has('task')?'Задание принято':'Заявка принята',acknowledged:'Получение вызова подтверждено',review:'Не удалось подтвердить действие. Проверьте статус в карточке.'};
    if(Object.hasOwn(labels,result)){setNotice(labels[result]);record('push_action','notification',result);}
    url.searchParams.delete('pushResult');history.replaceState(history.state,'',url);
  },[]);
@@ -464,7 +464,7 @@ export default function App(){
      catch(error){setError(error.message);}
    }else if(type==='vacation'){
      go('vacations');location.hash='vacations/request/'+id;
-   }else if(type==='duty'){
+   }else if(type==='duty'||type==='duty_shift_reminder'){
      go('duty');
    }else if(type==='push_test'){
      go('notifications');

@@ -320,3 +320,13 @@ for(const unavailable of [401,503])test(`personal task falls back without acknow
  await p.push(data);
  assert.equal(p.shown.length,2);
 });
+
+test('automatically accepted duty ticket is shown once without obsolete accept command', async()=>{
+ const p=pushWorker(async()=>Response.json({status:'IN_PROGRESS',priority:'NORMAL',
+   body:'Заявка автоматически принята дежурным.',can_accept:false,accept_context:null,updated_at:'stamp'}));
+ await p.push({...pushData,status:'IN_PROGRESS'});
+ assert.equal(p.shown.length,1);
+ assert.match(p.shown[0].body,/автоматически принята/);
+ assert(!p.shown[0].actions.some(action=>action.action==='accept'));
+ assert.equal(p.receipts.length,1);
+});

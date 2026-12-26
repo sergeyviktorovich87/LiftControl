@@ -150,7 +150,11 @@ def attach(request, asset_id):
     with atomic_media():
         Organization.objects.select_for_update(no_key=True).get(pk=org(request.user).pk)
         row = target(request.user,kind,request.data.get('target_id'))
-        link_asset(request.user,asset,kind,row,request.data.get('category','OTHER'))
+        category = request.data.get('category','OTHER')
+        if kind == 'ticket' and category == 'RESULT':
+            from .ticket_flow import check_result_evidence_version
+            check_result_evidence_version(row, request.data.get('expected_updated_at'))
+        link_asset(request.user,asset,kind,row,category)
     return Response(asset_data(asset,request.user))
 
 
@@ -168,6 +172,8 @@ def upload(request):
     fields = {key:str(request.data.get(key,'')) for key in ('kind','target_id','body','message_key','category','sha256','name','linked_ticket','linked_part')}
     if request.data.get('reply_to'):
         fields['reply_to'] = str(request.data['reply_to'])
+    if 'expected_updated_at' in request.data:
+        fields['expected_updated_at'] = request.data['expected_updated_at']
     fields['kind'] = kind
     if kind == 'chat' and fields['linked_part'] and role(request.user) == 'DISPATCHER':
         raise PermissionDenied('Раздел склада недоступен для этой роли.')
@@ -223,6 +229,9 @@ def upload(request):
                 raise ValidationError('До 5 вложений в сообщении.')
         elif kind != 'library':
             context = target(request.user,kind,fields['target_id'])
+            if kind == 'ticket' and fields['category'] == 'RESULT':
+                from .ticket_flow import check_result_evidence_version
+                check_result_evidence_version(context, fields.get('expected_updated_at'))
         if file and fields['name']:
             file.name = fields['name'][:180]
         asset = ingest(request.user,file,video=kind != 'task') if file else None

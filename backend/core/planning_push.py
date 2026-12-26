@@ -28,7 +28,7 @@ def enqueue(organization,users,event_type,event_id):
 def target(item):
     base=f'/?organization={item.organization_id}'
     if item.target_type=='vacation':return base+f'#vacations/request/{item.target_id}'
-    if item.target_type=='duty':return base+'#duty'
+    if item.target_type in ('duty','duty_shift_reminder'):return base+'#duty'
     if item.target_type in ('ticket','ticket_delivery'):return base+f'&ticket={item.target_id}#tickets'
     if item.target_type=='chat':return base+'#chat'
     if item.target_type=='commissioning_chat':return base+'#commissioning-chat'
@@ -40,6 +40,9 @@ def target(item):
     return base+'#notifications'
 
 def allowed(item,now):
+    if item.event_type=='duty_shift_reminder':
+        from .duty_shift_reminders import allowed as duty_allowed
+        return duty_allowed(item,now)
     if item.event_type=='open_ticket_reminder':
         from .open_ticket_reminders import allowed as reminder_allowed
         return reminder_allowed(item,now)
@@ -82,9 +85,14 @@ def inbox_content(request,pk):
     handover_alarm = item.event_type == 'ticket' and item.kind == 'duty_handover_blocked' and item.is_entrapment
     if is_ordinary_delivery_warning(item) and not ordinary_delivery_warning_current(item):
         raise Http404
-    if (handover_alarm or is_delivery_alarm(item) or item.event_type=='open_ticket_reminder') and not allowed(item, timezone.now()):
+    if (handover_alarm or is_delivery_alarm(item) or item.event_type in ('open_ticket_reminder','duty_shift_reminder')) and not allowed(item, timezone.now()):
         raise Http404
-    return Response({'id':item.pk,'title':item.title,'body':inbox_text(item),'organization_name':item.organization.name,'url':target(item),'read':bool(item.read_at),'urgent':handover_alarm or is_delivery_alarm(item)},headers={'Cache-Control':'private, no-store'})
+    data = {'id':item.pk,'title':item.title,'body':inbox_text(item),'organization_name':item.organization.name,'url':target(item),'read':bool(item.read_at),'urgent':handover_alarm or is_delivery_alarm(item)}
+    if item.event_type=='duty_shift_reminder':
+        from .duty_shift_reminders import push_context
+        data['duty_context'] = push_context(item, timezone.now())
+        if not data['duty_context']: raise Http404
+    return Response(data,headers={'Cache-Control':'private, no-store'})
 
 def delivery_urgent(item):
     return (item.event_type == 'ticket' and item.kind == 'duty_handover_blocked' and item.is_entrapment) or is_delivery_alarm(item)
@@ -96,15 +104,18 @@ def deliver(row,config):
         return 'DISABLED'
     from .webpush_health import receipt_token
     payload={'target':'planning' if item.target_type in ('vacation','duty') else 'inbox','organization_id':item.organization_id,'inbox_id':item.pk,'event_id':item.pk,'urgent':delivery_urgent(item),'receipt_token':receipt_token('inbox',row)}
-    if item.event_type=='open_ticket_reminder':
-        from .open_ticket_reminders import expires_at
+    if item.event_type in ('open_ticket_reminder','duty_shift_reminder'):
+        if item.event_type=='duty_shift_reminder':
+            from .duty_shift_reminders import expires_at
+        else:
+            from .open_ticket_reminders import expires_at
         # Re-read wall time after the authorization and ticket checks.
         sent_at=timezone.now()
         deadline=expires_at(item,sent_at)
         ttl=int((deadline-sent_at).total_seconds()) if deadline else 0
         if ttl<1:
             return 'DISABLED'
-        payload.update(target='open-ticket-reminder', reminder_until=int(deadline.timestamp()))
+        payload.update(target='duty-shift-reminder' if item.event_type=='duty_shift_reminder' else 'open-ticket-reminder', reminder_until=int(deadline.timestamp()))
         return send(sub,payload,config,ttl=ttl,urgent=False,minimum_ttl=1)
     return send(sub,payload,config,ttl=86400-(now-item.created_at).total_seconds(),urgent=item.is_entrapment)
 

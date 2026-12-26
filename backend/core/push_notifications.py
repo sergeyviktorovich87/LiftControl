@@ -102,7 +102,7 @@ def deliver_one(item, config):
     # A former employee must not receive previously queued notifications.
     ticket = item.ticket
     if ticket.status=='CANCELED':return 'SUPERSEDED'
-    from .notification_preferences import allows, category, is_duty_alarm, is_reassigned_alarm, obsolete_alarm, pending_alarm_after_accept, personal_ticket, quiet_entrapment_acceptance, ticket_recipients
+    from .notification_preferences import allows, auto_accepted_creation, category, is_duty_alarm, is_reassigned_alarm, obsolete_alarm, pending_alarm_after_accept, personal_ticket, quiet_entrapment_acceptance, ticket_recipients
     event = ticket.events.filter(action=item.kind, created_at__lte=item.created_at).order_by('-pk').first()
     if event is not None and event.actor_id==sub.user_id:return 'DISABLED'
     if event is not None and obsolete_alarm(event):
@@ -118,6 +118,8 @@ def deliver_one(item, config):
     expected = {'created':'NEW','escalated':ticket.status,'accepted':'IN_PROGRESS','completed':'DONE',
                 'canceled':'CANCELED','stopped':'STOPPED','resumed':'IN_PROGRESS',
                 'long_repair':'LONG_REPAIR'}
+    if event is not None and auto_accepted_creation(event):
+        expected['created'] = 'IN_PROGRESS'
     pending_alarm = event is not None and pending_alarm_after_accept(event)
     later_actions = [action for action in expected if action != 'accepted' or not pending_alarm]
     # An offline/retrying worker must not announce a historical NEW state.

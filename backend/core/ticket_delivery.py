@@ -27,12 +27,14 @@ def is_ordinary_delivery_warning(item):
 def ordinary_delivery_warning_current(item):
     """Stop presenting an ordinary queued timeout once its dispatch is obsolete."""
     from .models import TicketEvent
+    from .notification_preferences import auto_accepted_creation
     dispatch = TicketEvent.objects.filter(
         pk=item.event_id, ticket_id=item.target_id, organization_id=item.organization_id,
-        ticket__organization_id=item.organization_id, ticket__status=Ticket.Status.NEW,
+        ticket__organization_id=item.organization_id,
         action__in=('created', 'reassigned'),
     ).exclude(ticket__priority=Ticket.Priority.ENTRAPMENT).select_related('ticket').first()
-    if not dispatch or item.user_id != (dispatch.actor_id or dispatch.ticket.created_by_id):
+    if (not dispatch or item.user_id != (dispatch.actor_id or dispatch.ticket.created_by_id)
+            or dispatch.ticket.status != Ticket.Status.NEW and not auto_accepted_creation(dispatch)):
         return False
     return (not TicketEvent.objects.filter(ticket_id=dispatch.ticket_id,
                 pk__gt=dispatch.pk, action__in=DISPATCH).exists()
@@ -177,6 +179,7 @@ def acknowledge_push(request):
 @transaction.atomic
 def enqueue_due_receipt_warnings(limit=100):
     from .notification_inbox import _enqueue
+    from .notification_preferences import auto_accepted_creation
     now = timezone.now()
     due = list(TicketDeliveryReceipt.objects.select_for_update(skip_locked=True).filter(
         warn_after__lte=now, received_at__isnull=True,
@@ -188,7 +191,7 @@ def enqueue_due_receipt_warnings(limit=100):
         received = TicketDeliveryReceipt.objects.filter(event=event, received_at__isnull=False).exists()
         active_alarm = (ticket.priority == Ticket.Priority.ENTRAPMENT and
                         ticket.status not in (Ticket.Status.DONE, Ticket.Status.CANCELED))
-        awaiting = active_alarm or (event.action != 'escalated' and ticket.status == Ticket.Status.NEW)
+        awaiting = active_alarm or auto_accepted_creation(event) or (event.action != 'escalated' and ticket.status == Ticket.Status.NEW)
         # A current duty mechanic acknowledged this dispatch; stop its timeout
         # without recording a transport receipt (or marking anything read).
         acknowledged = active_alarm and ticket.events.filter(

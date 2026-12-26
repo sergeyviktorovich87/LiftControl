@@ -40,7 +40,7 @@ SECTION_BY_TARGET = {
     'ticket': 'tickets', 'task': 'tasks', 'commissioning': 'commissioning',
     'commissioning_chat': 'commissioning', 'commissioning_private_chat': 'commissioning',
     'part': 'parts', 'chat': 'chat', 'private_chat': 'chat',
-    'inspection': 'elevators', 'ticket_delivery': 'tickets', 'open_ticket_reminder': 'tickets',
+    'inspection': 'elevators', 'ticket_delivery': 'tickets', 'open_ticket_reminder': 'tickets', 'duty_shift_reminder': 'duty',
 }
 
 
@@ -197,7 +197,7 @@ def _visible_inbox(user, company):
     if current_role == 'DISPATCHER':
         rows = rows.exclude(target_type='part')
     if current_role != 'MECHANIC':
-        rows = rows.exclude(target_type='open_ticket_reminder')
+        rows = rows.exclude(target_type__in=('open_ticket_reminder', 'duty_shift_reminder'))
     if current_role not in ('ADMIN','DIRECTOR'):
         from .models import VacationRequest
         own = VacationRequest.objects.filter(organization=company,employee=user).values('pk')
