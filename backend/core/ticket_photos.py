@@ -2,11 +2,11 @@ from django.db import transaction
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from .access import org
 from .models import Ticket, TicketPhoto, Organization
-from .ticket_flow import can_finish_ticket
+from .ticket_flow import can_finish_ticket, check_result_evidence_version
 from .media_vault import atomic_media, ingest, link_asset
 
 
-def save_photo(user, ticket, upload):
+def save_photo(user, ticket, upload, *, expected_updated_at=None):
     if not can_finish_ticket(user,ticket):
         raise PermissionDenied('Добавлять фотографии может только исполнитель заявки в работе.')
     with atomic_media():
@@ -14,6 +14,7 @@ def save_photo(user, ticket, upload):
         locked = Ticket.objects.select_for_update(no_key=True).get(pk=ticket.pk)
         if not can_finish_ticket(user,locked):
             raise PermissionDenied('Заявка уже закрыта или переназначена.')
+        check_result_evidence_version(locked, expected_updated_at)
         if locked.photos.filter(deleted_at__isnull=True).count() >= 8:
             raise ValidationError('В заявке допускается до 8 фотографий.')
         asset = ingest(user,upload,video=False)

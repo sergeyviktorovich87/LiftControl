@@ -48,6 +48,7 @@ class TicketNotificationRulesTests(TestCase):
         body={'priority':'NORMAL','reason':'Люди освобождены, ремонт дверей'}
         self.assertEqual(self.client.post(path,body,format='json').status_code,400)
         body['people_released']=True
+        body['expected_updated_at']=ticket.updated_at.isoformat()
         response=self.client.post(path,body,format='json');self.assertEqual(response.status_code,200,response.data)
         ticket.refresh_from_db();self.assertEqual((ticket.priority,ticket.status,ticket.assigned_to_id),('NORMAL','IN_PROGRESS',self.tech.pk))
         event=ticket.events.get(action='type_changed');self.assertEqual((event.before,event.after,event.actor_id),('ENTRAPMENT','NORMAL',self.worker.pk))

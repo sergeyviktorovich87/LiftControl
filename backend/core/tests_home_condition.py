@@ -72,7 +72,7 @@ class HomeConditionTests(TestCase):
 
     def test_release_changes_visible_title_without_closing_and_repairs_legacy_display(self):
         ticket=self.ticket(priority='ENTRAPMENT',status='IN_PROGRESS',title='Застревание: двери не открываются',accepted_at=timezone.now())
-        response=self.client.post(f'/api/tickets/{ticket.pk}/change-type/',{'priority':'NORMAL','reason':'Люди освобождены, ремонт дверей','people_released':True},format='json')
+        response=self.client.post(f'/api/tickets/{ticket.pk}/change-type/',{'priority':'NORMAL','reason':'Люди освобождены, ремонт дверей','people_released':True,'expected_updated_at':ticket.updated_at.isoformat()},format='json')
         self.assertEqual(response.status_code,200,response.data)
         self.assertEqual((response.data['priority'],response.data['status'],response.data['title']),('NORMAL','IN_PROGRESS','Ремонт: двери не открываются'))
         ticket.refresh_from_db();self.assertTrue(ticket.events.filter(action='type_changed',before='ENTRAPMENT',after='NORMAL').exists())
@@ -84,7 +84,7 @@ class HomeConditionTests(TestCase):
 
     def test_new_transferred_repair_appears_once_and_disappears_when_closed(self):
         ticket=self.ticket(priority='ENTRAPMENT')
-        response=self.client.post(f'/api/tickets/{ticket.pk}/transfer-to-repair/', {'people_released':True},format='json')
+        response=self.client.post(f'/api/tickets/{ticket.pk}/transfer-to-repair/', {'people_released':True,'expected_updated_at':ticket.updated_at.isoformat()},format='json')
         self.assertEqual(response.status_code,200,response.data)
         ticket.refresh_from_db();self.assertEqual(ticket.status,'NEW')
         rows=self.condition().data['repairs']
