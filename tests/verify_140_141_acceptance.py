@@ -1,0 +1,314 @@
+"""Disposable exact-image .140 -> .141 transition; no changes to application files."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import time
+import urllib.request
+
+PREV_VERSION='0.13.140'
+NEXT_VERSION='0.13.141'
+PREV_COMMIT='ba7cbd26e6fe3c823910b557025af2b6da2216a9'
+NEXT_COMMIT='a665f2b0f3a7abdf37dd935de95abf7fcc194997'
+
+
+def run(*args, **kwargs):
+    return subprocess.run(args, check=True, **kwargs)
+
+
+def output(*args, **kwargs):
+    return run(*args, capture_output=True, text=True, **kwargs).stdout.strip()
+
+
+def health(want):
+    for _ in range(60):
+        try:
+            with urllib.request.urlopen('http://127.0.0.1:18080/api/health/',timeout=2) as r:
+                if json.load(r)['version']==want:
+                    return
+        except (OSError,ValueError,KeyError):
+            pass
+        time.sleep(1)
+    raise AssertionError('Expected healthy '+want)
+
+
+def check_image(command, root, service, image, commit):
+    cid=output(*command,'ps','-q',service,cwd=root)
+    assert cid,service
+    assert output('docker','inspect','--format','{{.Image}}',cid)==image
+    env=json.loads(output('docker','inspect','--format','{{json .Config.Env}}',cid))
+    assert 'BUILD_COMMIT='+commit in env
+    print('EXACT_CONTAINER',service,commit,image)
+
+
+def stop_timers():
+    if Path('/run/systemd/system').is_dir():
+        run('systemctl','stop','liftcontrol-workers.timer','liftcontrol-workers.service',
+            'liftcontrol-panel-backup.timer','liftcontrol-panel-backup.service',
+            'liftcontrol-media-backup.timer','liftcontrol-media-backup.service')
+
+
+def snapshot(command,root,*,expect_new=False):
+    script="""import json
+from core import models
+from django.contrib.auth import get_user_model
+from django.db.migrations.recorder import MigrationRecorder
+from django.db import connection
+names=['Organization','Building','Elevator','Technician','Membership','Ticket','TicketEvent','TicketComment','TicketPhoto','MediaAsset','MediaLink','WarehouseItem','WarehouseHolding','HomePreference','DutyShift','TicketDeliveryReceipt']
+rows={n:list(getattr(models,n).objects.order_by('pk').values()) for n in names}
+rows['users']=list(get_user_model().objects.order_by('pk').values('id','username','is_active'))
+rows['migrations']=list(MigrationRecorder.Migration.objects.order_by('app','name').values('app','name','applied'))
+with connection.cursor() as c:
+ c.execute('SELECT oid FROM pg_database WHERE datname=current_database()')
+ rows['database_oid']=c.fetchone()[0]
+assert rows['Ticket'][0]['priority']=='ENTRAPMENT' and rows['Ticket'][0]['status']=='NEW'
+rows['duty_audit']=list(models.AuditEvent.objects.filter(action__in=['ticket.auto_accepted','duty.shift_taken']).order_by('pk').values())
+rows['duty_reminders']=list(models.NotificationInbox.objects.filter(event_type='duty_shift_reminder').order_by('pk').values())
+assert len(rows['TicketPhoto'])==1 and len(rows['MediaAsset'])==1 and len(rows['MediaLink'])==1
+assert len(rows['WarehouseHolding'])==1 and rows['WarehouseHolding'][0]['quantity']==3
+assert len(rows['TicketComment'])==1
+assert rows['DutyShift'][0]['acknowledged_at'] and rows['DutyShift'][0]['acknowledged_by_id']
+print(json.dumps(rows,sort_keys=True,default=str))
+"""
+    data=json.loads(output(*command,'exec','-T','api','python','manage.py','shell','-c',script,cwd=root).splitlines()[-1])
+    assert len(data['Ticket']) == (2 if expect_new else 1)
+    assert len(data['DutyShift']) == (2 if expect_new else 1)
+    if expect_new:
+        assert data['Ticket'][1]['status']=='IN_PROGRESS' and data['Ticket'][1]['accepted_at']
+        assert data['DutyShift'][1]['acknowledged_at'] and data['DutyShift'][1]['acknowledged_by_id']
+        assert len(data['duty_reminders'])==1 and len(data['duty_audit'])==2
+    else:
+        assert len(data['TicketEvent'])==1 and not data['duty_reminders'] and not data['duty_audit']
+    media=Path('/srv/liftcontrol-data/media')
+    assert media.is_dir()
+    files={str(p.relative_to(media)):hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(media.rglob('*')) if p.is_file()}
+    assert len(files)>=3,files
+    a=data['MediaAsset'][0]
+    assert files[a['file']]==a['sha256']
+    assert files[data['TicketPhoto'][0]['file']]==a['sha256']
+    return hashlib.sha256(json.dumps({'db':data,'files':files},sort_keys=True,default=str).encode()).hexdigest()
+
+
+def exact_package(path,version,commit):
+    assert (path/'VERSION.txt').read_text().strip()==version
+    assert (path/'SOURCE_COMMIT.txt').read_text().strip()==commit
+    run('sha256sum','--check','--strict','PATCH.sha256',cwd=path)
+    return json.loads((path/'SERVER_IMAGE.json').read_text())
+
+
+def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument('--previous-package',required=True,type=Path)
+    parser.add_argument('--package',required=True,type=Path)
+    options=parser.parse_args()
+    if os.environ.get('GITHUB_ACTIONS')!='true' or os.geteuid()!=0:
+        raise RuntimeError('Only an isolated root GitHub Actions runner is supported')
+    root=Path('/opt/liftcontrol')
+    if root.exists() or Path('/srv/liftcontrol-data').exists():
+        raise RuntimeError('Refusing to overwrite an existing installation')
+    root.mkdir(parents=True,mode=0o755)
+    previous=options.previous_package.resolve()
+    package=options.package.resolve()
+    spec140=exact_package(previous,PREV_VERSION,PREV_COMMIT)
+    spec141=exact_package(package,NEXT_VERSION,NEXT_COMMIT)
+    assert spec140['sha256']=='2b39cab046374de48a0d0c98c5a076c187e21270d5fda9f84eaa8eb1f904b7db'
+    assert spec141['sha256']=='3d5a23be76a45dc7d6fa3171768685f9ff72138f2071e5bb2e4d064ab30b9193'
+    assert spec140['config_id']=='sha256:db667df9c281885ce39668f4a6a5ef38f2147c686a9fa6f6f34817bb31d9fd2d'
+    assert spec140['image_id']=='sha256:a8d960efa447429f4e12f99bc1ff517ee10c92c4ecb5f5a19c46344b01787631'
+    assert spec141['config_id']=='sha256:a47218a632fe7e08bc0a8c18088c58a1d86652115db12b8988005c1df2dd5cda'
+    assert spec141['image_id']=='sha256:c1e52152fcc5420eaef3b1d29be9bb2c04201ba7ba14a0586a63757ce91326d5'
+    driver=output('docker','info','--format','{{.Driver}}')
+    assert driver in ('overlay2','overlayfs')
+    id140=spec140['config_id' if driver=='overlay2' else 'image_id']
+    id141=spec141['config_id' if driver=='overlay2' else 'image_id']
+    run('python3',str(previous/'load-release-image.py'),str(previous),PREV_VERSION,PREV_COMMIT,'liftcontrol-api:predecessor140')
+    compose='''name: lc-media-installer-ci
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_PASSWORD: ci-only-database-password
+      POSTGRES_DB: liftcontrol
+    volumes: [ci_database:/var/lib/postgresql]
+    networks: [default, backend]
+    healthcheck:
+      test: [CMD, pg_isready, -h, '127.0.0.1', -U, postgres, -d, liftcontrol]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+  api:
+    image: liftcontrol-api:0.6
+    ports: ["127.0.0.1:18080:8000"]
+    environment: &api_env
+      DJANGO_DEBUG: "True"
+      DB_ENGINE: postgresql
+      DB_USER: liftapp
+      DB_PASSWORD: ci-only-application-password
+      DB_HOST: db
+      DB_NAME: liftcontrol
+      DJANGO_MEDIA_ROOT: /app/private_media
+    volumes: [ci_media:/app/private_media]
+  migrate:
+    image: liftcontrol-api:0.6
+    profiles: [maintenance]
+    environment:
+      <<: *api_env
+      DB_USER: postgres
+      DB_PASSWORD: ci-only-database-password
+    entrypoint: [python, manage.py, migrate, --noinput]
+volumes:
+  ci_database: {}
+  ci_media: {}
+networks:
+  backend: {}
+secrets:
+  django_secret_key:
+    file: ./secrets/django_secret_key
+  postgres_app_password:
+    file: ./secrets/postgres_app_password
+'''
+    (root/'compose.yaml').write_text(compose)
+    secrets = root/'secrets'
+    secrets.mkdir()
+    for name, content in {
+        'django_secret_key': 'isolated-ci-secret-key-only-used-in-installer-tests',
+        'postgres_app_password': 'ci-only-application-password',
+    }.items():
+        secret = secrets/name
+        secret.write_text(content)
+        secret.chmod(0o444)
+    for name in ('compose.api.yaml','compose.v04.yaml','compose.v06.yaml'):(root/name).write_text('services: {}\n')
+    command=['docker','compose','-f',str(root/'compose.yaml')]
+    try:
+        run('docker','tag','liftcontrol-api:predecessor140','liftcontrol-api:0.6')
+        run(*command,'up','-d','db',cwd=root)
+        for attempt in range(60):
+            ready=subprocess.run(command+['exec','-T','db','pg_isready','-h','127.0.0.1','-U','postgres','-d','liftcontrol'],capture_output=True)
+            if ready.returncode==0:break
+            time.sleep(1)
+        sql="CREATE ROLE liftapp LOGIN PASSWORD 'ci-only-application-password'; CREATE SCHEMA app AUTHORIZATION postgres; GRANT USAGE ON SCHEMA app TO liftapp; ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA app GRANT SELECT,INSERT,UPDATE,DELETE ON TABLES TO liftapp; ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA app GRANT USAGE,SELECT ON SEQUENCES TO liftapp;"
+        run(*command,'exec','-T','db','psql','-U','postgres','-d','liftcontrol','-v','ON_ERROR_STOP=1','-c',sql,cwd=root)
+        run(*command,'--profile','maintenance','run','--rm','--no-deps','migrate',cwd=root)
+        seed="""import io
+from PIL import Image
+from django.contrib.auth import get_user_model
+from django.core.files.base import ContentFile
+from core.models import Building,Elevator,Ticket,TicketPhoto,Technician,Membership,TicketEvent,TicketComment,WarehouseItem,WarehouseHolding,HomePreference,DutyShift
+from datetime import datetime,timedelta,timezone as tz
+u=get_user_model().objects.create_user('restore-check')
+tech=Technician.objects.create(full_name='Synthetic mechanic')
+Membership.objects.create(organization_id=1,user=u,technician=tech,role='MECHANIC')
+old=datetime(2020,1,1,0,0,tzinfo=tz.utc)
+DutyShift.objects.create(organization_id=1,technician=tech,start=old,end=old+timedelta(days=1),acknowledged_at=old,acknowledged_by=u)
+b=Building.objects.create(name='Keep building',address='Keep address')
+e=Elevator.objects.create(building=b,inventory_number='KEEP-001',assigned_technician=tech)
+t=Ticket.objects.create(elevator=e,building=b,title='Keep ticket',description='Keep report',priority='ENTRAPMENT',assigned_to=tech,created_by=u)
+TicketEvent.objects.create(organization_id=1,ticket=t,actor=u,action='created',after='NEW')
+TicketComment.objects.create(organization_id=1,ticket=t,author=u,body='Keep work note')
+item=WarehouseItem.objects.create(organization_id=1,name='Keep part',article='KEEP-PART',on_hand=8)
+WarehouseHolding.objects.create(item=item,technician=tech,quantity=3)
+HomePreference.objects.update_or_create(organization_id=1,defaults={'attention_count':4})
+buffer=io.BytesIO()
+Image.new('RGB',(16,16),'green').save(buffer,format='PNG')
+p=TicketPhoto(organization_id=1,ticket=t,uploaded_by=u)
+p.file.save('legacy.png',ContentFile(buffer.getvalue()))
+print('LEGACY_MEDIA_SEEDED')
+"""
+        run(*command,'run','--rm','--no-deps','-T','--entrypoint','python','-e','DB_USER=postgres','-e','DB_PASSWORD=ci-only-database-password','api','manage.py','shell','-c',seed,cwd=root)
+        run(*command,'up','-d','api',cwd=root)
+        health(PREV_VERSION)
+        check_image(command,root,'api',id140,PREV_COMMIT)
+        # Establish the installed .140 shape using its published, verified package.
+        run('bash',str(previous/'update-panel.sh'),cwd=previous,env=dict(os.environ,LIFTCONTROL_AUTO_EXPECTED_VERSION=PREV_VERSION))
+        stop_timers()
+        current=command+['-f',str(root/'compose.updates.yaml'),'-f',str(root/'compose.media.yaml'),
+                         '-f',str(root/'compose.uploads.yaml'),'-f',str(root/'compose.inspections.yaml'),
+                         '-f',str(root/'compose.backups.yaml')]
+        health(PREV_VERSION)
+        for service in ('api','inspection-reminder-worker'):
+            check_image(current,root,service,id140,PREV_COMMIT)
+        before=snapshot(current,root)
+        print('PREDECESSOR_BUSINESS_SNAPSHOT',before)
+        backups=root/'backups'
+        old_points=set(backups.iterdir())
+        run('bash',str(package/'update-panel.sh'),cwd=package,env=dict(os.environ,LIFTCONTROL_AUTO_EXPECTED_VERSION=PREV_VERSION))
+        stop_timers()
+        health(NEXT_VERSION)
+        for service in ('api','inspection-reminder-worker'):
+            check_image(current,root,service,id141,NEXT_COMMIT)
+        assert snapshot(current,root)==before
+        new_points=set(backups.iterdir())-old_points
+        assert len(new_points)==1,new_points
+        point=new_points.pop()
+        assert (point/'installed-source.txt').read_text().strip()==NEXT_COMMIT
+        rollback=point/'compose.rollback.yaml'
+        assert rollback.is_file()
+        assert (point/'database.dump').stat().st_size>0
+        # Exercise the new, exact installed runtime before rolling back; no real push transport.
+        new_business="""from datetime import datetime,time,timedelta,timezone as tz
+from zoneinfo import ZoneInfo
+from unittest.mock import patch
+from django.contrib.auth import get_user_model
+from django.test import override_settings
+from rest_framework.test import APIClient
+from core.models import Organization,Technician,DutyShift,Ticket,AuditEvent,NotificationInbox,Elevator
+from core.duty_shift_reminders import process_reminders,TARGET
+company=Organization.objects.get(pk=1)
+company.timezone='Asia/Yakutsk'; company.save(update_fields=['timezone'])
+u=get_user_model().objects.get(username='restore-check')
+tech=Technician.objects.get(full_name='Synthetic mechanic')
+e=Elevator.objects.get(inventory_number='KEEP-001')
+zone=ZoneInfo(company.timezone)
+at=datetime.combine(datetime.now(zone).date(),time(9),tzinfo=zone).astimezone(tz.utc)
+with patch('django.utils.timezone.now',return_value=at-timedelta(hours=1)):
+ shift=DutyShift.objects.create(organization=company,technician=tech,start=at-timedelta(hours=1),end=at+timedelta(days=2),assignment_mode='DUTY')
+with override_settings(ALLOWED_HOSTS=['testserver']),patch('django.utils.timezone.now',return_value=at):
+ c=APIClient(); c.force_authenticate(user=u); c.credentials(HTTP_X_ORGANIZATION_ID=str(company.pk))
+ res=c.post('/api/tickets/',{'elevator':e.pk,'title':'CI autoaccept','assigned_to':tech.pk},format='json')
+ assert res.status_code==201,res.data
+ t=Ticket.objects.get(pk=res.data['id']); assert t.status=='IN_PROGRESS' and t.accepted_at and t.duty_shift_id==shift.pk
+ assert process_reminders(at)==1 and process_reminders(at)==0
+ notice=NotificationInbox.objects.get(event_type=TARGET,organization=company,user=u)
+ detail=c.get(f'/api/push/inbox/{notice.pk}/?organization={company.pk}'); assert detail.status_code==200,detail.data
+ context=detail.data['duty_context']
+ res=c.post(f'/api/duty/{shift.pk}/acknowledge/',{'push_context':context},format='json'); assert res.status_code==200,res.data
+ shift.refresh_from_db(); assert shift.acknowledged_at==at and shift.acknowledged_by_id==u.pk
+ assert AuditEvent.objects.filter(action='ticket.auto_accepted',object_id=str(t.pk)).count()==1
+ assert AuditEvent.objects.filter(action='duty.shift_taken',object_id=str(shift.pk)).count()==1
+print('EXACT_NEW_DUTY_AUTO_ACCEPT_AND_REMINDER_OK')
+"""
+        run(*current,'exec','-T','api','python','manage.py','shell','-c',new_business,cwd=root)
+        after_new=snapshot(current,root,expect_new=True)
+        print('EXACT_NEW_DUTY_STATE_SNAPSHOT',after_new)
+        # The real installer's rollback recipe must reference the actual prior
+        # prebuilt image, not a local rebuild. Do not restore or reverse DB.
+        old=current+['-f',str(rollback)]
+        cfg=json.loads(output(*old,'config','--format','json',cwd=root))
+        for service in ('api','inspection-reminder-worker'):
+            tag=cfg['services'][service]['image']
+            assert output('docker','image','inspect','--format','{{.Id}}',tag)==id140
+        run('docker','tag',id140,'liftcontrol-api:0.6')
+        run(*old,'up','-d','--no-build','--no-deps','--force-recreate','api','inspection-reminder-worker',cwd=root)
+        health(PREV_VERSION)
+        for service in ('api','inspection-reminder-worker'):
+            check_image(old,root,service,id140,PREV_COMMIT)
+        assert snapshot(old,root,expect_new=True)==after_new
+        print('EXACT_140_ROLLBACK_SAME_DATABASE',after_new)
+        run('bash',str(package/'update-panel.sh'),cwd=package,env=dict(os.environ,LIFTCONTROL_AUTO_EXPECTED_VERSION=PREV_VERSION))
+        stop_timers()
+        health(NEXT_VERSION)
+        for service in ('api','inspection-reminder-worker'):
+            check_image(current,root,service,id141,NEXT_COMMIT)
+        assert snapshot(current,root,expect_new=True)==after_new
+        print('EXACT_140_TO_141_INSTALL_ROLLBACK_RETRY_DB_MEDIA_OK',after_new)
+    finally:
+        if 'current' in locals():
+            subprocess.run(current+['down','--volumes','--remove-orphans'],cwd=root,check=False)
+        else:
+            subprocess.run(command+['down','--volumes','--remove-orphans'],cwd=root,check=False)
+
+
+if __name__=='__main__':
+    main()
