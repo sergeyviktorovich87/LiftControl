@@ -49,6 +49,25 @@ const origin=process.env.TICKET_ORIGIN||'http://127.0.0.1:5173';
   await dialog.locator('.ticket-assignee img').waitFor();
   assert(await topbar.isVisible(),'The desktop header remains above the ticket workspace');
   assert.equal(await page.locator('.shell > main').isVisible(),false);
+  const headerBack=dialog.locator(':scope > header > .dialog-back'),headerClose=dialog.locator(':scope > header > .icon-button'),headerTitle=dialog.locator(':scope > header > h2');
+  for(const width of [1440,720,390,320]){
+   await page.setViewportSize({width,height:915});
+   await headerBack.waitFor();
+   assert.equal(await headerBack.getAttribute('aria-label'),'Назад','Icon-only Back retains accessible name');
+   assert.equal(await headerBack.getAttribute('title'),'Назад');
+   assert.equal((await headerBack.innerText()).trim(),'','No visible Back label');
+   assert.equal(await headerBack.locator('svg').count(),1);
+   const backBox=await headerBack.boundingBox(),closeBox=await headerClose.boundingBox(),titleBox=await headerTitle.boundingBox();
+   assert(backBox.width>=44&&backBox.height>=44,'Back has a full touch target');
+   assert(closeBox.width>=44&&closeBox.height>=44,'Close has a full touch target');
+   assert(Math.abs((titleBox.x+titleBox.width/2)-(backBox.x+closeBox.x+closeBox.width)/2)<2,'Title stays centered between symmetric controls');
+  }
+  await headerBack.focus();
+  assert(await headerBack.evaluate(el=>document.activeElement===el),'Back remains keyboard focusable');
+  await headerBack.press('Enter');
+  await dialog.waitFor({state:'hidden'});
+  await openTicket();
+  await dialog.waitFor();
   await page.setViewportSize({width:390,height:915});
   await dialog.locator('.ticket-mobile-assignee img').waitFor();
   assert.equal(await topbar.isVisible(),false,'The previous mobile header is hidden behind the ticket');

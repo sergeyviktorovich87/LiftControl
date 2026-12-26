@@ -9,3 +9,5 @@
 .ticket-field-actions{display:flex;flex-wrap:wrap;gap:10px;padding:0 0 16px}.ticket-field-actions>button{min-height:48px;flex:1 1 200px;font-size:14px}.ticket-field-actions>p{width:100%;font-size:12px;color:var(--muted)}.ticket-release-check{display:flex;align-items:center;gap:10px;padding:14px;border-radius:10px;background:var(--pale);font-weight:600;line-height:1.5}.ticket-release-check input{width:22px;height:22px;flex-shrink:0;accent-color:var(--green)}.ticket-action-assignee,.ticket-action-summary{font-size:12px;color:var(--muted);padding:10px 0}.ticket-action-summary{padding:12px;border-radius:9px;background:var(--soft)}
 
 .ticket-mobile-assignee .account-avatar{width:34px;height:34px}
+
+.ticket-detail-page>.overlay>.dialog>header>.dialog-back{flex:0 0 44px;width:44px;min-width:44px;max-width:none;min-height:44px;padding:0;justify-content:center}.ticket-detail-page>.overlay>.dialog>header>.icon-button{flex:0 0 44px;width:44px;min-width:44px;min-height:44px}
