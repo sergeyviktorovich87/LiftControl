@@ -1,0 +1,77 @@
+name: Exact 0.13.140 to 0.13.141 acceptance
+on:
+  push:
+    branches: ['audit/exact-140-141-acceptance']
+    paths: ['.github/workflows/exact-140-141-acceptance.yml','tests/verify_140_141_acceptance.py']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  exact:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        storage: [overlay2, containerd]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Match supported containerd storage
+        if: matrix.storage == 'containerd'
+        uses: docker/setup-docker-action@3f1ab1ab0e29231562e4db4ca600c1a49653bac6
+        with:
+          version: v29.9.3
+          set-host: true
+          daemon-config: |
+            {"features":{"containerd-snapshotter":true}}
+      - name: Confirm storage mode
+        env:
+          STORAGE: ${{ matrix.storage }}
+        run: |
+          set -euo pipefail
+          if [[ "$STORAGE" == overlay2 ]]; then
+            test "$(docker info --format '{{.Driver}}')" = overlay2
+          else
+            test "$(docker info --format '{{.Driver}}')" = overlayfs
+          fi
+      - name: Fetch and authenticate exact predecessor and target artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = sergeyviktorovich87/LiftControl
+          prev=ba7cbd26e6fe3c823910b557025af2b6da2216a9
+          next=84b229a6261c22937f0181afa4650f9028836250
+          test "$(git rev-parse HEAD^)" = "$next"
+          mkdir -p /tmp/lc-exact/{old,new}
+          cd /tmp/lc-exact
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/v0.13.140" > release.json
+          python3 -c 'import json; r=json.load(open("release.json")); assert r["target_commitish"]=="ba7cbd26e6fe3c823910b557025af2b6da2216a9" and r["tag_name"]=="v0.13.140" and not r["draft"] and not r["prerelease"]'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v0.13.140" --jq .object.sha)" = "$prev"
+          (
+            cd old
+            for file in LiftControl-v0.13.140-update.zip LiftControl-v0.13.140-update.zip.intoto.jsonl LiftControl-v0.13.140-server-image.tar.gz; do
+              curl --disable -fLsS --retry 3 --proto '=https' --proto-redir '=https' --max-time 600 -o "$file" "https://github.com/$GITHUB_REPOSITORY/releases/download/v0.13.140/$file"
+            done
+            printf '%s  %s\n' ae538cbb9ddec74773f3849dc66c467175eb9a2daa2f3ae4fc3fc83f9593072d LiftControl-v0.13.140-update.zip 8177f73f87b303b8048e25797c85d4c39431010c67e67e9fddd5ff9673fa4bcf LiftControl-v0.13.140-update.zip.intoto.jsonl 2b39cab046374de48a0d0c98c5a076c187e21270d5fda9f84eaa8eb1f904b7db LiftControl-v0.13.140-server-image.tar.gz | sha256sum --check --strict -
+            gh attestation verify LiftControl-v0.13.140-update.zip --bundle LiftControl-v0.13.140-update.zip.intoto.jsonl --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/offline-patch.yml" --source-ref refs/heads/main --source-digest "$prev" --deny-self-hosted-runners
+            unzip -q LiftControl-v0.13.140-update.zip
+            mv LiftControl-v0.13.140-server-image.tar.gz LiftControl-v0.13.140-update/
+          )
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17884285618" > candidate.json
+          python3 -c 'import json; a=json.load(open("candidate.json")); assert a["id"]==17884285618 and a["digest"]=="sha256:01e9a161523d5aada1615a0a2e84547994c0d9746136818c59605d826c7e3d6b" and a["workflow_run"]["id"]==51875035433 and a["workflow_run"]["head_sha"]=="84b229a6261c22937f0181afa4650f9028836250" and not a["expired"]'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/51875035433" --jq .conclusion)" = success
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17884285618/zip" > candidate.zip
+          printf '%s  %s\n' 01e9a161523d5aada1615a0a2e84547994c0d9746136818c59605d826c7e3d6b candidate.zip | sha256sum --check --strict -
+          unzip -q candidate.zip -d new
+          (
+            cd new
+            printf '%s  %s\n' 9d7178d41c572cde697beec65f412e771ff51a580b06033732acc751ec91ccbf LiftControl-v0.13.141-update.zip 0b7e56da998fb5c23b88d6f26aedea42876068a3e2d871cfbd46001855fc9a69 LiftControl-v0.13.141-server-image.tar.gz | sha256sum --check --strict -
+            unzip -q LiftControl-v0.13.141-update.zip
+            printf '%s  %s\n' 14b44146a447855a27612762ad6ba3d4b9c0f74ac2158cf4ad5b08f19565aa37 LiftControl-v0.13.141-update/PATCH.sha256 | sha256sum --check --strict -
+            mv LiftControl-v0.13.141-server-image.tar.gz LiftControl-v0.13.141-update/
+          )
+      - name: Install exact predecessor, upgrade, rollback and retry without restoring data
+        run: |
+          set -euo pipefail
+          sudo --preserve-env=GITHUB_ACTIONS,DOCKER_HOST env "PATH=$PATH" python3 tests/verify_140_141_acceptance.py --previous-package /tmp/lc-exact/old/LiftControl-v0.13.140-update --package /tmp/lc-exact/new/LiftControl-v0.13.141-update
