@@ -16,6 +16,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Match supported containerd storage
         if: matrix.storage == 'containerd'
         uses: docker/setup-docker-action@3f1ab1ab0e29231562e4db4ca600c1a49653bac6
@@ -42,7 +44,8 @@ jobs:
           test "$GITHUB_REPOSITORY" = sergeyviktorovich87/LiftControl
           prev=ba7cbd26e6fe3c823910b557025af2b6da2216a9
           next=84b229a6261c22937f0181afa4650f9028836250
-          test "$(git rev-parse HEAD^)" = "$next"
+          git merge-base --is-ancestor "$next" HEAD
+          test "$(git diff --name-only "$next" HEAD)" = "$(printf '%s\n' .github/workflows/exact-140-141-acceptance.yml tests/verify_140_141_acceptance.py)"
           mkdir -p /tmp/lc-exact/{old,new}
           cd /tmp/lc-exact
           gh api "repos/$GITHUB_REPOSITORY/releases/tags/v0.13.140" > release.json
