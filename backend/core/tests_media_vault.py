@@ -176,3 +176,28 @@ class MediaVaultTests(TestCase):
                 ingest(self.worker,SimpleUploadedFile('again.png',self.raw))
                 raise RuntimeError('Simulated rollback')
         self.assertEqual(MediaAsset.objects.get(pk=asset_id).file.read(),self.raw)
+
+    def test_stale_result_evidence_is_not_attached_to_corrected_entrapment(self):
+        from .models import MediaUploadReceipt
+        self.ticket.priority='ENTRAPMENT'
+        self.ticket.save()
+        old_stamp=self.ticket.updated_at.isoformat()
+        self.ticket.elevator=Elevator.objects.create(organization=self.org,building=self.lift.building,factory_number='OTHER')
+        self.ticket.save()
+        for stamp in ({},{'expected_updated_at':old_stamp}):
+            result=self.send(category='RESULT',**stamp)
+            self.assertEqual(result.status_code,409,result.content)
+        self.assertFalse(MediaAsset.objects.exists())
+        self.assertFalse(MediaLink.objects.exists())
+        self.assertFalse(MediaUploadReceipt.objects.exists())
+        self.assertFalse(self.ticket.photos.exists())
+        stamp=self.ticket.updated_at.isoformat()
+        key=str(uuid.uuid4())
+        result=self.send(category='RESULT',expected_updated_at=stamp,upload_id=key)
+        self.assertEqual(result.status_code,201,result.content)
+        self.assertEqual(self.send(category='RESULT',expected_updated_at=stamp,upload_id=key).status_code,200)
+        asset=MediaAsset.objects.get()
+        self.assertEqual(MediaLink.objects.count(),1)
+        self.ticket.save()
+        self.assertEqual(self.client.post(f'/api/media/{asset.pk}/links/',{'kind':'ticket','target_id':self.ticket.pk,'category':'RESULT','expected_updated_at':stamp},format='json').status_code,409)
+        self.assertEqual(MediaLink.objects.count(),1)

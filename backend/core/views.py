@@ -345,7 +345,7 @@ class TicketViewSet(TenantViewSet):
     def change_type(self,request,pk=None):
         from .ticket_flow import change_ticket_type
         self.get_object()
-        return Response(self.get_serializer(change_ticket_type(request.user,pk,request.data.get('priority'),request.data.get('reason'),request.data.get('people_released'))).data)
+        return Response(self.get_serializer(change_ticket_type(request.user,pk,request.data.get('priority'),request.data.get('reason'),request.data.get('people_released'), expected_updated_at=request.data.get('expected_updated_at'))).data)
 
     @action(detail=True, methods=['post'], url_path='identify-lift')
     def identify_lift(self, request, pk=None):
@@ -385,7 +385,8 @@ class TicketViewSet(TenantViewSet):
         from .ticket_flow import transfer_to_repair
         self.get_object()
         ticket = transfer_to_repair(request.user, pk, request.data.get('description', ''),
-                                    request.data.get('people_released'), request.data.get('assigned_to'))
+                                    request.data.get('people_released'), request.data.get('assigned_to'),
+                                    expected_updated_at=request.data.get('expected_updated_at'))
         return Response(self.get_serializer(ticket).data)
 
     @action(detail=True, methods=['post'])
@@ -398,14 +399,16 @@ class TicketViewSet(TenantViewSet):
     def acknowledge_entrapment(self, request, pk=None):
         from .ticket_flow import acknowledge_entrapment
         self.get_object()
-        return Response(self.get_serializer(acknowledge_entrapment(request.user, pk, push_context=request.data.get('push_context'))).data)
+        return Response(self.get_serializer(acknowledge_entrapment(request.user, pk, push_context=request.data.get('push_context'),
+            expected_updated_at=request.data.get('expected_updated_at'))).data)
 
     @action(detail=True, methods=['post'])
     def complete(self, request, pk=None):
         from .ticket_flow import complete_ticket
         self.get_object()
         return Response(self.get_serializer(
-            complete_ticket(request.user, pk, request.data.get('work_description', ''), request.data.get('people_released'))
+            complete_ticket(request.user, pk, request.data.get('work_description', ''), request.data.get('people_released'),
+                            expected_updated_at=request.data.get('expected_updated_at'))
         ).data)
 
     @action(detail=True, methods=['post'])
@@ -432,7 +435,8 @@ class TicketViewSet(TenantViewSet):
         from .ticket_flow import cancel_ticket
         self.get_object()
         return Response(self.get_serializer(
-            cancel_ticket(request.user, pk, request.data.get('reason', ''), request.data.get('outcome'))
+            cancel_ticket(request.user, pk, request.data.get('reason', ''), request.data.get('outcome'),
+                          expected_updated_at=request.data.get('expected_updated_at'))
         ).data)
 
     @action(detail=True, methods=['post'])
@@ -475,7 +479,8 @@ class TicketViewSet(TenantViewSet):
     def photos(self, request, pk=None):
         ticket = self.get_object()
         from .ticket_photos import save_photo
-        photo = save_photo(request.user, ticket, request.FILES.get('file'))
+        photo = save_photo(request.user, ticket, request.FILES.get('file'),
+            expected_updated_at=request.data.get('expected_updated_at'))
         return Response({'id': photo.pk, 'url': f'/api/tickets/{ticket.pk}/photos/{photo.pk}/'}, status=201)
 
     @action(detail=True, methods=['get', 'delete'], url_path=r'photos/(?P<photo_id>\d+)')

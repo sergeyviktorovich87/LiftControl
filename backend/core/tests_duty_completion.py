@@ -19,6 +19,9 @@ class DutyCompletionTests(fixture.TestCase):
             assigned_to=self.tech,created_by=self.owner,title='Застревание',**values)
 
     def post(self,ticket,action,body):
+        # Simulate the version read from the confirmation card.
+        if ticket.priority == 'ENTRAPMENT' and action in ('complete','transfer-to-repair','change-type','cancel'):
+            body={**body,'expected_updated_at':ticket.updated_at.isoformat()}
         return self.client.post(f'/api/tickets/{ticket.pk}/{action}/',body,format='json',HTTP_X_ORGANIZATION_ID=str(self.org.pk))
 
     def test_duty_can_finish_new_other_assignment_with_true_release_and_own_result(self):

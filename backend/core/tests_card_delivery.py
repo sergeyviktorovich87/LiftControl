@@ -86,7 +86,8 @@ class CardDeliveryTests(TestCase):
         ticket_id, now = self._active_alarm_for_timeout()
         first = TicketDeliveryReceipt.objects.get(ticket_id=ticket_id, event__action='escalated')
         self.client.force_authenticate(self.other)
-        response = self.client.post(f'/api/tickets/{ticket_id}/acknowledge-entrapment/', {}, format='json')
+        stamp=Ticket.objects.get(pk=ticket_id).updated_at.isoformat()
+        response = self.client.post(f'/api/tickets/{ticket_id}/acknowledge-entrapment/', {'expected_updated_at':stamp}, format='json')
         self.assertEqual(response.status_code, 200, response.data)
         TicketDeliveryReceipt.objects.filter(pk=first.pk).update(warn_after=now-timedelta(seconds=1))
         self.assertEqual(enqueue_due_receipt_warnings(), 1)
@@ -98,7 +99,7 @@ class CardDeliveryTests(TestCase):
         self.client.force_authenticate(self.admin)
         change = f'/api/tickets/{ticket_id}/change-type/'
         reset = self.client.post(change, {'priority': 'NORMAL', 'reason': 'Люди освобождены',
-                                          'people_released': True}, format='json')
+                                          'people_released': True, 'expected_updated_at':stamp}, format='json')
         self.assertEqual(reset.status_code, 200, reset.data)
         again = self.client.post(change, {'priority': 'ENTRAPMENT', 'reason': 'Повторное застревание'},
                                  format='json')

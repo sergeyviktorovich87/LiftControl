@@ -408,7 +408,7 @@ class PushReliabilityTests(TestCase):
         DutyShift.objects.create(organization=self.company, technician=self.tech,
                                  start=now-timedelta(hours=1), end=now+timedelta(hours=1))
         self.worker._organization_id = self.company.pk
-        acknowledge_entrapment(self.worker, ticket.pk)
+        acknowledge_entrapment(self.worker, ticket.pk, expected_updated_at=ticket.updated_at.isoformat())
         self.assertTrue(entrapment_acknowledged(ticket))
         from rest_framework.exceptions import PermissionDenied
         new_tech = Technician.objects.create(full_name='Назначенный механик')
@@ -419,10 +419,10 @@ class PushReliabilityTests(TestCase):
         reassigned = add_event(ticket, self.admin, 'reassigned')
         self.assertFalse(entrapment_acknowledged(ticket))
         with self.assertRaises(PermissionDenied):
-            acknowledge_entrapment(self.worker, ticket.pk)
+            acknowledge_entrapment(self.worker, ticket.pk, expected_updated_at=ticket.updated_at.isoformat())
         self.assertFalse(entrapment_acknowledged(ticket))
         for _ in range(2):
-            acknowledge_entrapment(new_worker, ticket.pk)
+            acknowledge_entrapment(new_worker, ticket.pk, expected_updated_at=ticket.updated_at.isoformat())
         self.assertTrue(entrapment_acknowledged(ticket))
         self.assertEqual(ticket.events.filter(action='entrapment_acknowledged', pk__gt=reassigned.pk).count(), 1)
         receipt = TicketDeliveryReceipt.objects.get(event=reassigned)
@@ -468,7 +468,7 @@ class PushReliabilityTests(TestCase):
         self.assertEqual(ticket.events.filter(action='entrapment_acknowledged',pk__gt=event.pk).count(),1)
         incomplete=self.client.post(f'/api/tickets/{ticket.pk}/complete/',{'work_description':'Освободили людей'},format='json')
         self.assertEqual(incomplete.status_code,400,incomplete.data)
-        completed=self.client.post(f'/api/tickets/{ticket.pk}/complete/',{'work_description':'Освободили людей','people_released':True},format='json')
+        completed=self.client.post(f'/api/tickets/{ticket.pk}/complete/',{'work_description':'Освободили людей','people_released':True,'expected_updated_at':shown.data['updated_at']},format='json')
         self.assertEqual(completed.status_code,200,completed.data)
         self.assertEqual(completed.data['status'],'DONE')
 
@@ -491,7 +491,7 @@ class PushReliabilityTests(TestCase):
         assigned=APIClient();assigned.force_authenticate(self.worker)
         self.assertEqual(assigned.post(url,{},format='json').status_code,403)
         duty=APIClient();duty.force_authenticate(shift_user)
-        self.assertEqual(duty.post(url,{},format='json').status_code,200)
+        self.assertEqual(duty.post(url,{'expected_updated_at':changed.data['updated_at']},format='json').status_code,200)
         self.assertEqual(ticket.events.filter(action='entrapment_acknowledged',pk__gt=event.pk).count(),1)
 
     def test_escalation_fallback_yields_to_duty_when_the_existing_shift_starts(self):
@@ -520,7 +520,7 @@ class PushReliabilityTests(TestCase):
             self.assertFalse(assigned.get(url).data['can_acknowledge_entrapment'])
             self.assertTrue(scheduled.get(url).data['can_acknowledge_entrapment'])
             self.assertEqual(assigned.post(url+'acknowledge-entrapment/',{},format='json').status_code,403)
-            self.assertEqual(scheduled.post(url+'acknowledge-entrapment/',{},format='json').status_code,200)
+            self.assertEqual(scheduled.post(url+'acknowledge-entrapment/',{'expected_updated_at':changed.data['updated_at']},format='json').status_code,200)
         self.assertEqual(ticket.events.filter(action='entrapment_acknowledged',pk__gt=event.pk).count(),1)
         self.assertEqual(ticket.events.filter(action='escalated').count(),1)
         self.assertEqual(TicketDeliveryReceipt.objects.get(event=event).recipient_id,self.worker.pk)
@@ -611,7 +611,7 @@ class PushReliabilityTests(TestCase):
         self.assertIn({'id': notice.pk, 'important': True}, signal.data['events'])
         self.assertEqual(observed.get(sound_url, {'after': signal.data['after']}).data['events'], [])
 
-        acknowledged = observed.post(url+'acknowledge-entrapment/', {}, format='json')
+        acknowledged = observed.post(url+'acknowledge-entrapment/', {'expected_updated_at':alarm_content.data['updated_at']}, format='json')
         self.assertEqual(acknowledged.status_code, 200, acknowledged.data)
         event.refresh_from_db()
         original.refresh_from_db()
@@ -637,7 +637,7 @@ class PushReliabilityTests(TestCase):
         event = ticket.events.get(action='created')
         worker = APIClient()
         worker.force_authenticate(self.worker)
-        result = worker.post(f'/api/tickets/{ticket.pk}/acknowledge-entrapment/', {}, format='json')
+        result = worker.post(f'/api/tickets/{ticket.pk}/acknowledge-entrapment/', {'expected_updated_at':ticket.updated_at.isoformat()}, format='json')
         self.assertEqual(result.status_code, 200, result.data)
         ticket.refresh_from_db()
         self.assertEqual(ticket.status, 'NEW')
@@ -757,7 +757,7 @@ class PushReliabilityTests(TestCase):
             transport.assert_not_called()
         pref.entrapment = True
         pref.save(update_fields=['entrapment'])
-        self.assertEqual(self.client.post(f'/api/tickets/{ticket.pk}/acknowledge-entrapment/',{},format='json').status_code,200)
+        self.assertEqual(self.client.post(f'/api/tickets/{ticket.pk}/acknowledge-entrapment/',{'expected_updated_at':ticket.updated_at.isoformat()},format='json').status_code,200)
         self.assertFalse(is_reassigned_alarm(ticket,'created',self.worker.pk,event.pk))
         with patch('pywebpush.webpush') as transport:
             self.assertEqual(deliver_one(row,self.config),'SUPERSEDED')

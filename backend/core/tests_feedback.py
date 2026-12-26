@@ -95,7 +95,7 @@ class FieldFeedbackTests(TestCase):
         self.assertEqual(self.post(path).status_code, 403)
         self.client.force_authenticate(self.peer)
         for _ in range(2):
-            response = self.post(path)
+            response = self.post(path,{'expected_updated_at':self.ticket.updated_at.isoformat()})
             self.assertEqual(response.status_code, 200, response.data)
             self.assertTrue(response.data['entrapment_acknowledged'])
         self.assertEqual(self.ticket.events.filter(action='entrapment_acknowledged').count(), 1)
