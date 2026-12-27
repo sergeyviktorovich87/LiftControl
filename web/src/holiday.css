@@ -1,3 +1,4 @@
+@import './holiday-snow-cap.css';
 /* A self-contained, hit-test-transparent fixed layer above app chrome. */
 .holiday-overlay{position:fixed;inset:0;z-index:65;overflow:hidden;pointer-events:none!important;contain:layout paint style;--holiday-reduced:0}
 .holiday-overlay *{pointer-events:none!important}
@@ -20,15 +21,16 @@
 .holiday-peek-left img{animation-name:holiday-left-peek}
 @keyframes holiday-right-peek{0%,100%{transform:translateX(105%);opacity:0}18%,77%{transform:translateX(0);opacity:1}}
 @keyframes holiday-left-peek{0%,100%{transform:translateX(-105%) scaleX(-1);opacity:0}18%,77%{transform:translateX(0) scaleX(-1);opacity:1}}
-/* Soft snow lies on the duty card border; no padding or geometry changes. */
+/* One continuous snow sprite; the sculpted upper and lower edges stay intact.
+   The lowest drifts are limited to six CSS pixels inside the duty card. */
 body:has(.holiday-overlay) .topbar [data-seasonal-duty]{position:relative;overflow:visible}
 body:has(.holiday-overlay) .topbar [data-seasonal-duty]::after{
- content:"";position:absolute;pointer-events:none;z-index:1;inset:-4px 0 auto;height:9px;border-radius:12px 12px 45% 45%;
- background:
- radial-gradient(ellipse at 2% 55%,#f7fcff 0 38%,#e0effb 44%,transparent 66%) left top/38px 9px repeat-x,
- radial-gradient(ellipse at 48% 0%,#fff 0 34%,#dcebf7 53%,transparent 68%) left 2px/73px 9px repeat-x,
- linear-gradient(180deg,transparent 0,#eaf5ff 21%,#f9fcff 37%,#d6e8f7 62%,transparent 84%);
- filter:drop-shadow(0 1px 1px #6292b455);
+ --snow-cap-height:clamp(16px,2.1vw,22px);
+ content:"";position:absolute;pointer-events:none;z-index:1;
+ inset:calc(6px - var(--snow-cap-height)) -1px auto;
+ height:var(--snow-cap-height);background-image:var(--holiday-snow-cap);
+ background-position:center;background-size:100% 100%;background-repeat:no-repeat;
+ filter:drop-shadow(0 1px 1px #172a3d60);
 }
 :root[data-theme=light] .holiday-particle{background:#80abc9;box-shadow:0 0 2px #8fb7d446}
 :root[data-theme=light] .holiday-flake{background:#739fc0}
