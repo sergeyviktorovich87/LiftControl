@@ -1,0 +1,32 @@
+name: Ticket video diagnostic exact 0.13.143
+on:
+  push:
+    branches: ['test/ticket-video-http-013143']
+permissions:
+  contents: read
+jobs:
+  diagnostic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install exact app and browser tools
+        run: |
+          python -m pip install -r backend/requirements.txt playwright==1.62.0
+          if ! command -v ffmpeg >/dev/null; then timeout 120 sudo apt-get update && timeout 120 sudo apt-get install -y --no-install-recommends ffmpeg; fi
+          timeout 240 python -m playwright install --with-deps chromium webkit
+      - name: Generate synthetic media
+        run: |
+          ffmpeg -loglevel error -f lavfi -i testsrc2=size=128x96:rate=10 -t 1 -c:v libx264 -pix_fmt yuv420p -movflags +faststart -y h264.mp4
+          ffmpeg -loglevel error -f lavfi -i testsrc2=size=128x96:rate=10 -t 1 -c:v libx265 -x265-params pools=none:frame-threads=1:log-level=error -tag:v hvc1 -pix_fmt yuv420p -movflags +faststart -y hevc.mp4
+          ffmpeg -loglevel error -f lavfi -i testsrc2=size=128x96:rate=10 -t 1 -c:v libvpx -pix_fmt yuv420p -y vp8.webm
+      - name: Exact Django API upload and range checks
+        env:
+          DJANGO_DEBUG: "True"
+        working-directory: backend
+        run: python manage.py test core.test_ticket_video_http.TicketVideoHTTP.test_video_http_exact --verbosity 2
+      - name: Native and embedded Chromium playback
+        run: python tests/ticket_video_csp_diagnostic.py
