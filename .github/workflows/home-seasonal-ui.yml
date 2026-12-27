@@ -67,7 +67,7 @@ jobs:
       - run: |
           node web/tool/check-home-seasonal.cjs
           node web/tool/check-home-seasonal.cjs --webkit
-          node web/tool/check-holiday-browser.cjs
+          HOLIDAY_SCREENSHOTS=/tmp node web/tool/check-holiday-browser.cjs
           node web/tool/check-holiday-browser.cjs --webkit
           node web/tool/check-home-seasonal-integration.cjs
           node web/tool/check-home-seasonal-integration.cjs --webkit
@@ -77,5 +77,6 @@ jobs:
           name: liftcontrol-seasonal-preview
           path: |
             /tmp/liftcontrol-season-winter-*.png
+            /tmp/holiday-*.png
             /tmp/liftcontrol-season-vite.log
           if-no-files-found: warn

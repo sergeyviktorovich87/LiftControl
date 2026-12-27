@@ -16,7 +16,16 @@ const origin=process.env.HOLIDAY_ORIGIN||'http://127.0.0.1:5173';
    const overlay=page.locator('[data-holiday-overlay]'),duty=page.locator('[data-seasonal-duty]'),cta=page.getByRole('button',{name:'Новая заявка'});
    assert.equal(await overlay.evaluate(e=>getComputedStyle(e).pointerEvents),'none');
    assert.equal(await overlay.locator('.holiday-particle').count(),38);
-   assert.equal(await duty.evaluate(e=>getComputedStyle(e,'::after').height),'9px');
+   const cap=await duty.evaluate(async e=>{
+    const style=getComputedStyle(e,'::after');
+    const url=style.backgroundImage.match(/^url\(["']?(data:image\/webp;base64,[A-Za-z0-9+/=]+)["']?\)$/)?.[1];
+    if(!url)throw Error('Missing local snow sprite');
+    const img=new Image();img.src=url;await img.decode();
+    return {imageWidth:img.naturalWidth,imageHeight:img.naturalHeight,height:parseFloat(style.height),top:parseFloat(style.top),repeat:style.backgroundRepeat,pointer:style.pointerEvents};
+   });
+   assert.equal(cap.imageWidth,1440);assert.equal(cap.imageHeight,101);
+   assert(cap.height>=16&&cap.height<=22&&cap.top<0&&cap.height+cap.top<=6.1,'Snow is above the upper border and never covers card text');
+   assert.equal(cap.repeat,'no-repeat');assert.equal(cap.pointer,'none');
    const dutyBox=await duty.boundingBox(),ctaBox=await cta.boundingBox();
    await page.clock.fastForward(90_001);
    const peek=overlay.locator('[data-holiday-peek]');
