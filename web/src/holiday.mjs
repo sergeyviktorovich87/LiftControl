@@ -115,18 +115,22 @@ export function mountHoliday(overlay,{effects=true,log=()=>{}}={}){
   sky.append(flake);
  }
  overlay.append(sky);
- const motion=window.matchMedia('(prefers-reduced-motion: reduce)');
+ const query='(prefers-reduced-motion: reduce)';
+ const motion=window.matchMedia(query);
  let next,stop,peek,watch,lastAnchor,idleUntil=0,disposed=false;
  function hidePeek(){
   clearTimeout(stop);watch?.disconnect();watch=undefined;peek?.remove();peek=undefined;
  }
- const canAnimate=()=>effects&&!motion.matches&&!document.hidden;
+ // WebKit can deliver a media-query event after the CSS rule has already changed.
+ // Check both the current query and the computed CSS guard before scheduling.
+ const canAnimate=()=>effects&&!document.hidden&&!window.matchMedia(query).matches&&getComputedStyle(overlay).getPropertyValue('--holiday-reduced').trim()!=='1';
  const canPeek=()=>canAnimate()&&!showing();
  const schedule=()=>{
   clearTimeout(next);
   if(!disposed&&canAnimate())next=setTimeout(attempt,holidayDelay());
  };
  function attempt(){
+  if(!canAnimate()){sync();return;}
   try{
    if(canPeek()&&Date.now()>=idleUntil){
     const found=roomForPeek(lastAnchor);
@@ -163,13 +167,13 @@ export function mountHoliday(overlay,{effects=true,log=()=>{}}={}){
  for(const name of events)window.addEventListener(name,dismiss,{capture:true,passive:true});
  window.visualViewport?.addEventListener('resize',dismiss);
  document.addEventListener('visibilitychange',sync);
- motion.addEventListener?.('change',sync);
+ if(motion.addEventListener)motion.addEventListener('change',sync);else motion.addListener?.(sync);
  sync();log('mounted');
  return ()=>{
   disposed=true;clearTimeout(next);hidePeek();sky.remove();
   for(const name of events)window.removeEventListener(name,dismiss,true);
   window.visualViewport?.removeEventListener('resize',dismiss);
   document.removeEventListener('visibilitychange',sync);
-  motion.removeEventListener?.('change',sync);
+  if(motion.removeEventListener)motion.removeEventListener('change',sync);else motion.removeListener?.(sync);
  };
 }

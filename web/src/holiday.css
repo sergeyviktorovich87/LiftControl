@@ -1,5 +1,5 @@
 /* A self-contained, hit-test-transparent fixed layer above app chrome. */
-.holiday-overlay{position:fixed;inset:0;z-index:65;overflow:hidden;pointer-events:none!important;contain:layout paint style}
+.holiday-overlay{position:fixed;inset:0;z-index:65;overflow:hidden;pointer-events:none!important;contain:layout paint style;--holiday-reduced:0}
 .holiday-overlay *{pointer-events:none!important}
 .holiday-sky{position:absolute;inset:0;overflow:hidden}
 .holiday-particle{position:absolute;top:-12px;left:var(--x);width:var(--size);height:var(--size);border-radius:50%;background:#edf7ff;opacity:0;animation:holiday-snow var(--duration) var(--delay) linear infinite;box-shadow:0 0 3px #cfe7ff40}
@@ -34,4 +34,4 @@ body:has(.holiday-overlay) .topbar [data-seasonal-duty]::after{
 :root[data-theme=light] .holiday-flake{background:#739fc0}
 body:has(.home-alarms,.shade.open,[role=alertdialog]:not([hidden]),[role=dialog]:not([hidden]),dialog[open],.photo-viewer,.ticket-detail-page) .holiday-overlay,
 body:has(.home-alarms,.shade.open,[role=alertdialog]:not([hidden]),[role=dialog]:not([hidden]),dialog[open],.photo-viewer,.ticket-detail-page) .topbar [data-seasonal-duty]::after{display:none}
-@media(prefers-reduced-motion:reduce){.holiday-sky,.holiday-peek{display:none!important}}
+@media(prefers-reduced-motion:reduce){.holiday-overlay{--holiday-reduced:1}.holiday-sky,.holiday-peek{display:none!important}}
