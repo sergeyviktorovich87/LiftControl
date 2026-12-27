@@ -590,11 +590,17 @@ class DutyViewSet(TenantViewSet):
             eligible_assignee(request.user,shift.technician_id)
         if mode != shift.assignment_mode:
             before=shift.assignment_mode
+            before_stamp=shift.updated_at
             shift.assignment_mode=mode
             shift.save(update_fields=['assignment_mode','updated_at'])
             # Only routing changed; an already pending handover remains valid.
             shift.swaps.filter(status='PENDING').update(shift_version=shift.updated_at)
-            audit(request.user,'duty.assignment',shift.pk,{'before':before,'after':mode})
+            audit(request.user,'duty.assignment',shift.pk,{
+                'before':before,'after':mode,
+                'before_updated_at':before_stamp.isoformat(),
+                'after_updated_at':shift.updated_at.isoformat(),
+                'shift_identity':[shift.technician_id,shift.start.isoformat(),shift.end.isoformat()],
+            })
         return Response(shift_data(shift))
 
     @action(detail=True,methods=['post'])

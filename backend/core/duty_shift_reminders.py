@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 from django.db import transaction
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
-from .models import DutyShift, Membership, NotificationInbox, Organization
+from .models import AuditEvent, DutyShift, Membership, NotificationInbox, Organization
 from .notification_preferences import allows
 from .open_ticket_reminders import day_event_id
 from .push_actions import check_push_context
@@ -31,12 +31,47 @@ def mechanics(company, shift):
         technician__active=True, technician__organization=company, role='MECHANIC',
         active=True, user__is_active=True)
 
+def routing_only_since(item, shift):
+    # A shift's routing-only revision does not change who is on duty.
+    # Prove every intervening revision using the event recorded under the
+    # organization's lock. Missing, old, malformed or discontinuous evidence
+    # fails closed, including an actual handover or new schedule revision.
+    if shift.updated_at <= item.created_at:
+        return True
+    stamp = shift.updated_at
+    mode = shift.assignment_mode
+    identity = [shift.technician_id, shift.start.isoformat(), shift.end.isoformat()]
+    events = AuditEvent.objects.filter(
+        organization_id=item.organization_id, action='duty.assignment',
+        object_id=str(shift.pk), created_at__gte=item.created_at,
+    ).order_by('-created_at', '-pk')[:64]
+    for event in events:
+        details = event.details
+        if not isinstance(details, dict) or details.get('shift_identity') != identity:
+            return False
+        if (details.get('before') not in DutyShift.AssignmentMode.values or
+                details.get('after') not in DutyShift.AssignmentMode.values or
+                details.get('before') == details.get('after') or details.get('after') != mode):
+            return False
+        try:
+            before = datetime.fromisoformat(details['before_updated_at'])
+            after = datetime.fromisoformat(details['after_updated_at'])
+        except (KeyError, TypeError, ValueError):
+            return False
+        if before.utcoffset() is None or after.utcoffset() is None or after != stamp or not before < after:
+            return False
+        if before <= item.created_at:
+            return True
+        stamp = before
+        mode = details['before']
+    return False
+
 def current(item, now, *, pending=True):
     day, start, _ = morning(item.organization, now)
     if now < start or item.event_id != day_event_id(item.organization_id, day):
         return None
     shift = active_shift(item.organization, now)
-    if not shift or shift.pk != item.target_id or shift.updated_at > item.created_at:
+    if not shift or shift.pk != item.target_id or not routing_only_since(item, shift):
         return None
     if pending and shift.acknowledged_at:
         return None
