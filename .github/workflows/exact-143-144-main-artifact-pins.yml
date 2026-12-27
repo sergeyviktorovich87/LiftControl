@@ -1,0 +1,65 @@
+name: Exact 0.13.144 main artifact independent pins
+on:
+  push:
+    branches: ['audit/exact-143-144-main-artifact-pins']
+    paths: ['.github/workflows/exact-143-144-main-artifact-pins.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Fetch and authenticate exact source build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = sergeyviktorovich87/LiftControl
+          mkdir -p /tmp/main-artifact
+          cd /tmp/main-artifact
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17966706842" > meta.json
+          python3 -c 'import json; a=json.load(open("meta.json")); assert a["id"]==17966706842 and a["digest"]=="sha256:d2f44e377e92a3325888fdf5dcd7c58a4214a8b4428dae9b333401dff71082c3" and a["workflow_run"]["id"]==52085731376 and a["workflow_run"]["head_branch"]=="main" and a["workflow_run"]["head_sha"]=="ced4e836032b9d40d81358b49710ed602a67e0b7" and a["size_in_bytes"]==262489062 and not a["expired"]'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/52085731376" > run.json
+          python3 -c 'import json; r=json.load(open("run.json")); assert r["id"]==52085731376 and r["head_sha"]=="ced4e836032b9d40d81358b49710ed602a67e0b7" and r["head_branch"]=="main" and r["path"].split("@")[0]==".github/workflows/offline-patch.yml"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/52085731376/jobs" > jobs.json
+          python3 -c 'import json; j={x["name"]:x for x in json.load(open("jobs.json"))["jobs"]}; assert j["patch"]["conclusion"]==j["stock-install"]["conclusion"]=="success"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17966706842/zip" > candidate.zip
+          printf '%s  %s\n' d2f44e377e92a3325888fdf5dcd7c58a4214a8b4428dae9b333401dff71082c3 candidate.zip | sha256sum --check --strict -
+          curl --disable -fLsS --retry 3 --proto '=https' --proto-redir '=https' --max-time 120 -o old.zip https://github.com/$GITHUB_REPOSITORY/releases/download/v0.13.143/LiftControl-v0.13.143-update.zip
+          curl --disable -fLsS --retry 3 --proto '=https' --proto-redir '=https' --max-time 120 -o old.intoto.jsonl https://github.com/$GITHUB_REPOSITORY/releases/download/v0.13.143/LiftControl-v0.13.143-update.zip.intoto.jsonl
+          printf '%s  %s\n' 5ed8a504730f60e2eeac692cb5d195195eb21bc533663d0b041fdd0a208d2f76 old.zip 276ef2360195e9fe33dcd59b2e48db19561521fe9611eafb23eeb2230c4511d3 old.intoto.jsonl | sha256sum --check --strict -
+          gh attestation verify old.zip --bundle old.intoto.jsonl --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/offline-patch.yml" --source-ref refs/heads/main --source-digest dbb423c593d1bcdeb09b722c68c05d2d167186b5 --deny-self-hosted-runners
+          python3 - <<'PY'
+          import zipfile, hashlib, io, json, tarfile
+          def digest(b):return hashlib.sha256(b).hexdigest()
+          with zipfile.ZipFile('candidate.zip') as z, zipfile.ZipFile(io.BytesIO(z.read('LiftControl-v0.13.144-update.zip'))) as x, zipfile.ZipFile('old.zip') as old:
+              root='LiftControl-v0.13.144-update/'
+              zipname='LiftControl-v0.13.144-update.zip'
+              imgname='LiftControl-v0.13.144-server-image.tar.gz'
+              assert set(z.namelist())=={zipname,imgname}
+              manifest=x.read(root+'PATCH.sha256')
+              rows=manifest.decode().splitlines()
+              for line in rows:
+                  h,n=line.split('  ',1)
+                  assert digest(x.read(root+n.removeprefix('./')))==h,n
+              assert x.read(root+'SOURCE_COMMIT.txt').decode().strip()=='ced4e836032b9d40d81358b49710ed602a67e0b7'
+              assert x.read(root+'VERSION.txt').decode().strip()=='0.13.144'
+              def files(a):return {n.split('/',1)[1]:digest(a.read(n)) for n in a.namelist() if '/core/migrations/' in n and not n.endswith('/')}
+              assert files(x)==files(old)
+              assert not any(n.lower().endswith('.apk') for n in x.namelist())
+              spec=json.loads(x.read(root+'SERVER_IMAGE.json'))
+              with z.open(imgname) as f:assert hashlib.file_digest(f,'sha256').hexdigest()==spec['sha256']
+              assert z.getinfo(imgname).file_size==spec['bytes']
+              with tarfile.open(fileobj=z.open(imgname),mode='r:gz') as t:
+                  entry=json.load(t.extractfile('manifest.json'))[0]
+                  config=t.extractfile(entry['Config']).read()
+                  assert 'sha256:'+digest(config)==spec['config_id']
+                  assert 'BUILD_COMMIT=ced4e836032b9d40d81358b49710ed602a67e0b7' in json.loads(config)['config']['Env']
+                  idx=json.load(t.extractfile('index.json'))
+                  assert spec['image_id'] in [m['digest'] for m in idx['manifests']]
+                  assert 'sha256:'+digest(t.extractfile('blobs/sha256/'+spec['image_id'].split(':')[1]).read())==spec['image_id']
+              assert spec['image_id']=='sha256:3691acdd3f7b58cf1b398e24d3af76355c11f44e59b4104f190c05eca6b2d4b4'
+              print('EXACT_MAIN_ARTIFACT_PINS',json.dumps({'zip_sha256':digest(z.read(zipname)), 'manifest_sha256':digest(manifest),'image_sha256':spec['sha256'],'config_id':spec['config_id'],'image_id':spec['image_id'],'manifest_entries':len(rows),'migration_files':len(files(x)),'source':'ced4e836032b9d40d81358b49710ed602a67e0b7'}))
+          PY
