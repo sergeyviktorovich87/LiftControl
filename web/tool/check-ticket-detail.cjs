@@ -9,7 +9,7 @@ const origin=process.env.TICKET_ORIGIN||'http://127.0.0.1:5173';
  try{
  for(const role of ['ASSIGNEE','ADMIN','READER','DUTY']){
   const context=await browser.newContext({viewport:{width:1440,height:1000},locale:'ru-RU',isMobile:true,hasTouch:true});await context.addInitScript(()=>Object.defineProperty(navigator,'standalone',{get:()=>true,configurable:true}));page=await context.newPage();const errors=[],writes=[],uploads=[];page.on('pageerror',e=>errors.push(e.message));
-  const admin=role==='ADMIN',worker=role==='ASSIGNEE',duty=role==='DUTY';let lostUpload=false,videoFailure=false,videoRequests=0;
+  const admin=role==='ADMIN',worker=role==='ASSIGNEE',duty=role==='DUTY';let lostUpload=false,videoFailure=false,videoRequests=0,videoGate=null,releaseVideo=null,ticketDenied=false;
   const profile={id:1,name:'Владимир',role:admin?'ADMIN':'MECHANIC',organization:'Эверест',organization_id:1,organizations:[],timezone:'Asia/Chita',csrf:'fixture',can_create_ticket:admin||duty,can_manage:admin,can_manage_access:admin,on_duty:duty,technician:admin?null:1,notification_counts_api:1};
   let ticket={id:248,building:1,elevator:duty?null:10,address:'50 лет Октября, 265/2',elevator_factory_number:duty?'':'AM-2041',elevator_label:duty?'Лифт не уточнён':'AM-2041',title:'Не закрываются двери кабины',description:'Двери открываются повторно после команды закрытия. Лифт не уезжает с первого этажа.',status:admin||duty?'NEW':'IN_PROGRESS',priority:duty?'ENTRAPMENT':'NORMAL',created_by:9,created_by_name:'Диспетчер',created_at:'2026-11-27T00:12:00Z',accepted_at:worker?'2026-11-27T00:18:00Z':null,assigned_to:1,technician_name:'Владимир Шатравка',photos:[],repair:'',delivery:{state:'read',read_at:'2026-11-27T00:18:00Z'},entrapment_acknowledged:false};
   const flags=()=>({...ticket,can_change_type:(admin||worker||duty)&&['NEW','IN_PROGRESS','STOPPED','LONG_REPAIR'].includes(ticket.status),can_accept:duty&&ticket.status==='NEW',can_acknowledge_entrapment:duty&&ticket.status==='NEW',can_complete:admin&&['NEW','IN_PROGRESS','STOPPED','LONG_REPAIR'].includes(ticket.status)||(worker||duty)&&['IN_PROGRESS','STOPPED','LONG_REPAIR'].includes(ticket.status),can_stop:(worker||duty)&&!!ticket.elevator&&ticket.status==='IN_PROGRESS',can_resume:(worker||duty)&&['STOPPED','LONG_REPAIR'].includes(ticket.status),can_assign:(admin||duty)&&ticket.status==='NEW',can_cancel:admin||duty&&ticket.status!=='DONE',can_identify_lift:(admin||duty)&&!ticket.elevator&&['NEW','IN_PROGRESS'].includes(ticket.status)});
@@ -24,13 +24,17 @@ const origin=process.env.TICKET_ORIGIN||'http://127.0.0.1:5173';
    else if(path==='elevators/')value=[{id:10,building:1,active:true,factory_number:'AM-2041',entrance:'2'},{id:20,building:2,active:true,factory_number:'OTHER'}];
    else if(path==='technicians/')value=[{id:1,full_name:'Владимир Шатравка',active:true,can_receive_tasks:true},{id:2,full_name:'Иван Кантемиров',active:true,can_receive_tasks:true}];
    else if(path==='tickets/')value=[flags()];
-   else if(path==='tickets/248/')value={...flags(),assignee_avatar_url:'/api/staff/1/avatar/?organization=1&v=fixture'};
+   else if(path==='tickets/248/'){
+    if(ticketDenied){await route.fulfill({status:403,contentType:'application/json',body:JSON.stringify({detail:'Access revoked'})});return;}
+    value={...flags(),assignee_avatar_url:'/api/staff/1/avatar/?organization=1&v=fixture'};
+   }
    else if(path==='staff/1/avatar/'){await route.fulfill({contentType:'image/png',body:png});return;}
    else if(path==='tickets/248/history/')value=log;
    else if(path==='media/video/download/'||path==='media/webm/download/'){
      const bytes=path==='media/video/download/'?mp4:webm,mime=bytes===mp4?'video/mp4':'video/webm';
      const headers={'content-security-policy':"default-src 'none'; sandbox",'cache-control':'private, no-store','x-content-type-options':'nosniff','accept-ranges':'bytes'};
      assert.equal(new URL(req.url()).searchParams.get('organization'),'1');videoRequests++;
+     if(videoGate)await videoGate;
      if(videoFailure){await route.fulfill({status:503,contentType:'text/plain',body:'Temporary failure'});return;}
      const range=req.headers()['range'],match=range?.match(/^bytes=(\d+)-(\d*)$/);
      if(match){const start=Number(match[1]),end=match[2]?Math.min(Number(match[2]),bytes.length-1):bytes.length-1;await route.fulfill({status:206,contentType:mime,headers:{...headers,'content-range':`bytes ${start}-${end}/${bytes.length}`},body:bytes.subarray(start,end+1)});}
@@ -96,6 +100,7 @@ const origin=process.env.TICKET_ORIGIN||'http://127.0.0.1:5173';
    await videoDialog.waitFor({timeout:5000});
    assert.equal(context.pages().length,1,'Ticket video must stay in PWA');
    const video=videoDialog.locator('video');
+   assert.equal(await video.getAttribute('aria-label'),'Видео заявки');assert.equal(await video.getAttribute('tabindex'),'0');
    await page.waitForFunction(()=>{const v=document.querySelector('.photo-viewer video');return v?.readyState>=1&&v.duration>.5;});
    assert(await video.evaluate(v=>v.play().then(()=>true)));
    await page.waitForFunction(()=>document.querySelector('.photo-viewer video')?.currentTime>0);
@@ -103,18 +108,29 @@ const origin=process.env.TICKET_ORIGIN||'http://127.0.0.1:5173';
    await videoDialog.getByRole('button',{name:'Назад',exact:true}).click();
    await videoDialog.waitFor({state:'hidden'});
    await dialog.waitFor();
-   videoFailure=true;await attachment.click();await videoDialog.waitFor();
+   videoFailure=true;videoGate=new Promise(resolve=>{releaseVideo=resolve;});
+   await attachment.click();await videoDialog.waitFor();await video.focus();
+   await videoDialog.getByRole('status').getByText('Загрузка задерживается. Повторить или скачать.',{exact:true}).waitFor({timeout:18000});
+   assert.equal(await videoDialog.locator('.video-stage-notice').evaluate(el=>getComputedStyle(el).pointerEvents),'none');
+   assert(await video.evaluate(el=>document.activeElement===el),'Slow load and background refresh must preserve video focus');
+   releaseVideo();videoGate=null;
    await videoDialog.getByRole('alert').getByText('Не удалось открыть видео',{exact:true}).waitFor();
+   assert(await videoDialog.getByRole('button',{name:'Повторить',exact:true}).evaluate(el=>document.activeElement===el),'Failed focused player transfers focus to Retry');
    const download=new URL(await videoDialog.getByRole('link',{name:'Скачать файл'}).getAttribute('href'));
    assert.equal(download.searchParams.get('organization'),'1');assert.equal(download.searchParams.get('download'),'1');
    videoFailure=false;await videoDialog.getByRole('button',{name:'Повторить',exact:true}).click();
+   assert(await video.evaluate(el=>document.activeElement===el),'Retry restores video focus');
    await page.waitForFunction(()=>{const v=document.querySelector('.photo-viewer video');return v?.readyState>=1&&v.duration>.5;});
    await videoDialog.getByRole('button',{name:'Назад',exact:true}).click();await videoDialog.waitFor({state:'hidden'});await dialog.waitFor();
+   videoGate=new Promise(resolve=>{releaseVideo=resolve;});
    await dialog.locator('.ticket-gallery a[title="Видео без миниатюры"]').click();
-   await videoDialog.waitFor();
+   await videoDialog.waitFor();await video.evaluate(el=>el.dispatchEvent(new Event('stalled')));
+   const delayedRetry=videoDialog.getByRole('button',{name:'Повторить',exact:true});
+   await delayedRetry.waitFor();await delayedRetry.focus();releaseVideo();videoGate=null;
    await page.waitForFunction(()=>{const v=document.querySelector('.photo-viewer video');return v?.readyState>=1&&v.duration>.5;});
    assert(await video.evaluate(v=>v.play().then(()=>true)));
    await page.waitForFunction(()=>document.querySelector('.photo-viewer video')?.currentTime>0);
+   assert(await video.evaluate(el=>document.activeElement===el),'Ready player retains focus when previously focused delayed Retry disappears');
    await videoDialog.getByRole('button',{name:'Назад',exact:true}).click();await videoDialog.waitFor({state:'hidden'});await dialog.waitFor();
    console.log('PASS ticket H264/VP8 video metadata, playback, same-org URL, protected CSP, transient failure, retry and original download');
    await dialog.getByRole('button',{name:'Открыть карточку лифта'}).click();
@@ -154,6 +170,14 @@ const origin=process.env.TICKET_ORIGIN||'http://127.0.0.1:5173';
    await dialog.getByLabel('Добавить комментарий',{exact:true}).fill('Проверка хронологии');await dialog.getByRole('button',{name:'Отправить комментарий',exact:true}).click();await dialog.getByText('Комментарий сохранён.',{exact:true}).waitFor();assert((await dialog.locator('.ticket-timeline-row').first().innerText()).includes('Проверка хронологии'));
    await dialog.getByRole('button',{name:'Добавить результат',exact:true}).click();let action=page.getByRole('dialog',{name:'Результат ремонта',exact:true});await action.waitFor();assert.equal(await dialog.isVisible(),false,'The ticket is hidden while its mobile action is open');await action.getByLabel('Выполненные работы',{exact:true}).fill('Отрегулирован привод, проверены двери.');await action.getByRole('button',{name:'Назад к заявке',exact:true}).click();await dialog.getByRole('button',{name:'Добавить результат',exact:true}).click();action=page.getByRole('dialog',{name:'Результат ремонта',exact:true});assert.equal(await action.getByLabel('Выполненные работы',{exact:true}).inputValue(),'Отрегулирован привод, проверены двери.');
    await action.getByLabel('Фотографии ремонта (необязательно)',{exact:true}).setInputFiles({name:'repair.png',mimeType:'image/png',buffer:png});await action.getByRole('button',{name:'Сохранить результат и завершить',exact:true}).click();await action.getByRole('alert').waitFor();assert.equal(writes.filter(w=>w.path.endsWith('/complete/')).length,0,'Failed attachment cannot complete a ticket');await action.getByRole('button',{name:'Сохранить результат и завершить',exact:true}).click();await action.waitFor({state:'hidden'});await dialog.getByRole('heading',{name:'Выполненные работы',exact:true}).waitFor();assert.equal(ticket.status,'DONE');assert.equal(uploads.length,2);assert.equal(uploads[0],uploads[1]);assert.equal(await dialog.getByRole('button',{name:'Добавить результат',exact:true}).count(),0);
+   await dialog.locator('.ticket-gallery a[title="Видео заявки"]').click();
+   const revocationViewer=page.getByRole('dialog',{name:'Просмотр видео',exact:true});
+   await revocationViewer.waitFor();
+   ticketDenied=true;
+   await revocationViewer.waitFor({state:'hidden',timeout:18000});
+   await dialog.waitFor({state:'hidden'});
+   assert.equal(await page.locator('#root').evaluate(el=>el.inert),false,'Access revocation closes viewer and releases inert root');
+   console.log('PASS ticket video closes on ticket access revocation');
   }else if(admin){
    await dialog.getByRole('button',{name:'Ещё действия',exact:true}).click();await dialog.getByRole('button',{name:'Назначить исполнителя',exact:true}).click();let action=page.getByRole('dialog',{name:'Назначить исполнителя',exact:true});await action.getByLabel('Механик',{exact:true}).selectOption('2');await action.getByLabel('Причина переназначения',{exact:true}).fill('Замена по графику');await action.getByRole('button',{name:'Назначить',exact:true}).click();await action.waitFor({state:'hidden'});assert.equal(ticket.assigned_to,2);
    await dialog.getByRole('button',{name:'Ещё действия',exact:true}).click();await dialog.getByRole('button',{name:'Отменить заявку',exact:true}).click();action=page.getByRole('dialog',{name:'Отменить заявку',exact:true});assert(await action.getByRole('button',{name:'Отменить с причиной',exact:true}).isDisabled());await action.getByLabel('Обязательная причина',{exact:true}).fill('Дублирующее обращение');await action.getByRole('button',{name:'Отменить с причиной',exact:true}).click();await action.waitFor({state:'hidden'});assert.equal(ticket.status,'CANCELED');

@@ -1,5 +1,5 @@
 import {lockBodyScroll} from './scrollLock';
-import React,{useEffect,useRef,useState} from 'react';
+import React,{useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import {ArrowLeft,ChevronLeft,ChevronRight,Download,ExternalLink,ImageOff} from 'lucide-react';
 import {record} from './api';
@@ -32,7 +32,47 @@ function Stage({asset}){
 }
 function VideoStage({asset}){
  const [state,setState]=useState('loading'),[attempt,setAttempt]=useState(0);
- return <div className="photo-stage">{state==='loading'&&<p role="status">Загрузка видео…</p>}{state==='error'?<div className="photo-error" role="alert"><ImageOff size={32}/><p>Не удалось открыть видео</p><small>Проверьте подключение, доступ к файлу или скачайте оригинал для просмотра в другом плеере.</small><button type="button" onClick={()=>{setAttempt(value=>value+1);setState('loading');}}>Повторить</button></div>:<video key={attempt} className="file-viewer-video" src={asset.url} controls playsInline preload="metadata" onLoadedMetadata={()=>setState('ready')} onError={()=>{setState('error');record('media','video-viewer','load-error');}}/>}</div>;
+ const video=useRef(null),retryButton=useRef(null),nextFocus=useRef(null);
+ const attachVideo=useCallback(node=>{
+  const previous=video.current;
+  video.current=node;
+  if(previous&&previous!==node)queueMicrotask(()=>{
+   // React StrictMode can detach and reattach this same DOM node synchronously.
+   if(video.current!==previous){previous.pause();previous.removeAttribute('src');previous.load();}
+  });
+ },[]);
+ useEffect(()=>{
+  if(state!=='loading')return;
+  const timer=setTimeout(()=>setState(value=>value==='loading'?'delayed':value),12000);
+  return()=>clearTimeout(timer);
+ },[state,attempt]);
+ useLayoutEffect(()=>{
+  if(nextFocus.current==='retry'&&retryButton.current){nextFocus.current=null;retryButton.current.focus({preventScroll:true});}
+  else if(nextFocus.current==='video'&&video.current){nextFocus.current=null;video.current.focus({preventScroll:true});}
+ },[state,attempt]);
+ const retry=()=>{
+  nextFocus.current='video';setState('loading');setAttempt(value=>value+1);
+ };
+ const ready=event=>{
+  if(video.current!==event.currentTarget)return;
+  if(retryButton.current===document.activeElement)nextFocus.current='video';
+  setState('ready');
+ };
+ const slow=event=>{if(video.current===event.currentTarget&&event.currentTarget.readyState<3)setState('delayed');};
+ const failed=event=>{
+  const node=event.currentTarget;
+  if(video.current!==node)return;
+  if(node===document.activeElement||node.contains(document.activeElement)||retryButton.current===document.activeElement)nextFocus.current='retry';
+  setState('error');record('media','video-viewer','load-error');
+ };
+ return <div className="photo-stage video-stage">
+  {state==='loading'&&<p className="video-stage-notice" role="status">Загрузка видео…</p>}
+  {state==='delayed'&&<div className="video-stage-notice"><p role="status">Загрузка задерживается. Повторить или скачать.</p><button ref={retryButton} type="button" onClick={retry}>Повторить</button></div>}
+  {state==='error'?<div className="photo-error" role="alert"><ImageOff size={32}/><p>Не удалось открыть видео</p><small>Проверьте подключение, доступ к файлу или скачайте оригинал для просмотра в другом плеере.</small><button ref={retryButton} type="button" onClick={retry}>Повторить</button></div>:<video ref={attachVideo} key={attempt} className="file-viewer-video" tabIndex={0} aria-label={asset.name||'Видео'} src={asset.url} controls playsInline preload="metadata" onLoadedData={ready} onCanPlay={ready} onPlaying={ready} onStalled={slow} onWaiting={slow} onError={failed}/>}
+ </div>;
+}
+function findTicketVideoAnchor(view){
+ return view.ticketRoot?.isConnected?[...view.ticketRoot.querySelectorAll('.ticket-gallery a[data-file-kind="video"]')].find(anchor=>safeFileUrl(anchor.href)===view.items[0].url):undefined;
 }
 function Viewer({view,onClose}){
  const [index,setIndex]=useState(view.index||0),dialog=useRef();
@@ -40,15 +80,25 @@ function Viewer({view,onClose}){
  useEffect(()=>{
   const root=document.getElementById('root'),wasInert=root?.inert,unlock=lockBodyScroll();
   if(root)root.inert=true;dialog.current?.querySelector('button')?.focus({preventScroll:true});
-  return()=>{unlock();if(root)root.inert=wasInert;if(view.focus?.isConnected)view.focus.focus({preventScroll:true});};
+  return()=>{unlock();if(root)root.inert=wasInert;const focus=view.focus?.isConnected?view.focus:findTicketVideoAnchor(view);focus?.focus({preventScroll:true});};
  },[]);
+ useEffect(()=>{
+  // Only a ticket-backed video is tied to the source ticket's lifetime.
+  // Refreshes can replace individual attachment nodes; do not close for that.
+  if(!view.ticketRoot)return;
+  const verify=()=>{if(!findTicketVideoAnchor(view))onClose();};
+  const observer=new MutationObserver(verify);
+  observer.observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['href','data-file-kind']});
+  verify();
+  return()=>observer.disconnect();
+ },[view.ticketRoot]);
  const asset=view.items[index],move=delta=>setIndex(old=>(old+delta+view.items.length)%view.items.length);
  const keydown=event=>{
   if(event.key==='Escape'){event.preventDefault();event.stopPropagation();navigation.back();}
   if(view.kind==='image'&&(event.key==='ArrowLeft'||event.key==='ArrowRight')){event.preventDefault();move(event.key==='ArrowLeft'?-1:1);}
   if(event.key==='Tab'){
    const controls=[...dialog.current.querySelectorAll('button,a,iframe,video')].filter(element=>!element.disabled&&element.getClientRects().length),first=controls[0],last=controls.at(-1);
-   if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}
+   if(view.kind==='video'&&!dialog.current.contains(document.activeElement)){event.preventDefault();(event.shiftKey?last:first)?.focus();}else if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}
    event.stopPropagation();
   }
  };
@@ -73,7 +123,7 @@ export default function MediaViewer(){
     event.preventDefault();event.stopPropagation();open({kind:'pdf',items:[{url,name:anchor.textContent.trim()||'Документ PDF'}],focus:anchor});return;
    }
    if(anchor.dataset.fileKind==='video'){
-    event.preventDefault();event.stopPropagation();open({kind:'video',items:[{url,name:anchor.title||anchor.textContent.trim()||'Видео'}],focus:anchor});return;
+    event.preventDefault();event.stopPropagation();open({kind:'video',items:[{url,name:anchor.title||anchor.textContent.trim()||'Видео'}],focus:anchor,ticketRoot:anchor.closest('.ticket-detail-page')});return;
    }
    if(!anchor.querySelector('img')||anchor.querySelector('.ticket-play'))return;
    const gallery=anchor.closest('.ticket-gallery,.chat-attachments,.comm-photos,.media-grid,.nameplate-grid,.messenger-photo-library,.nameplate-photos')||anchor.parentElement;
@@ -85,5 +135,5 @@ export default function MediaViewer(){
   document.addEventListener('click',click,true);window.addEventListener('liftcontrol-open-file',file);
   return()=>{document.removeEventListener('click',click,true);window.removeEventListener('liftcontrol-open-file',file);};
  },[]);
- return view?<Viewer key={view.token} view={view} onClose={()=>setView(null)}/>:null;
+ return view?<Viewer key={view.token} view={view} onClose={()=>setView(old=>old?.token===view.token?null:old)}/>:null;
 }
