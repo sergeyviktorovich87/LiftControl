@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {DEFAULT_APPEARANCE,normalizeAppearance,readAppearance,readAppearanceRecord,resolveAppearance,editAppearanceRecord,hasPersonalAppearance,writeAppearanceRecord,appearanceMetadataKey,appearanceKey,appearanceVariables,contrastRatio,PALETTES} from '../src/appearance.js';
 test('untrusted stored preferences cannot inject CSS or exceed readable scale bounds',()=>{
  const value=normalizeAppearance({mode:'url(https://attacker)',color:'#fff;background:red',font:'url(https://attacker)',scale:10000,density:'tiny',contrast:'true'});
- assert.deepEqual(value,{mode:'dark',color:'#2563eb',font:'system',scale:140,density:'normal',contrast:false,wallpaper:'city',wallpaperTransparency:75,customWallpaper:'',season:'off',seasonMotion:true});
+ assert.deepEqual(value,{mode:'dark',color:'#2563eb',font:'system',scale:140,density:'normal',contrast:false,wallpaper:'city',wallpaperTransparency:75,customWallpaper:'',season:'off',seasonMotion:true,holiday:true});
  assert.equal(normalizeAppearance({scale:NaN}).scale,100);assert.equal(normalizeAppearance({scale:1}).scale,90);
 });
 test('preferences are separate for accounts and organizations and tolerate blocked storage',()=>{
@@ -16,7 +16,7 @@ test('default appearance fills missing fields without replacing personal choices
  const user={id:1,organization_id:1};
  assert.deepEqual(readAppearance(user,{getItem:()=>null}),{
   mode:'dark',color:'#2563eb',font:'system',scale:100,density:'normal',contrast:false,
-  wallpaper:'city',wallpaperTransparency:75,customWallpaper:'',season:'off',seasonMotion:true,
+  wallpaper:'city',wallpaperTransparency:75,customWallpaper:'',season:'off',seasonMotion:true,holiday:true,
  });
  assert.deepEqual(normalizeAppearance({}),DEFAULT_APPEARANCE);
  const personal={mode:'light',color:'#237651',scale:130,density:'compact',wallpaper:'none',wallpaperTransparency:88};
@@ -93,7 +93,7 @@ function memoryStorage(){
 }
 function oldShell(user,storage,changes){
  const prior=JSON.parse(storage.getItem(appearanceKey(user)));
- const {season,seasonMotion,...flat}=normalizeAppearance({...prior,...changes});
+ const {season,seasonMotion,holiday,...flat}=normalizeAppearance({...prior,...changes});
  storage.setItem(appearanceKey(user),JSON.stringify(flat));
  return prior;
 }

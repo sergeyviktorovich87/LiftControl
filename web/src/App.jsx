@@ -16,6 +16,7 @@ import HomeTickets from './HomeTickets';
 import NewTicketNotice,{NEW_TICKET_NOTICE_LIFETIME} from './NewTicketNotice';
 import TopbarDuty from './TopbarDuty';
 import HomeSeasonalDecoration from './HomeSeasonalDecoration';
+import HolidayDecoration,{useHolidayActive} from './HolidayDecoration';
 import PwaSwipeHint,{usePwaSwipeMenu} from './PwaSwipeHint';
 import StaffDirectory from './StaffDirectory';
 import {useNotificationSounds} from './notificationSounds';
@@ -97,6 +98,7 @@ export default function App(){
  const [reminderView,setReminderView]=useState(mineReminderRoute);
  const [user,setUser]=useState(null),[data,setData]=useState(initialData),[page,setPage]=useState(nav.some(n=>n[0]===pageFromHash())?pageFromHash():'home'),[menu,setMenu]=useState(false),[search,setSearch]=useState(''),[error,setError]=useState(''),[loading,setLoading]=useState(true),[modals,setModals]=useState([]),[notice,setNotice]=useState('');
  const [appearance,saveAppearance]=useAppearance(user);
+ const holidayActive=useHolidayActive(Boolean(user)&&appearance.holiday!==false,user?.timezone);
  const swipeMenu=usePwaSwipeMenu();
  const modal=modals.at(-1);
  const setModal=useCallback(value=>setModals(old=>{const next=typeof value==='function'?value(old.at(-1)):value;return next?[{...next,viewKey:crypto.randomUUID()}]:[];}),[]);
@@ -400,9 +402,9 @@ export default function App(){
  const heading=page==='parts'&&user?.warehouse_api?'Склад':nav.find(n=>n[0]===page)?.[1]||'Главная';
  if(!user&&loading)return <div className="boot"><ArrowUp/><h1>Рабочая панель</h1><p>Загрузка рабочего пространства…</p></div>;
  if(!user)return <div className="boot"><h1>Вход в рабочую панель</h1><p className="error">{error||'Нет доступа к организации.'}</p><a className="button primary" href="/login/">Войти</a><button onClick={()=>load()}>Повторить</button></div>;
- const seasonalHome=page==='home'&&!user.commissioning_only&&Boolean(appearance.season)&&appearance.season!=='off';
- const holdSeasonal=seasonalHome&&(menu||Boolean(modal)||releaseHistoryOpen||data.tickets.some(ticket=>
-   (ticket.priority==='ENTRAPMENT'||ticket.priority==='EMERGENCY')&&ticket.status!=='DONE'&&ticket.status!=='CANCELED'));
+ const seasonalHome=!holidayActive&&page==='home'&&!user.commissioning_only&&Boolean(appearance.season)&&appearance.season!=='off';
+ const holdSeasonal=menu||Boolean(modal)||releaseHistoryOpen||data.tickets.some(ticket=>
+   (ticket.priority==='ENTRAPMENT'||ticket.priority==='EMERGENCY')&&ticket.status!=='DONE'&&ticket.status!=='CANCELED');
  return <><WallpaperBackdrop value={appearance} workspace/><PwaSwipeHint enabled={swipeMenu&&!menu&&!modal}/>{menu&&<MenuBackLayer onClose={()=>setMenu(false)}/>}<MediaViewer key={countScope}/><div className={'shade '+(menu?'open':'')} onClick={()=>setMenu(false)}/><Sidebar sidebarRef={sidebar} user={user} appearance={appearance} open={menu} settingsActive={page==='settings'}
   onClose={()=>setMenu(false)} onNavigate={go} onReleaseHistory={PREVIEW?null:()=>{setMenu(false);setReleaseHistoryOpen(true);}}>
   {navGroups.map(group=><div className="drawer-nav-group" key={group[0][0]}>
@@ -483,6 +485,7 @@ export default function App(){
  {page==='reports'&&<><Heading kicker="АНАЛИТИКА" title="Отчёты" description="Показатели по загруженным данным организации"><button onClick={()=>csv('requests.csv',[['Заявка','Адрес','Лифт','Статус','Выполненные работы'],...data.tickets.map(t=>[t.id,t.address,(t.elevator_label||t.elevator_factory_number||'Лифт не уточнён'),t.status,t.repair])])}><Download size={17}/>Выгрузить заявки</button></Heading><div className="metrics">{[['Лифтов на обслуживании',data.elevators.filter(e=>e.active).length],['Механиков',data.technicians.filter(t=>t.active).length],['Всего заявок',data.tickets.length],['Выполнено',data.tickets.filter(t=>t.status==='DONE').length],['Работ ТО выполнено',data.maintenance.filter(t=>t.completed_at).length],...(canAccessWarehouse(user)?[['Запчастей ожидается',data.parts.filter(t=>['NEW','APPROVED','ORDERED'].includes(t.status)).length]]:[])].map(([n,v])=><div key={n}><small>{n}</small><strong>{v}</strong></div>)}</div>{canAccessDocumentation(user)&&<p className="notice">Журнал отдельного лифта доступен в его карточке. Для печати выберите нужный период.</p>}</>}
  {page==='settings'&&<SettingsPage key={user.organization_id} user={user} data={data} onChanged={load} onAvatarChange={avatar_url=>setUser(current=>current?.id===user.id?{...current,avatar_url}:current)} appearance={appearance} onAppearance={saveAppearance} onNotice={setNotice} onLogout={logoutNow} onPreviewRole={value=>setUser(previewRole(value))}/>}
  <footer className="page-footer">{PREVIEW?'Макет интерфейса · демоданные · изменения до перезагрузки':user.organization} <span>Web {webPackage.version}</span></footer></main></PresenceProvider></div>
+ <HolidayDecoration active={holidayActive} effects={appearance.seasonMotion!==false} suspended={holdSeasonal} scopeKey={countScope} page={page}/>
  <WhatsNew manual={releaseHistoryOpen&&!menu&&!modal} onManualClose={()=>setReleaseHistoryOpen(false)} ready={!PREVIEW&&!loading&&!menu&&!modal&&(page==='home'||page==='commissioning')&&(!new URLSearchParams(location.search).has('ticket')||openedTicket.current)}/>
  {modals.map((modal,index)=><div key={modal.viewKey} hidden={index!==modals.length-1}>{['delete-building','delete-elevator'].includes(modal?.type)
    ? <DeleteObject type={modal.type} item={modal.item} onClose={()=>closeModal(modal.viewKey)} onSaved={()=>load(true)}/>

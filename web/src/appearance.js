@@ -1,6 +1,6 @@
 export const DEFAULT_APPEARANCE=Object.freeze({
  mode:'dark',color:'#2563eb',font:'system',scale:100,density:'normal',contrast:false,
- wallpaper:'city',wallpaperTransparency:75,customWallpaper:'',season:'off',seasonMotion:true,
+ wallpaper:'city',wallpaperTransparency:75,customWallpaper:'',season:'off',seasonMotion:true,holiday:true,
 });
 export const FONT_FAMILIES={system:'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif',inter:'Inter, Arial, sans-serif',roboto:'Roboto, Arial, sans-serif',pt:'"PT Sans", Arial, sans-serif'};
 export const SEASONS=[['off','Без сезона'],['winter','Зима'],['spring','Весна'],['summer','Лето'],['autumn','Осень']];
@@ -26,7 +26,7 @@ export function normalizeAppearance(input){
   scale:Number.isFinite(v.scale)?Math.max(90,Math.min(140,Math.round(v.scale))):DEFAULT_APPEARANCE.scale,
   density:['compact','normal','spacious'].includes(v.density)?v.density:DEFAULT_APPEARANCE.density,
   contrast:v.contrast===true,wallpaper,wallpaperTransparency,customWallpaper,
-  season:SEASONS.some(([id])=>id===v.season)?v.season:'off',seasonMotion:v.seasonMotion!==false,
+  season:SEASONS.some(([id])=>id===v.season)?v.season:'off',seasonMotion:v.seasonMotion!==false,holiday:v.holiday!==false,
  };
 }
 export function appearanceKey(user){return user?.id&&user?.organization_id?`workspace.appearance.v1:${user.id}:${user.organization_id}`:null;}
@@ -37,7 +37,7 @@ export const appearanceMetadataKey=user=>appearanceKey(user)?appearanceKey(user)
 function plain(input){return input&&typeof input==='object'&&!Array.isArray(input)?input:{};}
 function acceptedValues(input, personal=false){
  const v=plain(input),valid=normalizeAppearance(v);
- const allowed=appearanceFields.filter(key=>personal||!['customWallpaper','seasonMotion'].includes(key));
+ const allowed=appearanceFields.filter(key=>personal||!['customWallpaper','seasonMotion','holiday'].includes(key));
  return Object.fromEntries(allowed.filter(key=>Object.hasOwn(v,key)&&(
    Object.is(valid[key],v[key])||key==='color'&&typeof v[key]==='string'&&valid[key]===v[key].toLowerCase()
  ) && (personal||key!=='wallpaper'||v[key]!=='custom')).map(key=>[key,valid[key]]));

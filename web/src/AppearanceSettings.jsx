@@ -9,7 +9,7 @@ export default function AppearanceSettings({user,value,onSave,onNotice,onDefault
  const inherited=resolveAppearance(user,null);
  useEffect(()=>{setDraft(value);setSeasonAction('');setResetAll(false);},[
   value.mode,value.color,value.font,value.scale,value.density,value.contrast,
-  value.wallpaper,value.wallpaperTransparency,value.customWallpaper,value.season,value.seasonMotion,value.seasonInherited,
+  value.wallpaper,value.wallpaperTransparency,value.customWallpaper,value.season,value.seasonMotion,value.seasonInherited,value.holiday,
  ]);
  useEffect(()=>{const media=window.matchMedia('(prefers-color-scheme: dark)'),change=()=>setSystemDark(media.matches);media.addEventListener('change',change);return()=>media.removeEventListener('change',change);},[]);
  const set=(name,v)=>setDraft(old=>({...old,[name]:v}));
@@ -31,6 +31,10 @@ export default function AppearanceSettings({user,value,onSave,onNotice,onDefault
      <label className="appearance-contrast"><span>Движение и праздничные детали</span><input role="switch" type="checkbox" checked={draft.seasonMotion} onChange={e=>set('seasonMotion',e.target.checked)}/></label>
      <small>При системном уменьшении движения эффекты остаются статичными.</small>
    </fieldset>}
+   <fieldset><legend>Новый год</legend>
+     <label className="appearance-contrast"><span>Новогоднее оформление</span><input role="switch" type="checkbox" checked={draft.holiday!==false} onChange={e=>set('holiday',e.target.checked)}/></label>
+     <small>Автоматически с 20 декабря по 14 января. Снег и Дед Мороз не мешают рабочим уведомлениям. Настройка личная.</small>
+   </fieldset>
    <WallpaperSettings draft={draft} setDraft={setDraft} busy={wallpaperBusy} onBusy={setWallpaperBusy}/>
    <div className="appearance-actions"><button className="primary" type="submit" disabled={wallpaperBusy}>Применить</button><button type="button" disabled={wallpaperBusy} onClick={()=>{setDraft(inherited);setResetAll(true);setSeasonAction('inherit');}}><RotateCcw size={16}/>Сбросить</button></div>
   </form>
