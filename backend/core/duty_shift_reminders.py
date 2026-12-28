@@ -123,7 +123,7 @@ def process_reminders(now=None):
                 _, created = NotificationInbox.objects.get_or_create(
                     organization=company, user_id=user_id, event_type=TARGET, event_id=event_id,
                     defaults={'kind':'reminder', 'target_type':TARGET, 'target_id':shift.pk,
-                              'title':'Примите дежурную смену', 'body':'Подтвердите выход на дежурство.'})
+                              'title':'Подтвердите выход на связь', 'body':'Подтвердите, что вы на связи в своей дежурной смене.'})
                 if created:
                     enqueue(company, [user_id], TARGET, event_id)
                     count += 1
