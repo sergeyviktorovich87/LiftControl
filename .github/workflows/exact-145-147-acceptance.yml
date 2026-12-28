@@ -1,0 +1,167 @@
+name: Exact 0.13.145 and 0.13.146 to 0.13.147 acceptance
+on:
+  push:
+    branches: ['audit/exact-145-147-reassigned-alarm']
+    paths: ['.github/workflows/exact-145-147-acceptance.yml','tests/verify_145_147_acceptance.py']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  exact:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        storage: [overlay2, containerd]
+        previous: ['0.13.145','0.13.146']
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Match supported containerd storage
+        if: matrix.storage == 'containerd'
+        uses: docker/setup-docker-action@3f1ab1ab0e29231562e4db4ca600c1a49653bac6
+        with:
+          version: v29.9.3
+          set-host: true
+          daemon-config: |
+            {"features":{"containerd-snapshotter":true}}
+      - name: Confirm storage mode
+        env:
+          STORAGE: ${{ matrix.storage }}
+        run: |
+          set -euo pipefail
+          if [[ "$STORAGE" == overlay2 ]]; then
+            test "$(docker info --format '{{.Driver}}')" = overlay2
+          else
+            test "$(docker info --format '{{.Driver}}')" = overlayfs
+          fi
+      - name: Fetch and authenticate both signed release versions and exact main artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OLD_VERSION: ${{ matrix.previous }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = sergeyviktorovich87/LiftControl
+          next=bfaa73e8086eecb773deeae0119fe489477cf7b9
+          test "$(git rev-parse HEAD^1)" = "$next"
+          git merge-base --is-ancestor "$next" HEAD
+          test "$(git diff --name-only "$next" HEAD)" = "$(printf '%s\n' .github/workflows/exact-145-147-acceptance.yml tests/verify_145_147_acceptance.py)"
+          mkdir -p /tmp/lc-exact/{old,new}
+          cd /tmp/lc-exact
+          cat > pins.json <<'PIN'
+          {"0.13.145":{"id":499464805,"sha":"41efe26f1d6b3d74be81a99bd7f2006717906fb1","assets":{"LiftControl-v0.13.145-server-image.tar.gz":"8964c2c91da97f62508825368052b9ee0bb4e99c509d0210f054e7a52ae468ea","LiftControl-v0.13.145-update.zip":"e250884bee1d0a70a06282c5a5390feb4140cfde336d4ff67dda6d5867a88873","LiftControl-v0.13.145-update.zip.intoto.jsonl":"10346a8a5f3337677eecbd927f1faf6f0685e6a44cd68d1d386099574be1aac4","LiftControl-v0.13.145-update.zip.sha256":"635d8c4e727a25e7ba101bef0e6203c7f7edd46ea9c2b3610de123cd806d8c55"}},"0.13.146":{"id":499519637,"sha":"4cc31170b397dc27f7dfa6874464267ee830c9fc","assets":{"LiftControl-v0.13.146-server-image.tar.gz":"68ec65afde763df2f958bb67191243f006feb318b3055304f010c9acd864879c","LiftControl-v0.13.146-update.zip":"a9e0ad9b4bc0174ae97121e46c834322af9700ed29af1b79ed47e7976297f238","LiftControl-v0.13.146-update.zip.intoto.jsonl":"b327220b2709df8d5ec7f63b99c5a8d98620491b5b2ff23e3a417465435fd636","LiftControl-v0.13.146-update.zip.sha256":"eeb2a65c090c836613219cc3432072d02d2f6d609bfc6c99e5f29a4ecbd77f6e"}},"0.13.147":{"id":500228845,"sha":"bfaa73e8086eecb773deeae0119fe489477cf7b9","assets":{"LiftControl-v0.13.147-server-image.tar.gz":"d637790010290ee841c4ee08fc25b63436db904d5ba99594f91fc0ada4783f64","LiftControl-v0.13.147-update.zip":"ed36168a1e5460923ee420aafb27cf7fa8563f7be0a9fc96187f4d4a8659ba67","LiftControl-v0.13.147-update.zip.intoto.jsonl":"a037125a46e5bdbd2c94dc0332e45bf3ceece6b4a9dfcb3cab228714e5fcc77c","LiftControl-v0.13.147-update.zip.sha256":"d542e4b9bf45eea1d5be370e239362751af8188ec942fdec91a8547fdbafcbcd"}},"artifact":{"id":18012944222,"run":52203024032,"sha256":"bd66a73446581f187ba3c50900b3f4549aee270b1c5dbc9694ab7c05454f2900","size":262792815}}
+          PIN
+          python3 - <<'PY'
+          import json,os,re
+          from pathlib import Path
+          p=json.load(open('pins.json'))
+          v=os.environ['OLD_VERSION']
+          assert v in ('0.13.145','0.13.146')
+          old=p[v]; new=p['0.13.147']; art=p['artifact']
+          assert new['sha']=='bfaa73e8086eecb773deeae0119fe489477cf7b9'
+          assert re.fullmatch(r'[0-9a-f]{40}',old['sha'])
+          for name,version,pin in (('old',v,old),('new','0.13.147',new)):
+              prefix=f'LiftControl-v{version}'
+              names={prefix+'-update.zip',prefix+'-update.zip.sha256',prefix+'-update.zip.intoto.jsonl',prefix+'-server-image.tar.gz'}
+              assert set(pin['assets'])==names
+              assert all(re.fullmatch(r'[0-9a-f]{64}',x) for x in pin['assets'].values())
+              Path(name+'.sha256').write_text(''.join(f'{digest}  {file}\n' for file,digest in pin['assets'].items()))
+          Path('previous.sha').write_text(old['sha']+'\n')
+          Path('artifact.id').write_text(str(art['id'])+'\n')
+          Path('artifact.run').write_text(str(art['run'])+'\n')
+          Path('artifact.sha256').write_text(art['sha256']+'  candidate.zip\n')
+          PY
+          prev=$(cat previous.sha)
+          artifact=$(cat artifact.id)
+          run=$(cat artifact.run)
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$OLD_VERSION" > old-release.json
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/v0.13.147" > new-release.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact" > candidate.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" > candidate-run.json
+          python3 - <<'PY'
+          import json,os
+          p=json.load(open('pins.json'));v=os.environ['OLD_VERSION']
+          for name,version,pre in [('old',v,v=='0.13.146'),('new','0.13.147',True)]:
+              r=json.load(open(name+'-release.json')); k=p[version]
+              assert r['id']==k['id'] and r['target_commitish']==k['sha'] and r['tag_name']=='v'+version and not r['draft'] and r['prerelease']==pre
+              assert {a['name']:a['digest'] for a in r['assets']}=={n:'sha256:'+d for n,d in k['assets'].items()}
+              assert all(a['state']=='uploaded' and a['size']>0 for a in r['assets'])
+          a=json.load(open('candidate.json'));r=json.load(open('candidate-run.json'));k=p['artifact']
+          assert a['id']==k['id'] and a['digest']=='sha256:'+k['sha256'] and a['size_in_bytes']==k['size'] and not a['expired']
+          assert a['workflow_run']['id']==k['run'] and a['workflow_run']['head_sha']==p['0.13.147']['sha']
+          assert r['id']==k['run'] and r['conclusion']=='success' and r['head_sha']==p['0.13.147']['sha'] and r['head_branch']=='main' and r['path'].split('@')[0]=='.github/workflows/offline-patch.yml'
+          PY
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$OLD_VERSION" --jq .object.sha)" = "$prev"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v0.13.147" --jq .object.sha)" = "$next"
+          (
+            cd old
+            for file in "LiftControl-v$OLD_VERSION-update.zip" "LiftControl-v$OLD_VERSION-update.zip.sha256" "LiftControl-v$OLD_VERSION-update.zip.intoto.jsonl" "LiftControl-v$OLD_VERSION-server-image.tar.gz"; do
+              curl --disable -fLsS --retry 3 --proto '=https' --proto-redir '=https' --max-time 600 -o "$file" "https://github.com/$GITHUB_REPOSITORY/releases/download/v$OLD_VERSION/$file"
+            done
+            sha256sum --check --strict ../old.sha256
+            sha256sum --check --strict "LiftControl-v$OLD_VERSION-update.zip.sha256"
+            gh attestation verify "LiftControl-v$OLD_VERSION-update.zip" --bundle "LiftControl-v$OLD_VERSION-update.zip.intoto.jsonl" --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/offline-patch.yml" --source-ref refs/heads/main --source-digest "$prev" --deny-self-hosted-runners
+            unzip -q "LiftControl-v$OLD_VERSION-update.zip"
+            mv "LiftControl-v$OLD_VERSION-server-image.tar.gz" "LiftControl-v$OLD_VERSION-update/"
+          )
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact/zip" > candidate.zip
+          sha256sum --check --strict artifact.sha256
+          unzip -q candidate.zip -d new
+          (
+            cd new
+            for file in LiftControl-v0.13.147-update.zip.intoto.jsonl LiftControl-v0.13.147-update.zip.sha256; do
+              curl --disable -fLsS --retry 3 --proto '=https' --proto-redir '=https' --max-time 120 -o "$file" "https://github.com/$GITHUB_REPOSITORY/releases/download/v0.13.147/$file"
+            done
+            sha256sum --check --strict ../new.sha256
+            sha256sum --check --strict LiftControl-v0.13.147-update.zip.sha256
+            gh attestation verify LiftControl-v0.13.147-update.zip --bundle LiftControl-v0.13.147-update.zip.intoto.jsonl --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/offline-patch.yml" --source-ref refs/heads/main --source-digest "$next" --deny-self-hosted-runners
+            unzip -q LiftControl-v0.13.147-update.zip
+            mv LiftControl-v0.13.147-server-image.tar.gz LiftControl-v0.13.147-update/
+          )
+          python3 - <<'PY'
+          import hashlib,json,os,tarfile,zipfile,subprocess
+          from pathlib import Path
+          def digest(b):return hashlib.sha256(b).hexdigest()
+          pins=json.load(open('pins.json'))
+          old=os.environ['OLD_VERSION']
+          for label,v in [('old',old),('new','0.13.147')]:
+              p=Path(label)/f'LiftControl-v{v}-update'
+              subprocess.run(['sha256sum','--check','--strict','PATCH.sha256'],cwd=p,check=True)
+              spec=json.loads((p/'SERVER_IMAGE.json').read_text())
+              pin=pins[v]
+              assert spec['sha256']==pin['assets'][f'LiftControl-v{v}-server-image.tar.gz']
+              assert (p/'SOURCE_COMMIT.txt').read_text().strip()==pin['sha']
+              assert (p/'VERSION.txt').read_text().strip()==v
+              img=p/f'LiftControl-v{v}-server-image.tar.gz'
+              assert img.stat().st_size==spec['bytes']
+              with tarfile.open(img,'r:gz') as t:
+                  manifest=json.load(t.extractfile('manifest.json'));assert len(manifest)==1
+                  config=t.extractfile(manifest[0]['Config']).read()
+                  assert 'sha256:'+digest(config)==spec['config_id']
+                  assert 'BUILD_COMMIT='+pin['sha'] in json.loads(config)['config']['Env']
+                  idx=json.load(t.extractfile('index.json'))
+                  assert spec['image_id'] in [m['digest'] for m in idx['manifests']]
+                  assert 'sha256:'+digest(t.extractfile('blobs/sha256/'+spec['image_id'].split(':')[1]).read())==spec['image_id']
+              if v=='0.13.145':
+                  assert spec['config_id']=='sha256:a96dc49b1ca3801250655c41291d09a7e3360e57d0025816b06d2a4cff50ae7a'
+                  assert spec['image_id']=='sha256:f4d19ef76d8614c4f86b819f907d3eea21c7178ac58e9516ed44ba7e101e5597'
+              print('EXACT_ARTIFACT_PINS',v,json.dumps({'manifest_sha256':digest((p/'PATCH.sha256').read_bytes()),'config_id':spec['config_id'],'image_id':spec['image_id']}))
+          with zipfile.ZipFile('new/LiftControl-v0.13.147-update.zip') as x,zipfile.ZipFile(f'old/LiftControl-v{old}-update.zip') as y:
+              def files(a):return {n.split('/',1)[1]:digest(a.read(n)) for n in a.namelist() if '/core/migrations/' in n and not n.endswith('/')}
+              assert files(x)==files(y) and len(files(x))==54
+              assert not any(n.lower().endswith('.apk') for n in x.namelist())
+          PY
+      - name: Install exact predecessor, upgrade, rollback and retry without restoring data
+        env:
+          OLD_VERSION: ${{ matrix.previous }}
+        run: |
+          set -euo pipefail
+          if ! command -v ffmpeg >/dev/null; then timeout 120 sudo apt-get update && timeout 120 sudo apt-get install -y --no-install-recommends ffmpeg; fi
+          ffmpeg -loglevel error -f lavfi -i testsrc2=size=128x96:rate=10 -t 1 -c:v libx264 -pix_fmt yuv420p -movflags +faststart -y /tmp/lc-exact/ci-ticket-immutable.mp4
+          prev=$(cat /tmp/lc-exact/previous.sha)
+          old="/tmp/lc-exact/old/LiftControl-v$OLD_VERSION-update"
+          new="/tmp/lc-exact/new/LiftControl-v0.13.147-update"
+          spec() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$1/SERVER_IMAGE.json" "$2"; }
+          sudo --preserve-env=GITHUB_ACTIONS,DOCKER_HOST env "PATH=$PATH" python3 tests/verify_145_147_acceptance.py --previous-package "$old" --previous-version "$OLD_VERSION" --previous-sha "$prev" --previous-image-sha256 "$(spec "$old" sha256)" --previous-config-id "$(spec "$old" config_id)" --previous-image-id "$(spec "$old" image_id)" --package "$new" --candidate-sha bfaa73e8086eecb773deeae0119fe489477cf7b9 --candidate-image-sha256 "$(spec "$new" sha256)" --candidate-config-id "$(spec "$new" config_id)" --candidate-image-id "$(spec "$new" image_id)" --video-fixture /tmp/lc-exact/ci-ticket-immutable.mp4
