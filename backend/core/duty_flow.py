@@ -25,8 +25,10 @@ def current_shift(user):
 def shift_data(shift):
     if not shift:
         return None
+    from .duty_auto_accept import auto_accepted_at
     return {'id':shift.pk,'technician':shift.technician_id,'technician_name':shift.technician.full_name,
             'start':shift.start,'end':shift.end,'acknowledged_at':shift.acknowledged_at,
+            'auto_accepted_at':auto_accepted_at(shift),
             'assignment_mode':shift.assignment_mode,'updated_at':shift.updated_at}
 
 
@@ -85,6 +87,9 @@ def acknowledge(user, shift_id, early=False, push_context=None):
         previous.end = now
         previous.save(update_fields=['end', 'updated_at'])
         shift.start = now
+    if scheduled_start <= now:
+        from .duty_auto_accept import accept_locked
+        accept_locked(Organization.objects.get(pk=company.pk), now, expected_shift_id=shift.pk)
     shift.acknowledged_at, shift.acknowledged_by = now, user
     fields = ['acknowledged_at', 'acknowledged_by']
     if scheduled_start != shift.start:

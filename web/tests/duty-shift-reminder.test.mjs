@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 const source=readFileSync(new URL('../../backend/static/web/service-worker.js',import.meta.url),'utf8');
-const item={id:2,url:'/?organization=1#duty',title:'Примите дежурную смену',duty_context:{recipient:8,shift_id:3,inbox_id:2,updated_at:'2026-12-26T00:00:00Z'}};
+const item={id:2,url:'/?organization=1#duty',title:'Подтвердите выход на связь',duty_context:{recipient:8,shift_id:3,inbox_id:2,updated_at:'2026-12-26T00:00:00Z'}};
 function fixture({recipient=8,denied=false,expired=false}={}){
  const events={},shown=[],requests=[],opened=[];
  const ctx={URL,AbortController,setTimeout,clearTimeout,Date:{now:()=>expired?120000:100000},fetch:async(url,opts)=>{
@@ -18,7 +18,7 @@ function fixture({recipient=8,denied=false,expired=false}={}){
   click:action=>fire('notificationclick',{action,notification:{data:shown[0][1].data,close(){}}})};
 }
 test('only authorized hydrated duty notification renders and exact action accepts',async()=>{
- const x=fixture();await x.push();assert.equal(x.shown.length,1);assert.equal(x.shown[0][1].actions[0].title,'Принять смену');
+ const x=fixture();await x.push();assert.equal(x.shown.length,1);assert.equal(x.shown[0][1].actions[0].title,'Подтвердить связь');
  await x.click('accept-duty');const request=x.requests.find(([url])=>url==='/api/duty/3/acknowledge/');assert.ok(request);assert.deepEqual(JSON.parse(request[1].body).push_context,item.duty_context);assert.match(x.opened[0],/pushResult=duty-accepted/);
 });
 test('wrong login cannot post; ordinary click only opens schedule; denied/expired do not display',async()=>{

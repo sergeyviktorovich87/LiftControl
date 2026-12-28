@@ -155,7 +155,18 @@ async function checkNewTicketNotice(browser){
   }
   await filters.getByRole('button',{name:'Все',exact:true}).click();
   if(mechanic){
-   await page.getByRole('button',{name:'Принял смену',exact:true}).click();
+   await page.getByRole('button',{name:'Принял смену',exact:true}).waitFor();
+   profile.duty_shift.auto_accepted_at='2026-11-25T00:00:00Z';
+   await page.reload();
+   await page.locator('.topbar-duty .duty-acceptance.pending').getByText(/Автоматически в 09:00/).waitFor();
+   assert.match(await page.locator('.topbar-duty .duty-acceptance.pending').textContent(),/Связь не подтверждена/);
+   assert.equal(await page.locator('.topbar-duty .duty-acceptance.accepted').count(),0);
+   for(const [width,height] of [[1440,1000],[768,1024],[412,915],[320,740]]){
+    await page.setViewportSize({width,height});await layout('automatic duty '+width);
+    await page.screenshot({path:'/tmp/liftcontrol-home-auto-duty-'+width+'.png'});
+   }
+   await page.setViewportSize({width:1440,height:1000});
+   await page.getByRole('button',{name:'Подтвердить выход на связь',exact:true}).click();
    await page.locator('.topbar-duty .duty-acceptance.accepted').getByText('Принята в 09:05',{exact:true}).waitFor();
    assert(posts.includes('duty/7/acknowledge/'));
    assert.equal(await page.getByRole('button',{name:'Принял смену',exact:true}).count(),0);

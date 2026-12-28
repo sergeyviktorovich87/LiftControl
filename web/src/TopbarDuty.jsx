@@ -21,6 +21,7 @@ export default function TopbarDuty({user,onOpen}){
  },[expires]);
  const medal=expired?'':medalLabel(shift?.monthly_ticket_leader);
  const accepted=!expired&&Boolean(shift?.acknowledged_at);
+ const automatic=!expired&&!accepted&&Boolean(shift?.auto_accepted_at);
  const name=shift?.technician_name?.trim();
  const avatarUrl=user.avatar_api===1&&user.technician===shift?.technician?user.avatar_url:shift?.avatar_url;
  const zone=user.timezone||'Asia/Chita';
@@ -28,14 +29,14 @@ export default function TopbarDuty({user,onOpen}){
  const full=value=>new Date(value).toLocaleString('ru-RU',{timeZone:zone,day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
  const label=name?(expired?'Прошлая смена: ':'Дежурный: ')+name:'Дежурный не назначен';
  const detail=expired?'Срок смены истёк, актуальный статус не подтверждён':null;
- const title=shift?`${label}. ${detail||(accepted?'Смена принята '+full(shift.acknowledged_at):'Смена не принята')}. До ${full(shift.end)}`:label;
+ const title=shift?`${label}. ${detail||(accepted?'Выход на связь подтверждён '+full(shift.acknowledged_at):automatic?'Смена принята автоматически '+full(shift.auto_accepted_at)+'. Выход на связь не подтверждён':'Смена не принята')}. До ${full(shift.end)}`:label;
  return <button type="button" className="topbar-duty" data-seasonal-duty="" onClick={onOpen} aria-label={label} aria-describedby={shift?'current-duty-ack':undefined} title={medal?title+' · Лидер месяца. '+medal:title}>
   {name?<span className="topbar-duty-picture"><Avatar name={name} url={avatarUrl} className="topbar-duty-avatar"/>
    {medal&&<span className="topbar-duty-medal" aria-hidden="true"><Medal size={11}/></span>}</span>:<span className="topbar-duty-avatar" aria-hidden="true"><UserRound size={17}/></span>}
   <span className="topbar-duty-text"><small>{expired?'Прошлая смена':user.on_duty?'Вы дежурите':'Дежурный механик'}</small><b>{name||'Не назначен'}</b></span>
   {shift&&<span id="current-duty-ack" className={'duty-acceptance '+(expired?'unverified':accepted?'accepted':'pending')}>
    <span className="duty-indicator" aria-hidden="true"/>
-   {detail?'Статус не подтверждён':accepted?<time dateTime={shift.acknowledged_at}>Принята в {time(shift.acknowledged_at)}</time>:'Смена не принята'}
+   {detail?'Статус не подтверждён':accepted?<time dateTime={shift.acknowledged_at}>Принята в {time(shift.acknowledged_at)}</time>:automatic?<span>Автоматически в {time(shift.auto_accepted_at)}<br/>Связь не подтверждена</span>:'Смена не принята'}
    {medal&&<span className="topbar-duty-visually-hidden">Лидер месяца. {medal}</span>}
   </span>}
  </button>;

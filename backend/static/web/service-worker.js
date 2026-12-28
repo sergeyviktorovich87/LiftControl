@@ -94,7 +94,7 @@ async function handlePush(data){
     const heading=compact(item.title)||title,preview=compact(item.body);
     title=preview?heading+' · '+preview:heading;
     body=[preview,compact(item.organization_name)].filter(Boolean).join(' · ')||body;confirm=true;
-    if(dutyReminder){const ctx=item.duty_context;if(!ctx||ctx.inbox_id!==inbox||!Number.isSafeInteger(ctx.shift_id)||ctx.shift_id<1||!Number.isSafeInteger(ctx.recipient)||ctx.recipient<1||typeof ctx.updated_at!=='string')return;commands.push({...ctx,name:'accept-duty',label:'Принять смену'});}}
+    if(dutyReminder){const ctx=item.duty_context;if(!ctx||ctx.inbox_id!==inbox||!Number.isSafeInteger(ctx.shift_id)||ctx.shift_id<1||!Number.isSafeInteger(ctx.recipient)||ctx.recipient<1||typeof ctx.updated_at!=='string')return;commands.push({...ctx,name:'accept-duty',label:'Подтвердить связь'});}}
   }catch{}
   if(reminder&&!confirm)return;
   await display(`org-${company}-${data.target}-${inbox}`,id,data,title,body,url,urgent,{commands,confirm,expiresAt});return;
