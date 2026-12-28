@@ -762,3 +762,77 @@ class PushReliabilityTests(TestCase):
         with patch('pywebpush.webpush') as transport:
             self.assertEqual(deliver_one(row,self.config),'SUPERSEDED')
             transport.assert_not_called()
+
+    def test_accept_after_reassignment_keeps_pending_entrapment_alarm(self):
+        from .notification_preferences import is_reassigned_alarm
+        from .self_push import _current_ticket
+        new_tech = Technician.objects.create(full_name='Новый механик')
+        new_worker = self.user('reassigned-accept', 'MECHANIC', new_tech)
+        sub = PushSubscription.objects.create(organization=self.company, user=new_worker,
+            endpoint='https://fcm.googleapis.com/fcm/send/reassigned-accept',
+            p256dh='test-key', auth='test-auth')
+        for user in (self.worker, new_worker):
+            NotificationPreference.objects.create(organization=self.company, user=user,
+                entrapment=True, updates=True, only_mine=True, muted_weekdays=list(range(7)))
+        created = self.client.post('/api/tickets/', {
+            'elevator':self.lift.pk,'title':'Люди в кабине','priority':'ENTRAPMENT',
+            'assigned_to':self.tech.pk}, format='json')
+        self.assertEqual(created.status_code,201,created.data)
+        ticket = Ticket.objects.get(pk=created.data['id'])
+        url = f'/api/tickets/{ticket.pk}/'
+        observed = APIClient(); observed.force_authenticate(new_worker)
+        old = APIClient(); old.force_authenticate(self.worker)
+        cursor = observed.get('/api/notifications/sounds/').data['after']
+        assigned = self.client.post(url+'assign/',{'assigned_to':new_tech.pk,'reason':'Передать новому механику'},format='json')
+        self.assertEqual(assigned.status_code,200,assigned.data)
+        self.assertTrue(observed.get(url).data['can_accept'])
+        accepted = observed.post(url+'accept/',{},format='json')
+        self.assertEqual(accepted.status_code,200,accepted.data)
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.status,'IN_PROGRESS')
+        self.assertFalse(ticket.events.filter(action='entrapment_acknowledged').exists())
+        event = ticket.events.get(action='reassigned')
+        self.assertTrue(is_reassigned_alarm(ticket,'reassigned',new_worker.pk,event.pk))
+        self.assertFalse(is_reassigned_alarm(ticket,'reassigned',self.worker.pk,event.pk))
+        self.assertTrue(_current_ticket(event,timezone.now()))
+        row = PushDelivery.objects.get(ticket=ticket,subscription=sub,kind='reassigned')
+        old_row = PushDelivery.objects.get(ticket=ticket,subscription=self.sub,kind='reassigned')
+        with patch('pywebpush.webpush') as transport:
+            self.assertEqual(deliver_one(row,self.config),'SENT')
+            self.assertEqual(deliver_one(old_row,self.config),'DISABLED')
+            transport.assert_called_once()
+            payload = json.loads(transport.call_args.kwargs['data'])
+        self.assertEqual((payload['event_id'],payload['priority'],payload['status']), (event.pk,'ENTRAPMENT','IN_PROGRESS'))
+        content_url=f'/api/push/ticket/{ticket.pk}/'
+        params={'organization':self.company.pk,'event':event.pk,'recipient':new_worker.pk}
+        content=observed.get(content_url,params)
+        self.assertEqual(content.status_code,200,content.data)
+        self.assertTrue(content.data['active_entrapment_alarm'])
+        self.assertFalse(content.data['can_accept'])
+        self.assertTrue(content.data['can_acknowledge_entrapment'])
+        self.assertEqual(old.get(content_url,params).status_code,403)
+        notice=NotificationInbox.objects.get(user=new_worker,event_type='ticket',event_id=event.pk)
+        signals=observed.get('/api/notifications/sounds/',{'after':cursor})
+        self.assertIn({'id':notice.pk,'important':True},signals.data['events'])
+        reassigned=self.client.post(url+'assign/',{'assigned_to':self.tech.pk,'reason':'Передать другому механику'},format='json')
+        self.assertEqual(reassigned.status_code,200,reassigned.data)
+        ticket.refresh_from_db(); row.refresh_from_db(); event.refresh_from_db()
+        self.assertFalse(_current_ticket(event,timezone.now()))
+        self.assertFalse(is_reassigned_alarm(ticket,'reassigned',new_worker.pk,event.pk))
+        with patch('pywebpush.webpush') as transport:
+            self.assertIn(deliver_one(row,self.config),('SUPERSEDED','DISABLED'))
+            transport.assert_not_called()
+        self.assertEqual(observed.get(content_url,params).status_code,404)
+        latest=ticket.events.filter(action='reassigned').latest('pk')
+        latest_params={**params,'event':latest.pk,'recipient':self.worker.pk}
+        current=old.get(content_url,latest_params)
+        self.assertEqual(current.status_code,200,current.data)
+        self.assertTrue(current.data['can_acknowledge_entrapment'])
+        acknowledged=old.post(url+'acknowledge-entrapment/',{'expected_updated_at':current.data['updated_at']},format='json')
+        self.assertEqual(acknowledged.status_code,200,acknowledged.data)
+        self.assertEqual(old.get(content_url,latest_params).status_code,404)
+        latest_row=PushDelivery.objects.filter(ticket=ticket,subscription=self.sub,kind='reassigned').latest('pk')
+        latest_row.refresh_from_db()
+        with patch('pywebpush.webpush') as transport:
+            self.assertEqual(deliver_one(latest_row,self.config),'SUPERSEDED')
+            transport.assert_not_called()
