@@ -1,0 +1,6 @@
+29502bd8910aefa51331260172dc3e7ec0f15ffa7e4ebd43e86b9804ee116c24  .github/workflows/lc-rating-foundation-audit.yml
+999251f109ce333933811caff32cbf6843c86959b3530ddcf7b6626c9149381e  docs/rating-review/README.md
+030094bd7e60b5dbb0e6bdd5605d0147e4672983bb385f38a8d8b3236f25f5e1  docs/rating-review/audit.sh
+ca931bedb84707c225bea4643bdd8343a3b708c3bd1976773b3e3353ee50536a  docs/rating-review/fixture.sql
+7d95bc4db10290f0c46aea9799d00581aed3a53e89bb8433deee4b7985f89c65  docs/rating-review/foundation.sql
+9aaeda9d5af16672d44afacb0b6b6640444d07ca30341ac8075c741dc55b4242  docs/rating-review/setup.sql

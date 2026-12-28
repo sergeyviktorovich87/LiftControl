@@ -1,0 +1,31 @@
+# Review-only standalone workflow. Put at .github/workflows/lc-rating-foundation-audit.yml
+# in a fresh audit-only tree (no inherited live release workflow). Do not merge.
+name: LiftControl rating history prospective foundation audit
+on:
+  push:
+    branches: [audit/lc-rating-foundation-review]
+permissions: {}
+concurrency:
+  group: lc-rating-foundation-isolated-audit
+  cancel-in-progress: false
+jobs:
+  disposable_pg18:
+    if: github.repository == 'sergeyviktorovich87/LiftControl' && github.ref == 'refs/heads/audit/lc-rating-foundation-review' && github.event_name == 'push' && !github.event.forced && !github.event.deleted
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify isolated reviewed audit and test disposable PostgreSQL
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ $(find .github/workflows -maxdepth 1 -type f | wc -l) == 1 ]]
+          sha256sum --strict -c MANIFEST.sha256
+          marker="$RUNNER_TEMP/lc-rating-review"
+          printf 'LC_RATING_REVIEW:%s:%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$marker"
+          bash docs/rating-review/audit.sh "$marker"
