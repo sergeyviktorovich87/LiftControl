@@ -26,8 +26,9 @@ const pending={organization_id:1,ticket_id:4,recipient_id:7,event_id:10,kind:'cr
                priority:'ENTRAPMENT',status:'NEW'};
 const accepted={...pending,event_id:11,kind:'accepted',status:'IN_PROGRESS'};
 
-test('delayed acceptance does not mask or replace a still-current entrapment',async()=>{
- for(const queue of [[accepted,pending],[pending,accepted]]){
+for (const kind of ['created','reassigned','escalated']) test(`delayed acceptance does not mask or replace a still-current ${kind} entrapment`,async()=>{
+ const alarm={...pending,kind};
+ for(const queue of [[accepted,alarm],[alarm,accepted]]){
   for(const acceptedStatus of [404,503]){
    const x=fixture({acceptedStatus});
    for(const event of queue)await x.push(event);
@@ -42,9 +43,9 @@ test('delayed acceptance does not mask or replace a still-current entrapment',as
  }
 });
 
-test('server-stale entrapment is not restored after acceptance',async()=>{
+for (const kind of ['created','reassigned','escalated']) test(`server-stale ${kind} entrapment is not restored after acceptance`,async()=>{
  const x=fixture({alarmStatus:404});
  await x.push(accepted);
- await x.push(pending);
+ await x.push({...pending,kind});
  assert.equal(x.shown.length,0);
 });
