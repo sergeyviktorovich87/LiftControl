@@ -1,0 +1,29 @@
+name: LiftControl app-scope capture limitations review
+on:
+  push:
+    branches: [audit/lc-rating-app-scope-review]
+permissions: {}
+concurrency:
+  group: lc-rating-app-scope-isolated-audit
+  cancel-in-progress: false
+jobs:
+  disposable_pg18_app_scope:
+    if: github.repository == 'sergeyviktorovich87/LiftControl' && github.ref == 'refs/heads/audit/lc-rating-app-scope-review' && github.event_name == 'push' && !github.event.forced && !github.event.deleted
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify isolated reviewed audit and test disposable PostgreSQL
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ $(find .github/workflows -maxdepth 1 -type f | wc -l) == 1 ]]
+          sha256sum --strict -c MANIFEST.sha256
+          marker="$RUNNER_TEMP/lc-rating-app-scope-review"
+          printf 'LC_APP_SCOPE_REVIEW:%s:%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$marker"
+          bash docs/rating-review/app-scope-audit.sh "$marker"

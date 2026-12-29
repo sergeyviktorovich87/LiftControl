@@ -1,0 +1,8 @@
+fdef3a2fc07212859a57a9967215956ec7bebe5789b2914b90b5e4ce135f6818  .github/workflows/lc-rating-app-scope-audit.yml
+b2714beafaf6ac5f8fe495f6d1346c95b5e66434507fe8991329e3b130ba1d3b  docs/rating-review/README.md
+c34a7435dbf9e64ffdb7ad6cffc51bf435e9e661c0354572259588b04fa73c7d  docs/rating-review/app-outbox-fixture.sql
+789ba09c55bfcbff468ae405f7820e15f069449896e78a5deacd658efbaac18c  docs/rating-review/app-scope-audit.sh
+ff8b9b45088e22f772701cbd7843e0053321781b44ca99587e9cb83fe0980968  docs/rating-review/app-scope-fixture.py
+6471fcb91c75e0a0b2aae0bdcc6b1331332701e983a763dbd27d9954618a4865  docs/rating-review/fixture-schema.sql
+7d95bc4db10290f0c46aea9799d00581aed3a53e89bb8433deee4b7985f89c65  docs/rating-review/foundation.sql
+36ffbd01a545eeb28c0f303054f42b364da22addca9cfcd5d4e8c8bb9ba325c6  docs/rating-review/interval-guards.sql
