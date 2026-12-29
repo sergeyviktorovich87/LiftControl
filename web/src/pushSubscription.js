@@ -1,5 +1,6 @@
 import {useEffect} from 'react';
 import {api,PREVIEW,record} from './api';
+import {ticketLifecycleCapability} from './ticketLifecycleCapability.mjs';
 export function decodeVapidKey(value){const raw=atob((value+'='.repeat((4-value.length%4)%4)).replace(/-/g,'+').replace(/_/g,'/'));return Uint8Array.from(raw,c=>c.charCodeAt(0));}
 const pref=user=>'liftcontrol-push-enabled:'+user.id;
 export function preferPush(user,enabled){
@@ -95,10 +96,12 @@ export async function syncPush(user,{signal,enable=false}={}){
    sub=await registration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:expected});
   }
   if(!sub||shouldStop())return false;
+  const ticketLifecycle=await ticketLifecycleCapability(registration);
+  if(shouldStop())return false;
   // Once sent, do not abort the write when a tab unmounts: its server
   // commit may already exist. Reconcile a concurrent opt-out after it settles.
   try{
-   await api('push/subscription/',{method:'POST',organization:user.organization_id,body:{...sub.toJSON(),expected_user:user.id}});
+   await api('push/subscription/',{method:'POST',organization:user.organization_id,body:{...sub.toJSON(),expected_user:user.id,ticket_lifecycle:!!ticketLifecycle&&registration.active===ticketLifecycle}});
   }catch(error){
    if(pushPreference(user)==='0')setDisablePending(user,true);
    throw error;

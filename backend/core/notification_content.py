@@ -18,6 +18,7 @@ from .models import (MobileSession, Membership, TicketEvent, PersonalTaskEvent,
                      ChatMessage, CommissioningMessage, CommissioningProgress,
                      TicketComment)
 from .ticket_delivery import DeliveryThrottle
+from .dispatch_content import dispatch_content
 
 SALT = 'liftcontrol.notification-content.v1'
 
@@ -79,7 +80,7 @@ def action_session(request):
 def web_ticket(request, pk):
     from .notification_preferences import NEW_TICKET_EVENTS, quiet_entrapment_acceptance, ticket_recipients
     from .self_push import _current_ticket
-    from .push_actions import ticket_accept_context
+    from .push_actions import can_call_ticket, ticket_accept_context
     from .ticket_flow import can_accept_ticket, can_acknowledge_entrapment, entrapment_acknowledged
 
     identifier = serializers.IntegerField(min_value=1, max_value=2**63 - 1)
@@ -98,11 +99,31 @@ def web_ticket(request, pk):
     ticket = event.ticket
     if not ticket_recipients(ticket, event.action).filter(user_id=recipient_id).exists():
         raise PermissionDenied('Нет доступа.')
+    lifecycle = None
+    if request.query_params.get('lifecycle') == '1':
+        from .ticket_tray import current_event
+        event, lifecycle = current_event(event)
+        if lifecycle is None:
+            raise Http404
+        ticket = event.ticket
+        if lifecycle == 'close':
+            return Response({'lifecycle': lifecycle, 'event_id': event.pk, 'status': ticket.status},
+                            headers={'Cache-Control': 'private, no-store'})
     active_alarm = ticket.priority == 'ENTRAPMENT' and event.action in NEW_TICKET_EVENTS
     if quiet_entrapment_acceptance(event) or (active_alarm and not _current_ticket(event, timezone.now())):
         raise Http404
     can_accept = can_accept_ticket(request.user, ticket)
+    notice = dispatch_content(event)
+    tray = {}
+    if lifecycle == 'update':
+        assigned = ticket.assigned_to
+        tray = {'lifecycle': lifecycle, 'event_id': event.pk,
+                'entrapment_acknowledged': entrapment_acknowledged(ticket),
+                'assigned_to_name': assigned.full_name if assigned and assigned.organization_id == ticket.organization_id else ''}
     return Response({
+        **tray,
+        'notification_title': notice['title'],
+        'notification_body': notice['body'],
         'status': ticket.status,
         'active_entrapment_alarm': active_alarm,
         'priority': ticket.priority,
@@ -114,6 +135,7 @@ def web_ticket(request, pk):
         'body': ticket_text(event),
         'organization_name': organization.name,
         'can_accept': can_accept,
+        'can_call': can_call_ticket(ticket),
         'accept_context': ticket_accept_context(ticket) if can_accept else None,
         'can_acknowledge_entrapment': (
             can_acknowledge_entrapment(request.user, ticket) and not entrapment_acknowledged(ticket)
