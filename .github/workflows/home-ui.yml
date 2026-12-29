@@ -1,7 +1,7 @@
 name: Home queue and duty status UI
 on:
   push:
-    branches: [main, codex/home-ticket-feed]
+    branches: [main, codex/home-ticket-feed, candidate/liftcontrol-150-r3]
     paths: ['web/**', '.github/workflows/home-ui.yml']
   pull_request:
     paths: ['web/**', '.github/workflows/home-ui.yml']
