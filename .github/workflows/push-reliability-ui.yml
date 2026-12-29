@@ -1,7 +1,7 @@
 name: Push subscription and delivery reliability
 on:
   push:
-    branches: [main, codex/push-reliability, candidate/liftcontrol-149-r3]
+    branches: [main, codex/push-reliability, candidate/liftcontrol-149-r3, candidate/liftcontrol-150-r2]
     paths: ['web/**', '.github/workflows/push-reliability-ui.yml']
   pull_request:
     paths: ['web/**', '.github/workflows/push-reliability-ui.yml']

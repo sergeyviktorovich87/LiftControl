@@ -1,7 +1,7 @@
 name: Settings responsive UI
 on:
   push:
-    branches: [main, codex/settings-staff-push]
+    branches: [main, codex/settings-staff-push, candidate/liftcontrol-150-r2]
     paths: ['web/**', '.github/workflows/settings-ui.yml']
   pull_request:
     paths: ['web/**', '.github/workflows/settings-ui.yml']
