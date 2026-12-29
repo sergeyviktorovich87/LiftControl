@@ -8,6 +8,7 @@ import TicketsList from './TicketsList';
 import Objects from './Objects';
 import {useNotificationSignal} from './notificationSignal';
 import {usePushSubscription} from './pushSubscription';
+import {reconcileTraySession} from './pwa';
 import Mechanics from './Mechanics';
 import Vacations from './Vacations';
 import Warehouse from './Warehouse';
@@ -144,6 +145,8 @@ export default function App(){
  },[countScope,countRevision,user?.notification_counts_api]);
  const [staleSections,setStaleSections]=useState([]);const staleNotice=()=>staleSections.some(key=>pollNames.includes(key))&&<p className="notice" role="status">Не удалось обновить: {staleSections.filter(key=>pollNames.includes(key)).map(key=>sectionTitles[key]).join(', ')}.</p>;const [showArchived,setShowArchived]=useState(false);const menuButton=useRef(),sidebar=useRef(),ticketIds=useRef(null),loadedScope=useRef(null),loadSerial=useRef(0),barrier=useMemo(createRefreshBarrier,[]),directoryRefresh=useMemo(createDirectoryRouteRefresh,[]);
  const applyProfile=useCallback(profile=>{
+  // Only an authenticated profile response or an explicit 401/403 reaches here.
+  void reconcileTraySession(profile);
   const scope=profileScope(profile),same=scope===loadedScope.current;
   loadedScope.current=scope;
   if(!same||!profile){
@@ -290,22 +293,22 @@ export default function App(){
  const openedTicket=useRef(null),initialPushPage=useRef(page),latestTickets=useRef(data.tickets);
  latestTickets.current=data.tickets;
  useEffect(()=>{
-   const query=new URLSearchParams(location.search),id=query.get('ticket');
+   const query=new URLSearchParams(location.search),id=query.get('ticket'),callIntent=query.get('pushCall')==='1';
    if(!/^[1-9][0-9]*$/.test(id||'')||loading||!user||String(user.organization_id)!==query.get('organization')||page!==initialPushPage.current||modal||menu)return;
-   const key=user.organization_id+':'+id;
+   const key=countScope+':'+id;
    if(openedTicket.current===key)return;
    const hash=location.hash;
    const abort=new AbortController();
-   const stillHere=()=>!abort.signal.aborted&&location.hash===hash&&new URLSearchParams(location.search).get('ticket')===id;
+   const stillHere=()=>!abort.signal.aborted&&loadedScope.current===countScope&&location.hash===hash&&new URLSearchParams(location.search).get('ticket')===id;
    const consume=()=>{
     const url=new URL(location.href);
-    url.searchParams.delete('ticket');
+    url.searchParams.delete('ticket');url.searchParams.delete('pushCall');
     history.replaceState(history.state,'',url);
     openedTicket.current=key;
    };
-   const show=ticket=>{if(stillHere()){consume();setPage('tickets');setModal({type:'tickets',item:ticket});}};
+   const show=ticket=>{if(stillHere()){consume();setPage('tickets');setModal({type:'tickets',item:ticket,callIntent});}};
    const cached=latestTickets.current.find(t=>String(t.id)===id);
-   if(cached){show(cached);return;}
+   if(cached&&!callIntent){show(cached);return;}
    let busy=false,attempts=0,timer;
    const tryOpen=async()=>{
     if(!stillHere()||busy||openedTicket.current===key)return;
@@ -323,7 +326,7 @@ export default function App(){
    window.addEventListener('online',online);
    tryOpen();
    return()=>{abort.abort();clearTimeout(timer);window.removeEventListener('online',online);};
- },[loading,user?.organization_id,page,modal,menu]);
+ },[loading,countScope,user?.organization_id,page,modal,menu]);
  useEffect(()=>{
    const url=new URL(location.href),result=url.searchParams.get('pushResult');
    if(!result)return;
@@ -341,7 +344,7 @@ export default function App(){
  const goHome=()=>{
   if(backNavigation.hasLayers()){backNavigation.back();return;}
   const url=new URL(location.href);
-  if(url.searchParams.has('ticket')){url.searchParams.delete('ticket');history.replaceState(history.state,'',url);}
+  if(url.searchParams.has('ticket')){url.searchParams.delete('ticket');url.searchParams.delete('pushCall');history.replaceState(history.state,'',url);}
   go(landing);
  };
  const pageBack=()=>{
@@ -392,6 +395,7 @@ export default function App(){
      }
    }catch{}
    await api('logout/',{method:'POST',body:{push_endpoint:sub?.endpoint||''}});
+   await reconcileTraySession(null);
    if(sub)await sub.unsubscribe().catch(()=>{});
    location.href='/login/';
  }catch(e){setError(e.message);}};
@@ -495,7 +499,7 @@ export default function App(){
    ? <LiftCard backLabel={index?'Предыдущая карточка':heading} key={modal.item.id+':'+(modal.initialTab||'overview')} initialTab={modal.initialTab} lift={data.elevators.find(row=>row.id===modal.item.id)||modal.item} data={data} user={user} onClose={()=>closeModal(modal.viewKey)} onEdit={open}
          onInspectionDateChanged={(id,date)=>{barrier.invalidate();setData(current=>({...current,elevators:current.elevators.map(row=>row.id===id?{...row,next_inspection_on:date}:row)}));}}/>
    : modal&&modal.type==='tickets'&&!PREVIEW
-     ? <TicketWorkflow key={'ticket-'+(modal.item?.id||'new')} item={modal.item} data={data} user={user}
+     ? <TicketWorkflow key={'ticket-'+(modal.item?.id||'new')} item={modal.item} data={data} user={user} callIntent={modal.callIntent}
          onClose={()=>closeModal(modal.viewKey)} onSaved={load} onDiscuss={()=>discuss('ticket',modal.item)} onOpenLift={id=>{const lift=elevator(id);if(lift)open('lift',lift);else api('elevators/'+id+'/').then(row=>open('lift',row)).catch(e=>setError(e.message));}}/>
      : modal?.type.startsWith('archive-')?<ArchiveDialog type={modal.type.slice(8)} item={modal.item} data={data} onClose={()=>closeModal(modal.viewKey)} onSaved={load}/>
      : modal&&<Editor key={modal.type+'-'+(modal.item?.id||'new')} type={modal.type} item={modal.item}

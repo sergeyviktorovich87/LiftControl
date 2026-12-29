@@ -2,7 +2,7 @@ name: Django backend tests
 
 on:
   push:
-    branches: [main]
+    branches: [main, candidate/liftcontrol-149-r3]
     paths:
       - 'backend/**'
       - 'mobile/**'
@@ -100,6 +100,29 @@ jobs:
           DB_USER: postgres
           DB_PASSWORD: ci-only-admin
         run: python manage.py test core --verbosity 1
+      - name: Require committed PostgreSQL tray acceptance race (0.13.149)
+        if: github.ref == 'refs/heads/candidate/liftcontrol-149-r3' || github.ref == 'refs/heads/main'
+        working-directory: backend
+        env:
+          DJANGO_DEBUG: "True"
+          DB_ENGINE: postgresql
+          DB_HOST: 127.0.0.1
+          DB_PORT: "5432"
+          DB_NAME: liftcontrol
+          DB_USER: postgres
+          DB_PASSWORD: ci-only-admin
+        run: |
+          set -euo pipefail
+          python -u manage.py test core.tests_tray_accept.PostgreSQLTrayAcceptRace.test_two_current_duty_mechanics_only_one_commits core.tests_ticket_tray.TicketTrayClaimRaceTests --verbosity 2 --noinput 2>&1 | tee /tmp/lc149-tray-race.log
+          # Django warnings can split a verbose test's name and its result,
+          # and merged stdout/stderr can prepend migration progress.
+          # Require all three exact names plus the runner's unqualified OK
+          # (not OK (skipped=...)) and exact test count; pipefail checks teardown.
+          for test in test_two_current_duty_mechanics_only_one_commits test_worker_claim_first_is_seen_by_acceptance test_acceptance_first_locks_unattempted_dispatch_until_state_committed; do
+            test "$(grep -Ec "(^|\.\.\.)${test} \(core\.[^)]*\.${test}\) \.\.\." /tmp/lc149-tray-race.log)" = 1
+          done
+          grep -Eq '^Ran 3 tests in [0-9.]+s$' /tmp/lc149-tray-race.log
+          grep -qx 'OK' /tmp/lc149-tray-race.log
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
