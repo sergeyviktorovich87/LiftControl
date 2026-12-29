@@ -339,15 +339,69 @@ async def verify(company,sessions,accepted_time):
                 if width<=1050:await attention.locator('.daily-condition-heading').click()
                 await attention.locator('.home-condition-row').first.click()
                 history=page.get_by_role('dialog',name='Заявки по лифту за месяц',exact=True)
-                await expect(history.get_by_text(re.compile(r'^Заявок: [0-9]+$'))).to_be_visible()
+                await expect(history.locator('.monthly-lift-count')).to_have_attribute('aria-label',re.compile(r'^Заявок: [0-9]+$')); await expect(history.locator('.monthly-lift-count strong')).to_be_visible()
                 await expect(history.get_by_text(re.compile(r'без отменённых заявок'))).to_be_visible()
                 await expect(history.locator('details > summary').first).to_be_visible()
-                await history.locator('details > summary').first.click()
+                summary=history.locator('details > summary').first; await summary.focus(); await summary.press('Enter')
                 await expect(history.locator('details[open] .badge').first).to_be_visible()
                 await history.get_by_role('button',name='Понятно',exact=True).click()
                 if width==390:
                     from urllib.parse import parse_qs, urlparse
                     monthly_pattern=re.compile(r'/api/home/attention/\d+/monthly/(?:\?.*)?$')
+                    long_title='Проверочная заявка: '+('длинная строка без сокращений ' * 14)+'конец полного заголовка'
+                    def sample_ticket(id,title,created):
+                        return {'id':id,'title':title,'status':'DONE','priority':'ENTRAPMENT' if id==222 else 'NORMAL','created_at':created,'description':'Полное описание проверки','resolution':'Контрольный результат'}
+                    seen_queries=[]
+                    async def chronology_mock(route):
+                        query=parse_qs(urlparse(route.request.url).query);seen_queries.append(query)
+                        if not query.get('before'):
+                            rows=[sample_ticket(222,long_title,'2026-12-21T00:05:00Z'),sample_ticket(221,'Вторая в тот же день','2026-12-20T15:15:00Z')];cursor=221
+                        else:
+                            assert query['before']==['221'] and query['through']==['2026-12-21']
+                            rows=[sample_ticket(220,'Неисправность: Третья в тот же день','2026-12-20T15:10:00Z'),sample_ticket(219,'Предыдущий день','2026-12-20T14:59:00Z')];cursor=None
+                        return await route.fulfill(json={'lift':{'address':'Синтетический адрес проверки','number':'Лифт №1'},'since':'2026-11-22','through':'2026-12-21','total':4,'tickets':rows,'next_before':cursor})
+                    await page.route(monthly_pattern,chronology_mock)
+                    initial_viewport=page.viewport_size
+                    try:
+                        await attention.locator('.home-condition-row').first.click()
+                        await expect(history.locator('.monthly-lift-date[datetime="2026-12-21"]')).to_have_count(1)
+                        await expect(history.locator('.monthly-lift-ticket-meta time').first).to_have_text('09:05')
+                        await expect(history.locator('.monthly-lift-ticket-title').first).to_have_text(long_title)
+                        await history.get_by_role('button',name='Ещё заявки',exact=True).click()
+                        await expect(history.locator('.monthly-lift-ticket')).to_have_count(4)
+                        await expect(history.locator('.monthly-lift-date')).to_have_count(2)
+                        await expect(history.locator('.monthly-lift-day').first.locator('details')).to_have_count(3)
+                        await expect(history.locator('.monthly-lift-date[datetime="2026-12-20"]')).to_have_count(1)
+                        third=history.locator('.monthly-lift-ticket').nth(2)
+                        await expect(third.locator('.monthly-lift-ticket-meta strong')).to_have_text('№220 · Неисправность')
+                        await expect(third.locator('.monthly-lift-original-prefix')).not_to_be_visible()
+                        await third.locator('summary').click()
+                        await expect(third.locator('.monthly-lift-original-prefix')).to_be_visible()
+                        await expect(third.locator('.monthly-lift-ticket-title')).to_have_text('Неисправность: Третья в тот же день')
+                        await third.locator('summary').click()
+                        await expect(history.locator('.monthly-lift-ticket-meta time').last).to_have_text('23:59')
+                        await expect(history.get_by_role('button',name='Ещё заявки',exact=True)).to_have_count(0)
+                        assert seen_queries==[{}, {'before':['221'],'through':['2026-12-21']}]
+                        assert await history.locator('.monthly-lift-ticket-title').first.evaluate('(e)=>getComputedStyle(e).webkitLineClamp')=='2'
+                        summary=history.locator('details > summary').first;await summary.focus();await summary.press('Space')
+                        await expect(history.locator('details[open] .monthly-lift-ticket-title')).to_have_text(long_title)
+                        await expect(history.get_by_text('Полное описание проверки',exact=True)).to_be_visible()
+                        await expect(history.get_by_text('Что сделано:',exact=False)).to_be_visible()
+                        theme_before=await page.locator('html').get_attribute('data-theme')
+                        try:
+                            for theme in ('light','dark'):
+                                await page.locator('html').evaluate('(e,t)=>e.dataset.theme=t',theme)
+                                for w,h in ((320,700),(390,844),(720,900),(1440,900)):
+                                    await page.set_viewport_size({'width':w,'height':h})
+                                    geometry=await history.evaluate('''d=>{const sc=d.querySelector('.dialog-content'),foot=d.querySelector('.monthly-lift-footer'),head=d.querySelector('header'),title=d.querySelector('details[open] .monthly-lift-ticket-title'),f0=foot.getBoundingClientRect().top,h0=head.getBoundingClientRect().top;sc.scrollTop=sc.scrollHeight;return {noOverflow:sc.scrollWidth<=sc.clientWidth+1&&d.scrollWidth<=d.clientWidth+1,visibleFooter:f0>=0&&foot.getBoundingClientRect().bottom<=innerHeight+1&&Math.abs(f0-foot.getBoundingClientRect().top)<1,fixedHead:Math.abs(h0-head.getBoundingClientRect().top)<1,titleUnclamped:getComputedStyle(title).webkitLineClamp!=='2'&&title.scrollHeight<=title.clientHeight+1}}''')
+                                    assert all(geometry.values()),geometry
+                        finally:
+                            await page.locator('html').evaluate('(e,t)=>t===null?e.removeAttribute("data-theme"):e.setAttribute("data-theme",t)',theme_before)
+                            await page.set_viewport_size(initial_viewport)
+                        back=history.get_by_role('button',name='К работе',exact=True);await back.focus();await back.press('Enter')
+                        await expect(history).to_have_count(0)
+                    finally:
+                        await page.unroute(monthly_pattern,chronology_mock)
                     visit={'initial':0,'pages':0}
                     def modal_page(through,since,ticket,title,next_before):
                         return {'lift':{'address':'Тестовый лифт','number':'Лифт №1'},'since':since,'through':through,

@@ -2,7 +2,7 @@ name: Django backend tests
 
 on:
   push:
-    branches: [main, candidate/liftcontrol-149-r3]
+    branches: [main, candidate/liftcontrol-149-r3, candidate/liftcontrol-150-r1]
     paths:
       - 'backend/**'
       - 'mobile/**'
@@ -101,7 +101,7 @@ jobs:
           DB_PASSWORD: ci-only-admin
         run: python manage.py test core --verbosity 1
       - name: Require committed PostgreSQL tray acceptance race (0.13.149)
-        if: github.ref == 'refs/heads/candidate/liftcontrol-149-r3' || github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/candidate/liftcontrol-149-r3' || github.ref == 'refs/heads/candidate/liftcontrol-150-r1' || github.ref == 'refs/heads/main'
         working-directory: backend
         env:
           DJANGO_DEBUG: "True"
