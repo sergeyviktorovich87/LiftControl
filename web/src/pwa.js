@@ -1,8 +1,10 @@
-import {bindTrayCleanup} from './notificationTray';
+import {bindTrayCleanup,createTraySessionCleanup} from './notificationTray';
 import {PREVIEW,record} from './api.js';
 let installPrompt=null;
 let started=false;
 let workerStatus='pending';
+let reconcileSession=async()=>{};
+export const reconcileTraySession=profile=>reconcileSession(profile);
 const listeners=new Set();
 const notify=()=>listeners.forEach(fn=>fn());
 export const subscribePwa=fn=>{listeners.add(fn);return()=>listeners.delete(fn);};
@@ -21,6 +23,7 @@ export function startPwa(){
   workerStatus='unsupported';record('pwa','worker','unsupported');notify();return;
  }
  bindTrayCleanup(document,window,navigator.serviceWorker,record);
+ reconcileSession=createTraySessionCleanup(navigator.serviceWorker,record);
  navigator.serviceWorker.register('/sw.js',{scope:'/',updateViaCache:'none'}).then(()=>{
   workerStatus='registered';record('pwa','worker','registered');notify();
  }).catch(()=>{workerStatus='error';record('pwa','worker','error');notify();});

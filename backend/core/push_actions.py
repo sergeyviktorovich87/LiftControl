@@ -1,4 +1,5 @@
 import json
+import re
 from datetime import datetime
 from django.utils.crypto import constant_time_compare, salted_hmac
 from rest_framework.exceptions import PermissionDenied, ValidationError
@@ -31,3 +32,13 @@ def check_push_context(user, item, context, *, accept_ticket=False):
         raise ValidationError('Откройте актуальную карточку.')
     if expected != item.updated_at:
         raise ValidationError('Карточка изменилась. Проверьте её текущий статус.')
+
+
+def can_call_ticket(ticket):
+    """Expose readiness only; never put the contact number in push actions."""
+    if ticket.priority != 'ENTRAPMENT' or ticket.status in ('DONE', 'CANCELED'):
+        return False
+    value = ticket.contact_phone.strip(' ')
+    if not re.fullmatch(r'\+?[0-9 ()-]+', value):
+        return False
+    return 7 <= sum('0' <= ch <= '9' for ch in value) <= 15

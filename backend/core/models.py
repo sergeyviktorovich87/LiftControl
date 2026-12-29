@@ -733,6 +733,9 @@ class PushSubscription(models.Model):
     endpoint = models.URLField(max_length=2048, unique=True)
     p256dh = models.CharField(max_length=255)
     auth = models.CharField(max_length=255)
+    # An acting PWA service worker explicitly opted in. DB default preserves
+    # old binary inserts after a code-only rollback.
+    ticket_lifecycle = models.BooleanField(default=False, db_default=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
 

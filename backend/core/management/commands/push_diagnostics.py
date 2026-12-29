@@ -23,4 +23,7 @@ class Command(BaseCommand):
                 result['vapid_pair_matches']=False
         for name,model in [('tickets',PushDelivery),('inbox',PlanningPushDelivery),('tasks',PersonalTaskPush)]:
             rows=model.objects.all();result['queues'][name]={'states':list(rows.values('state').annotate(count=Count('pk'))),'pending_due':rows.filter(state__in=['PENDING','PROCESSING'],next_attempt_at__lte=timezone.now()).count(),'next_attempt':str(rows.filter(state__in=['PENDING','PROCESSING']).aggregate(first=Min('next_attempt_at'))['first'])}
+        from core.ticket_tray import KINDS
+        result['ticket_tray']={'capable_subscriptions':PushSubscription.objects.filter(ticket_lifecycle=True).count(),
+                               'states':list(PushDelivery.objects.filter(kind__in=KINDS).values('state').annotate(count=Count('pk')))}
         self.stdout.write(json.dumps(result,ensure_ascii=False,indent=2))

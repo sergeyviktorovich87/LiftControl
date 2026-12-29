@@ -107,6 +107,9 @@ def add_event(ticket, user, action, before='', after='', reason=''):
         AuditEvent.objects.create(organization=ticket.organization, action='ticket.' + action, object_id=str(ticket.pk))
     else:
         audit(user, 'ticket.' + action, ticket.pk)
+    from .ticket_tray import ACTIONS as TRAY_ACTIONS, enqueue as enqueue_tray
+    if action in TRAY_ACTIONS:
+        enqueue_tray(row)
     # Only new tickets and state changes warrant delivery to their recipients.
     # Comments, corrections and photo uploads stay in the timeline without push spam.
     if action not in ('created', 'accepted', 'completed', 'reassigned', 'escalated', 'stopped', 'resumed', 'long_repair'):
@@ -120,6 +123,10 @@ def add_event(ticket, user, action, before='', after='', reason=''):
     track_dispatch(row, recipients.filter(role='MECHANIC'))
     recipients = recipients.exclude(user_id=row.actor_id)
     subscriptions = PushSubscription.objects.filter(user_id__in=recipients.values('user_id'))
+    if action in TRAY_ACTIONS:
+        # Old devices retain their existing audible lifecycle notifications.
+        # Capable PWA devices get only best-effort maintenance of prior tray items.
+        subscriptions = subscriptions.filter(ticket_lifecycle=False)
     PushDelivery.objects.bulk_create([
         PushDelivery(organization=ticket.organization, ticket=ticket,
                      subscription=sub, kind=action)

@@ -17,12 +17,13 @@ import {api,record} from './api';
 import {prepareImages} from './imageCompression';
 import {MAX_FILE_BYTES} from './uploadLimits';
 import './ticket-detail.css';
+import {ticketContactPhone} from './ticketContactPhone.mjs';
 const eventNames={repair_requested:'Передана в ремонт',type_changed:'Тип заявки изменён',created:'Заявка создана',lift_identified:'Уточнён лифт',escalated:'Тревога о застревании',entrapment_acknowledged:'Механик подтвердил застревание',accepted:'Принята в работу',completed:'Выполнена',canceled:'Отменена',reassigned:'Исполнитель изменён',duty_handover_blocked:'Требуется назначить исполнителя',stopped:'Лифт остановлен',resumed:'Ремонт продолжен',long_repair:'Длительный ремонт',corrected:'Сведения уточнены'};
 const priorityNames={NORMAL:'Ремонт',HIGH:'Высокий',LOW:'Низкий',EMERGENCY:'Аварийный',ENTRAPMENT:'Застревание'};
 const confirmedActions=new Set(['result','repair','type','cancel']);
 const openStates=new Set(['NEW','IN_PROGRESS','STOPPED','LONG_REPAIR']);
 export default function TicketWorkflow(props){return props.item?.id?<TicketDetail {...props}/>:<TicketCreate {...props}/>;}
-function TicketDetail({item,data,user,onClose,onSaved,onOpenLift,onDiscuss}){
+function TicketDetail({item,data,user,onClose,onSaved,onOpenLift,onDiscuss,callIntent=false}){
  const [ticket,setTicket]=useState(item),[history,setHistory]=useState({events:[],comments:[]}),[media,setMedia]=useState({results:[],count:0,next:null});
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[info,setInfo]=useState(''),[mediaError,setMediaError]=useState(''),[refreshError,setRefreshError]=useState(false),[mediaBusy,setMediaBusy]=useState(false),[action,setAction]=useState(null),[menu,setMenu]=useState(false),[note,setNote]=useState(''),[files,setFiles]=useState([]);
  const [values,setValues]=useState({repair:'',reason:'',stopReason:'',delayReason:'',expectedDate:'',assigned:item.assigned_to||'',assignReason:'',elevator:'',priority:item.priority||'NORMAL',typeReason:'',remaining:'',peopleReleased:false});
@@ -73,6 +74,8 @@ function TicketDetail({item,data,user,onClose,onSaved,onOpenLift,onDiscuss}){
   if(user.message_receipts_api){request('notifications/receipts/',{method:'POST',signal,body:{target:'ticket',ids:[item.id]}}).catch(()=>{});if(log.comments?.length)request('notifications/receipts/',{method:'POST',signal,body:{target:'ticket_comment',ids:log.comments.slice(-200).map(c=>c.id)}}).catch(()=>{});}
  },[request,item.id,user.message_receipts_api]);
  useEffect(()=>{mounted.current=true;const abort=new AbortController();refresh(abort.signal).catch(e=>{if(!abort.signal.aborted)setError(e.message);});loadMedia(abort.signal);const timer=setInterval(()=>{if(!document.hidden&&!working.current){refresh(abort.signal).catch(()=>{});loadMedia(abort.signal,false,true);}},10000);return()=>{mounted.current=false;abort.abort();clearInterval(timer);};},[refresh,loadMedia]);
+ const contactPhone=ticketContactPhone(ticket.contact_phone);
+ const canCall=ticket.priority==='ENTRAPMENT'&&openStates.has(ticket.status)&&!!contactPhone;
  const canComment=openStates.has(ticket.status)&&(user.can_manage||user.on_duty||ticket.can_complete);
  const canUpload=!!(user.can_manage||ticket.can_complete||(ticket.status==='NEW'&&ticket.created_by===user.id&&user.can_create_ticket));
  const permissions={markRepair:ticket.can_mark_repair,correct:ticket.can_correct,repair:ticket.priority==='ENTRAPMENT'&&openStates.has(ticket.status)&&ticket.can_change_type,type:ticket.can_change_type,result:ticket.can_complete,attachments:canUpload,stop:ticket.can_stop,delay:ticket.can_record_work??ticket.can_complete,assign:ticket.can_assign??(ticket.status==='NEW'&&(user.can_manage||user.on_duty)),cancel:ticket.can_cancel,identify:ticket.can_identify_lift};
@@ -147,7 +150,8 @@ function TicketDetail({item,data,user,onClose,onSaved,onOpenLift,onDiscuss}){
    <div className="ticket-detail-columns"><div className="ticket-detail-main">
     <section className="ticket-detail-section"><h2>{ticket.title}</h2><p className="ticket-description">{ticket.description||'Описание не указано.'}</p><small>Создана {date(ticket.created_at)} · {ticket.created_by_name||'Ранее созданная заявка'}</small>
      <MessageReceipt user={user} target="ticket" id={ticket.id} own={false}>{ticket.delivery&&<p className="ticket-delivery">{ticketDeliveryLabel(ticket.delivery.state)}{(ticket.delivery.read_at||ticket.delivery.received_at)&&' · '+date(ticket.delivery.read_at||ticket.delivery.received_at)}</p>}<DeliveryDetails target="ticket" id={ticket.id} user={user}/></MessageReceipt>
-     {(ticket.contact_name||ticket.contact_phone)&&<details className="ticket-contact"><summary>Контакт заявителя</summary><p>{ticket.contact_name} {ticket.contact_phone}</p></details>}
+     {callIntent&&<p role="status">{canCall?'Проверьте контакт заявителя. Нажмите «Позвонить», чтобы открыть набор номера.':'Телефон заявителя сейчас недоступен для этой заявки.'}</p>}
+     {(ticket.contact_name||ticket.contact_phone)&&<details className="ticket-contact" open={callIntent||undefined}><summary>Контакт заявителя</summary><p>{ticket.contact_name} {ticket.contact_phone}</p>{canCall&&<a href={'tel:'+contactPhone}>Позвонить</a>}</details>}
     </section>
     {ticket.repair&&<section className="ticket-detail-section ticket-result"><h2><CheckCircle2 size={19}/>Выполненные работы</h2><p className="ticket-description">{ticket.repair}</p><small>{history.events.find(e=>e.action==='completed')?.actor&&'Выполнил: '+history.events.find(e=>e.action==='completed').actor+' · '}{date(ticket.completed_at)}</small></section>}
     {canAccessWarehouse(user)&&user.warehouse_api===1&&<TicketStock key={ticket.id} {...{user,ticket}}/>}

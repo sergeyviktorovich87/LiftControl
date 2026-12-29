@@ -10,7 +10,7 @@ import os
 import re
 from datetime import timedelta
 from urllib.parse import urlsplit
-from .notification_content import ticket_text
+from .dispatch_content import dispatch_content
 
 from django.contrib.auth import get_user_model
 from django.db import transaction
@@ -64,6 +64,9 @@ def register_subscription(user, data):
     if expected is not None and str(expected) != str(user.pk):
         raise PermissionDenied('Учётная запись изменилась. Повторите подключение.')
     endpoint = data.get('endpoint', '')
+    # Only the new acting service worker advertises this capability. Missing/
+    # old clients explicitly reset it rather than inheriting a stale opt-in.
+    ticket_lifecycle = data.get('ticket_lifecycle') is True
     keys = data.get('keys', {})
     if not isinstance(keys, dict) or not valid_endpoint(endpoint) or not _key(keys.get('p256dh')) or not _key(keys.get('auth')):
         raise ValidationError('Неверные данные подписки браузера.')
@@ -73,18 +76,20 @@ def register_subscription(user, data):
         raise PermissionDenied('Этот браузер уже привязан к другому пользователю. Отпишитесь и войдите заново.')
     if existing:
         existing.p256dh, existing.auth = keys['p256dh'], keys['auth']
-        existing.save(update_fields=['p256dh', 'auth'])
+        existing.ticket_lifecycle = ticket_lifecycle
+        existing.save(update_fields=['p256dh', 'auth', 'ticket_lifecycle'])
         return existing
     previous = data.get('previous_endpoint', '')
     if previous != endpoint and valid_endpoint(previous):
         replaced = PushSubscription.objects.filter(user=user, endpoint=previous).first()
         if replaced:
             replaced.endpoint, replaced.p256dh, replaced.auth = endpoint, keys['p256dh'], keys['auth']
-            replaced.save(update_fields=['endpoint','p256dh','auth'])
+            replaced.ticket_lifecycle = ticket_lifecycle
+            replaced.save(update_fields=['endpoint','p256dh','auth','ticket_lifecycle'])
             return replaced
     if PushSubscription.objects.filter(user=user).count() >= 5:
         raise ValidationError('На пользователя допускается не более 5 устройств.')
-    sub,_=PushSubscription.objects.get_or_create(endpoint=endpoint,defaults={'user':user,'organization':org(user),'p256dh':keys['p256dh'],'auth':keys['auth']})
+    sub,_=PushSubscription.objects.get_or_create(endpoint=endpoint,defaults={'user':user,'organization':org(user),'p256dh':keys['p256dh'],'auth':keys['auth'],'ticket_lifecycle':ticket_lifecycle})
     if sub.user_id!=user.pk:
         raise PermissionDenied('Этот браузер привязан к другой учётной записи.')
     return sub
@@ -97,8 +102,15 @@ def unregister_subscription(user, endpoint):
 def deliver_one(item, config):
     from pywebpush import webpush, WebPushException
     from .models import PushSubscription
+    from .ticket_tray import KINDS, deliver
+    if item.kind in KINDS:
+        return deliver(item, config)
     if item.kind=='canceled':return 'DISABLED'
     sub = item.subscription
+    # An already queued legacy lifecycle announcement must not become a new
+    # visible alert after this device upgrades to tray synchronization.
+    if item.kind in ('accepted', 'completed') and PushSubscription.objects.filter(pk=sub.pk, ticket_lifecycle=True).exists():
+        return 'SUPERSEDED'
     # A former employee must not receive previously queued notifications.
     ticket = item.ticket
     if ticket.status=='CANCELED':return 'SUPERSEDED'
@@ -131,20 +143,8 @@ def deliver_one(item, config):
         return 'SUPERSEDED'
     if event is None:
         return 'SUPERSEDED'
-    titles = {
-        'created': 'Застревание: люди в кабине' if ticket.priority == 'ENTRAPMENT' else 'Новая заявка',
-        'escalated': 'Застревание: люди в кабине',
-        'accepted': 'Заявка принята',
-        'completed': 'Заявка выполнена',
-        'canceled': 'Заявка отменена',
-        'reassigned': 'Изменён исполнитель',
-        'stopped': 'Лифт остановлен',
-        'resumed': 'Ремонт продолжен',
-        'long_repair': 'Длительный ремонт',
-    }
     payload = {
-        'title': (titles.get(item.kind) or 'Изменения в заявке') + f' #{ticket.pk}',
-        'body': ticket_text(event),
+        **dispatch_content(event),
         'url': f'/?organization={item.organization_id}&ticket={ticket.pk}#tickets',
         'organization_id':item.organization_id, 'ticket_id':ticket.pk,
         'organization_name':ticket.organization.name,'recipient_id':sub.user_id,

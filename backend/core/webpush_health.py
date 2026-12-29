@@ -26,7 +26,7 @@ class ReceiptThrottle(AnonRateThrottle):
         # A shared office/mobile NAT must not throttle different devices' receipts.
         try:
             kind,pk,sub,user=signing.loads(request.data.get('token',''),salt=SALT,max_age=86400)
-            if kind not in ('ticket','task','inbox') or any(type(value) is not int for value in (pk,sub,user)):raise ValueError()
+            if kind not in ('ticket','tray','task','inbox') or any(type(value) is not int for value in (pk,sub,user)):raise ValueError()
             return self.cache_format % {'scope':self.scope,'ident':f'{kind}:{pk}:{sub}'}
         except (ValueError,TypeError,KeyError,signing.BadSignature):
             return super().get_cache_key(request,view)
@@ -38,13 +38,24 @@ class ReceiptThrottle(AnonRateThrottle):
 def received(request):
     try:
         kind,pk,sub,user=signing.loads(request.data.get('token',''),salt=SALT,max_age=86400)
-        model={'ticket':PushDelivery,'inbox':PlanningPushDelivery,'task':PersonalTaskPush}[kind]
+        model={'ticket':PushDelivery,'tray':PushDelivery,'inbox':PlanningPushDelivery,'task':PersonalTaskPush}[kind]
     except (ValueError,TypeError,KeyError,signing.BadSignature):
         raise ValidationError('Недействительное подтверждение push.')
     row=get_object_or_404(model.objects.select_related('subscription__user'),pk=pk,subscription_id=sub,subscription__user_id=user)
-    company=row.organization_id if kind=='ticket' else row.event.task.organization_id if kind=='task' else row.notification.organization_id
+    company=row.organization_id if kind in ('ticket','tray') else row.event.task.organization_id if kind=='task' else row.notification.organization_id
     if not row.subscription.user.is_active or not memberships(row.subscription.user).filter(organization_id=company).exists():
         raise PermissionDenied('Доступ к организации прекращён.')
+    from .ticket_tray import KINDS as TRAY_KINDS
+    if kind in ('ticket','tray') and (kind == 'tray') != (row.kind in TRAY_KINDS):
+        raise ValidationError('Недействительный тип подтверждения push.')
+    if kind == 'tray':
+        # A handled control operation may have found no OS notice. It is not
+        # a validated display or acknowledgement of the original alarm.
+        from .notification_preferences import ticket_recipients
+        if row.ticket.organization_id != company or not ticket_recipients(row.ticket, TRAY_KINDS[row.kind]).filter(user_id=user).exists():
+            raise PermissionDenied('Доступ к организации прекращён.')
+        model.objects.filter(pk=pk).update(state='SYNCED',next_attempt_at=timezone.now()+timedelta(days=3650))
+        return Response({'ok':True})
     model.objects.filter(pk=pk).update(state='DISPLAYED',next_attempt_at=timezone.now()+timedelta(days=3650))
     if kind=='inbox':
         NotificationInbox.objects.filter(pk=row.notification_id, delivered_at__isnull=True).update(delivered_at=timezone.now())
@@ -61,9 +72,11 @@ def queue_status(user,company):
     inbox=PlanningPushDelivery.objects.filter(notification__organization=company,subscription__user=user,notification__created_at__gte=since)
     counts={}
     tasks=PersonalTaskPush.objects.filter(event__task__organization=company,subscription__user=user,created_at__gte=since)
-    for query in (tickets,inbox,tasks):
+    from .ticket_tray import KINDS as TRAY_KINDS
+    tray = tickets.filter(kind__in=TRAY_KINDS)
+    for query in (tickets.exclude(kind__in=TRAY_KINDS),inbox,tasks):
         for row in query.values('state').annotate(count=Count('pk')):counts[row['state']]=counts.get(row['state'],0)+row['count']
-    return {'devices':PushSubscription.objects.filter(user=user).count(),'last_24h':counts,'accepted_note':'SENT — принято push-провайдером; DISPLAYED — браузер подтвердил showNotification.'}
+    return {'devices':PushSubscription.objects.filter(user=user).count(),'last_24h':counts,'tray_last_24h':{row['state']:row['count'] for row in tray.values('state').annotate(count=Count('pk'))},'accepted_note':'SENT — принято push-провайдером; DISPLAYED — браузер подтвердил showNotification.'}
 
 @api_view(['GET'])
 @permission_classes([MemberAccess])
