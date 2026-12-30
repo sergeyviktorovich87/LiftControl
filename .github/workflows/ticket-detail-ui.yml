@@ -1,7 +1,7 @@
 name: Ticket workspace and fixed PWA scale UI
 on:
   push:
-    branches: [main, codex/ticket-workspace]
+    branches: [main, codex/ticket-workspace, candidate/liftcontrol-151-combined]
     paths: ['web/**', '.github/workflows/ticket-detail-ui.yml']
   pull_request:
     paths: ['web/**', '.github/workflows/ticket-detail-ui.yml']

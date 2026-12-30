@@ -1,5 +1,7 @@
 import {canAccessWarehouse} from './workspaceAccess.mjs';
 import {ticketDeliveryLabel} from './ticketDeliveryLabel.mjs';
+import {ticketDetailCopy} from './ticketDetailCopy.mjs';
+import {pinnedRepairMechanic,repairAssigneeDefault,repairAssignmentBody} from './repairAssignee.mjs';
 import {shareSnapshot} from './refreshSnapshots.mjs';
 import {backNavigation} from './useBackLayer';
 import React,{useCallback,useEffect,useRef,useState} from 'react';
@@ -81,13 +83,10 @@ function TicketDetail({item,data,user,onClose,onSaved,onOpenLift,onDiscuss,callI
  const permissions={markRepair:ticket.can_mark_repair,correct:ticket.can_correct,repair:ticket.priority==='ENTRAPMENT'&&openStates.has(ticket.status)&&ticket.can_change_type,type:ticket.can_change_type,result:ticket.can_complete,attachments:canUpload,stop:ticket.can_stop,delay:ticket.can_record_work??ticket.can_complete,assign:ticket.can_assign??(ticket.status==='NEW'&&(user.can_manage||user.on_duty)),cancel:ticket.can_cancel,identify:ticket.can_identify_lift};
  useEffect(()=>{if(action&&confirmedActions.has(action)&&values.confirmationStamp!==ticket.updated_at){setAction(null);setValues(old=>({...old,peopleReleased:false,falseAlarm:false,repair:'',remaining:'',reason:'',typeReason:''}));setFiles([]);uploads.current.clear();setError('Заявка изменилась. Откройте актуальную карточку и подтвердите действие заново.');}else if(action&&!permissions[action])setAction(null);},[ticket,action,values.confirmationStamp]);
  const eligible=data.technicians.filter(t=>t.active&&t.can_receive_tasks!==false);
- const liftIds=[ticket.elevator,ticket.second_elevator,...(ticket.extra_elevators||[])].filter(Boolean);
- const liftAssignees=liftIds.map(id=>data.elevators.find(lift=>lift.id===id)?.assigned_technician);
- const [firstAssignee]=liftAssignees;
- const pinned=eligible.find(t=>t.id===firstAssignee&&liftAssignees.every(id=>id===firstAssignee));
+ const pinned=pinnedRepairMechanic(ticket,data.elevators,eligible);
  const close=()=>{if(!working.current)onClose();};
  const openAction=kind=>{if(working.current||!permissions[kind])return;setMenu(false);setError('');if(confirmedActions.has(kind))set('confirmationStamp',ticket.updated_at);if(kind==='cancel')set('falseAlarm',false);if(kind==='markRepair'||kind==='repair'){
-  setValues(old=>({...old,repairAssignee:ticket.assigned_to?'':pinned?.id||'',markRepairReason:'',remaining:'',peopleReleased:false}));
+  setValues(old=>({...old,repairAssignee:repairAssigneeDefault(ticket,pinned,user,permissions.assign),markRepairReason:'',remaining:'',peopleReleased:false}));
  }if(kind==='correct'){const correction=correctionForm(ticket,data);setValues(old=>({...old,correction,correctionInitial:correction,correctionReason:'',correctionStamp:ticket.updated_at,peopleReleased:false}));}if(kind==='result')setValues(old=>({...old,peopleReleased:false}));if(kind==='type')setValues(old=>({...old,priority:ticket.priority,typeReason:'',remaining:'',peopleReleased:false}));setAction(kind);};
  const reloadCard=async()=>{
   try{await refresh();if(mediaPending.current)await mediaPending.current;await loadMedia();await onSaved();setRefreshError(false);}
@@ -122,7 +121,7 @@ function TicketDetail({item,data,user,onClose,onSaved,onOpenLift,onDiscuss,callI
  const saveAction=()=>run(async()=>{
   const path=`tickets/${ticket.id}/`;
   if(action==='result'){await uploadFiles('RESULT');await request(path+'complete/',{method:'POST',body:{work_description:values.repair.trim(),expected_updated_at:values.confirmationStamp,...(ticket.priority==='ENTRAPMENT'?{people_released:values.peopleReleased}:{})}});set('repair','');return 'Работы сохранены, заявка выполнена.';}
-  const repairAssignment=permissions.assign&&values.repairAssignee?{assigned_to:Number(values.repairAssignee)}:{};
+  const repairAssignment=repairAssignmentBody(permissions.assign,values.repairAssignee);
   if(action==='markRepair'){await request(path+'mark-repair/',{method:'POST',body:{reason:values.markRepairReason.trim(),...repairAssignment}});return 'Заявка передана в ремонт.';}
   if(action==='correct'){await request(path+'correct/',{method:'POST',body:{...correctionBody(values),reason:values.correctionReason.trim(),expected_updated_at:values.correctionStamp}});return 'Исправления сохранены в истории заявки.';}
   if(action==='attachments'){await uploadFiles('OTHER');return 'Вложения сохранены.';}
@@ -138,6 +137,7 @@ function TicketDetail({item,data,user,onClose,onSaved,onOpenLift,onDiscuss,callI
  const assignee=ticket.technician_name||data.technicians.find(t=>t.id===ticket.assigned_to)?.full_name;
  const released=history.events.filter(e=>e.action==='type_changed'&&e.before==='ENTRAPMENT'&&e.after!=='ENTRAPMENT').sort((a,b)=>+new Date(b.created_at)-+new Date(a.created_at))[0];
  const secondary=<>{permissions.correct&&<button disabled={busy} onClick={()=>openAction('correct')}>Исправить заявку</button>}{permissions.type&&<button disabled={busy} onClick={()=>openAction('type')}>Изменить тип заявки</button>}{permissions.stop&&<button disabled={busy} onClick={()=>openAction('stop')}><TriangleAlert size={16}/>Лифт остановлен</button>}{permissions.delay&&<button disabled={busy} onClick={()=>openAction('delay')}><Clock size={16}/>Длительный ремонт</button>}{ticket.can_resume&&permissions.result&&<button disabled={busy} onClick={()=>openAction('result')}>Добавить результат</button>}</>;
+ const detailCopy=ticketDetailCopy(ticket);
  const footer=<footer className="ticket-detail-mobile-bar">{primary&&<button className="primary" disabled={busy} onClick={primary[1]}>{primary[0]}</button>}<button aria-label="Ещё действия" aria-expanded={menu} onClick={()=>setMenu(v=>!v)}><MoreHorizontal size={20}/>Ещё</button></footer>;
  return <>
  <div className="ticket-detail-page"><Dialog wide backIconOnly footer={footer} title={'Заявка #'+ticket.id} beforeClose={()=>!working.current} onClose={close}>
@@ -148,7 +148,7 @@ function TicketDetail({item,data,user,onClose,onSaved,onOpenLift,onDiscuss,callI
    {ticket.priority!=='ENTRAPMENT'&&released&&<p className="ticket-release-note"><CheckCircle2 size={18}/><span><b>Люди освобождены</b><small>Тип изменён на «{priorityNames[ticket.priority]||ticket.priority}» · {date(released.created_at)}</small></span></p>}
    {refreshError?<p className="ticket-detail-notice" role="status">{info?'Сохранено, не удалось обновить карточку':'Не удалось обновить карточку'} <button onClick={retryCard} disabled={busy}>Повторить загрузку карточки</button></p>:info&&<p className="ticket-detail-notice" role="status">{info}</p>}{error&&!action&&<p role="alert" className="error">{error}</p>}
    <div className="ticket-detail-columns"><div className="ticket-detail-main">
-    <section className="ticket-detail-section"><h2>{ticket.title}</h2><p className="ticket-description">{ticket.description||'Описание не указано.'}</p><small>Создана {date(ticket.created_at)} · {ticket.created_by_name||'Ранее созданная заявка'}</small>
+    <section className="ticket-detail-section"><h2>{detailCopy.heading}</h2><p className="ticket-description">{detailCopy.description}</p><small>Создана {date(ticket.created_at)} · {ticket.created_by_name||'Ранее созданная заявка'}</small>
      <MessageReceipt user={user} target="ticket" id={ticket.id} own={false}>{ticket.delivery&&<p className="ticket-delivery">{ticketDeliveryLabel(ticket.delivery.state)}{(ticket.delivery.read_at||ticket.delivery.received_at)&&' · '+date(ticket.delivery.read_at||ticket.delivery.received_at)}</p>}<DeliveryDetails target="ticket" id={ticket.id} user={user}/></MessageReceipt>
      {callIntent&&<p role="status">{canCall?'Проверьте контакт заявителя. Нажмите «Позвонить», чтобы открыть набор номера.':'Телефон заявителя сейчас недоступен для этой заявки.'}</p>}
      {(ticket.contact_name||ticket.contact_phone)&&<details className="ticket-contact" open={callIntent||undefined}><summary>Контакт заявителя</summary><p>{ticket.contact_name} {ticket.contact_phone}</p>{canCall&&<a href={'tel:'+contactPhone}>Позвонить</a>}</details>}

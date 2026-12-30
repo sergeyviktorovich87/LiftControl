@@ -19,10 +19,10 @@ export default function TicketAction({action,onClose,busy,error,values,set,files
   <fieldset disabled={busy}>
    {isRepair&&(
     canSelectRepairAssignee
-      ? <Field label="Исполнитель"><select value={values.repairAssignee} onChange={e=>set('repairAssignee',e.target.value)}>
+      ? <><Field label="Исполнитель"><select value={values.repairAssignee} onChange={e=>set('repairAssignee',e.target.value)}>
           <option value="">{ticket.assigned_to?(ticket.technician_name?'Оставить: '+ticket.technician_name:'Оставить текущего исполнителя'):'Без назначения'}</option>
           {eligible.map(person=><option key={person.id} value={person.id}>{person.full_name}{person.id===pinned?.id?' · закреплённый механик':''}</option>)}
-        </select></Field>
+        </select></Field>{ticket.assigned_to&&<p className="muted">Заявку завершает выбранный исполнитель. Можно оставить текущего механика.</p>}</>
       : <p className="ticket-action-assignee">Исполнитель <b>{ticket.technician_name||'не назначен'}</b></p>
    )}
    {action==='markRepair'&&<Field label="Причина ремонта"><textarea required minLength={5} maxLength={1000} rows={3} value={values.markRepairReason||''} onChange={e=>set('markRepairReason',e.target.value)} placeholder="Например: требуется замена привода дверей"/></Field>}

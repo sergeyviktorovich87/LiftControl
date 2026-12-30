@@ -12,7 +12,13 @@ const origin=process.env.TICKET_ORIGIN||'http://127.0.0.1:5173';
   const admin=role==='ADMIN',worker=role==='ASSIGNEE',duty=role==='DUTY';let lostUpload=false,videoFailure=false,videoRequests=0,videoGate=null,releaseVideo=null,ticketDenied=false;
   const profile={id:1,name:'Владимир',role:admin?'ADMIN':'MECHANIC',organization:'Эверест',organization_id:1,organizations:[],timezone:'Asia/Chita',csrf:'fixture',can_create_ticket:admin||duty,can_manage:admin,can_manage_access:admin,on_duty:duty,technician:admin?null:1,notification_counts_api:1};
   let ticket={id:248,building:1,elevator:duty?null:10,address:'50 лет Октября, 265/2',elevator_factory_number:duty?'':'AM-2041',elevator_label:duty?'Лифт не уточнён':'AM-2041',title:'Не закрываются двери кабины',description:'Двери открываются повторно после команды закрытия. Лифт не уезжает с первого этажа.',status:admin||duty?'NEW':'IN_PROGRESS',priority:duty?'ENTRAPMENT':'NORMAL',created_by:9,created_by_name:'Диспетчер',created_at:'2026-11-27T00:12:00Z',accepted_at:worker?'2026-11-27T00:18:00Z':null,assigned_to:1,technician_name:'Владимир Шатравка',photos:[],repair:'',delivery:{state:'read',read_at:'2026-11-27T00:18:00Z'},entrapment_acknowledged:false};
-  const flags=()=>({...ticket,can_change_type:(admin||worker||duty)&&['NEW','IN_PROGRESS','STOPPED','LONG_REPAIR'].includes(ticket.status),can_accept:duty&&ticket.status==='NEW',can_acknowledge_entrapment:duty&&ticket.status==='NEW',can_complete:admin&&['NEW','IN_PROGRESS','STOPPED','LONG_REPAIR'].includes(ticket.status)||(worker||duty)&&['IN_PROGRESS','STOPPED','LONG_REPAIR'].includes(ticket.status),can_stop:(worker||duty)&&!!ticket.elevator&&ticket.status==='IN_PROGRESS',can_resume:(worker||duty)&&['STOPPED','LONG_REPAIR'].includes(ticket.status),can_assign:(admin||duty)&&ticket.status==='NEW',can_cancel:admin||duty&&ticket.status!=='DONE',can_identify_lift:(admin||duty)&&!ticket.elevator&&['NEW','IN_PROGRESS'].includes(ticket.status)});
+  // Exercise the real card with duplicate, distinct, blank and truncated urgent copy.
+  let expectedHeading=ticket.title,expectedDescription=ticket.description;
+  if(worker){ticket.description='Проверить синтетическую кабину';ticket.title='Неисправность:  Проверить  синтетическую кабину';expectedHeading='Неисправность';expectedDescription=ticket.description;}
+  if(admin){ticket.title='Неисправность: Ошибка eA';ticket.description='Ошибка EA';expectedHeading=ticket.title;expectedDescription=ticket.description;}
+  if(role==='READER'){ticket.title='Проверить синтетический привод';ticket.description='  ';expectedHeading=ticket.title;expectedDescription='Описание не указано.';}
+  if(duty){const first='Синтетическое срочное обращение: '+ 'наблюдение '.repeat(24);ticket.description=first+'\nПолный текст обращения сохранён.';ticket.title='Застревание: '+first.slice(0,170);expectedHeading='Застревание';expectedDescription=ticket.description;}
+  const flags=()=>({...ticket,can_change_type:(admin||worker||duty)&&['NEW','IN_PROGRESS','STOPPED','LONG_REPAIR'].includes(ticket.status),can_accept:duty&&ticket.status==='NEW',can_acknowledge_entrapment:duty&&ticket.status==='NEW',can_complete:admin&&['NEW','IN_PROGRESS','STOPPED','LONG_REPAIR'].includes(ticket.status)||(worker||duty)&&['IN_PROGRESS','STOPPED','LONG_REPAIR'].includes(ticket.status),can_stop:(worker||duty)&&!!ticket.elevator&&ticket.status==='IN_PROGRESS',can_resume:(worker||duty)&&['STOPPED','LONG_REPAIR'].includes(ticket.status),can_assign:(admin||duty)&&['NEW','IN_PROGRESS','STOPPED','LONG_REPAIR'].includes(ticket.status),can_mark_repair:(admin||duty)&&!!ticket.elevator&&ticket.priority!=='ENTRAPMENT'&&['NEW','IN_PROGRESS'].includes(ticket.status)&&!ticket.in_repair,can_cancel:admin||duty&&ticket.status!=='DONE',can_identify_lift:(admin||duty)&&!ticket.elevator&&['NEW','IN_PROGRESS'].includes(ticket.status)});
   const log={events:[{id:1,action:'created',actor:'Диспетчер',created_at:'2026-11-27T00:12:00Z'},{id:2,action:'accepted',actor:'Владимир Шатравка',created_at:'2026-11-27T00:18:00Z'},{id:3,action:'commented',actor:'Владимир Шатравка',created_at:'2026-11-27T00:27:00Z'}],comments:[{id:8,author:'Владимир Шатравка',author_id:2,body:'На месте. Проверяю привод дверей.',kind:'COMMENT',created_at:'2026-11-27T00:27:00Z'}]};
   let media=[{id:'one',name:'Двери кабины',content_type:'image/png',url:'/fixture.png',preview_url:'/fixture.png'},{id:'two',name:'Привод дверей',content_type:'image/png',url:'/fixture.png',preview_url:'/fixture.png'}];
   if(worker)media.push({id:'video',name:'Видео заявки',content_type:'video/mp4',url:'/api/media/video/download/?organization=1',preview_url:'/fixture.png'},{id:'webm',name:'Видео без миниатюры',content_type:'video/webm',url:'/api/media/webm/download/?organization=1',preview_url:null});
@@ -21,8 +27,8 @@ const origin=process.env.TICKET_ORIGIN||'http://127.0.0.1:5173';
    if(path==='me/')value=profile;
    else if(path==='notifications/counts/')value={unread:0,sections:{}};
    else if(path==='buildings/')value=[{id:1,address:ticket.address,name:'Дом'}];
-   else if(path==='elevators/')value=[{id:10,building:1,active:true,factory_number:'AM-2041',entrance:'2'},{id:20,building:2,active:true,factory_number:'OTHER'}];
-   else if(path==='technicians/')value=[{id:1,full_name:'Владимир Шатравка',active:true,can_receive_tasks:true},{id:2,full_name:'Иван Кантемиров',active:true,can_receive_tasks:true}];
+   else if(path==='elevators/')value=[{id:10,building:1,active:true,factory_number:'AM-2041',entrance:'2',assigned_technician:2},{id:20,building:2,active:true,factory_number:'OTHER'}];
+   else if(path==='technicians/')value=[{id:1,full_name:'Владимир Шатравка',active:true,can_receive_tasks:true},{id:2,full_name:'Иван Кантемиров',active:true,can_receive_tasks:true},{id:3,full_name:'Тестовый механик 3',active:true,can_receive_tasks:true}];
    else if(path==='tickets/')value=[flags()];
    else if(path==='tickets/248/'){
     if(ticketDenied){await route.fulfill({status:403,contentType:'application/json',body:JSON.stringify({detail:'Access revoked'})});return;}
@@ -45,6 +51,8 @@ const origin=process.env.TICKET_ORIGIN||'http://127.0.0.1:5173';
    else if(path==='media/uploads/'){
     const id=body.match(/name="upload_id"\r\n\r\n([^\r]+)/)?.[1];assert(id);uploads.push(id);if(!lostUpload){lostUpload=true;media.push({id:'result',name:'Результат ремонта',content_type:'image/png',url:'/fixture.png'});await route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({detail:'Ответ загрузки потерян'})});return;}value={asset:media.at(-1),replayed:true};
    }else if(path==='tickets/248/complete/'){ticket.status='DONE';ticket.repair=body.work_description;ticket.completed_at=new Date().toISOString();value=flags();}
+   else if(path==='tickets/248/mark-repair/'){if(Object.hasOwn(body,'assigned_to'))ticket.assigned_to=body.assigned_to;ticket.in_repair=true;ticket.technician_name=ticket.assigned_to===2?'Тестовый механик 2':'Тестовый дежурный';value=flags();}
+   else if(path==='tickets/248/transfer-to-repair/'){assert.equal(body.people_released,true);assert.equal(body.expected_updated_at,ticket.updated_at);if(Object.hasOwn(body,'assigned_to'))ticket.assigned_to=body.assigned_to;ticket.priority='NORMAL';ticket.status='NEW';ticket.in_repair=true;value=flags();}
    else if(path==='tickets/248/change-type/'){assert(body.people_released===true);assert.equal(body.priority,'NORMAL');ticket.priority=body.priority;log.events.push({id:10,action:'type_changed',before:'ENTRAPMENT',after:'NORMAL',reason:body.reason,actor:'Владимир',created_at:new Date().toISOString()});value=flags();}
    else if(path==='tickets/248/stop/'){ticket.status='STOPPED';ticket.stopped_at=new Date().toISOString();ticket.stop_reason=body.reason;value=flags();}
    else if(path==='tickets/248/resume/'){ticket.status='IN_PROGRESS';value=flags();}
@@ -61,7 +69,10 @@ const origin=process.env.TICKET_ORIGIN||'http://127.0.0.1:5173';
   await topbar.waitFor();
   assert.equal(await page.locator('meta[name="theme-color"]').getAttribute('content'),'#111820');
   const openTicket=()=>page.locator('.tickets-history-list .home-ticket').click();
-  await openTicket();const dialog=page.getByRole('dialog',{name:'Заявка #248',exact:true});await dialog.getByRole('heading',{name:ticket.title,exact:true}).waitFor();
+  await openTicket();const dialog=page.getByRole('dialog',{name:'Заявка #248',exact:true});await dialog.locator('.ticket-detail-main > .ticket-detail-section').first().waitFor();
+  const faultSection=dialog.locator('.ticket-detail-main > .ticket-detail-section').first();
+  assert.equal(await faultSection.locator('h2').textContent(),expectedHeading,'Fault heading should not repeat description');
+  assert.equal(await faultSection.locator('.ticket-description').textContent(),expectedDescription,'Full description should remain intact');
   await dialog.locator('.ticket-assignee img').waitFor();
   assert(await topbar.isVisible(),'The desktop header remains above the ticket workspace');
   assert.equal(await page.locator('.shell > main').isVisible(),false);
@@ -69,6 +80,9 @@ const origin=process.env.TICKET_ORIGIN||'http://127.0.0.1:5173';
   for(const width of [1440,720,390,320]){
    await page.setViewportSize({width,height:915});
    await headerBack.waitFor();
+   assert.equal(await faultSection.locator('h2').textContent(),expectedHeading);
+   assert.equal(await faultSection.locator('.ticket-description').textContent(),expectedDescription);
+   assert(await faultSection.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Fault text stays within '+width);
    assert.equal(await headerBack.getAttribute('aria-label'),'Назад','Icon-only Back retains accessible name');
    assert.equal(await headerBack.getAttribute('title'),'Назад');
    assert.equal((await headerBack.innerText()).trim(),'','No visible Back label');
@@ -188,6 +202,39 @@ const origin=process.env.TICKET_ORIGIN||'http://127.0.0.1:5173';
    await dialog.getByRole('button',{name:'Уточнить лифт',exact:true}).click();let action=page.getByRole('dialog',{name:'Уточнить лифт',exact:true});await action.getByLabel('Лифт в доме заявки',{exact:true}).selectOption('10');assert.equal(await action.getByLabel('Лифт в доме заявки',{exact:true}).locator('option[value="20"]').count(),0);await action.getByRole('button',{name:'Сохранить лифт',exact:true}).click();await action.waitFor({state:'hidden'});
    await dialog.getByRole('button',{name:'Ещё действия',exact:true}).click();await dialog.getByRole('button',{name:'Лифт остановлен',exact:true}).click();action=page.getByRole('dialog',{name:'Лифт остановлен',exact:true});await action.getByLabel('Причина остановки',{exact:true}).fill('Неисправен привод дверей');await action.getByRole('button',{name:'Сохранить остановку',exact:true}).click();await action.waitFor({state:'hidden'});assert.equal(ticket.status,'STOPPED');await dialog.getByRole('button',{name:'Продолжить ремонт',exact:true}).click();await dialog.getByRole('button',{name:'Добавить результат',exact:true}).waitFor();
    await dialog.getByRole('button',{name:'Ещё действия',exact:true}).click();await dialog.getByRole('button',{name:'Длительный ремонт',exact:true}).click();action=page.getByRole('dialog',{name:'Длительный ремонт',exact:true});await action.getByLabel('Причина длительного ремонта',{exact:true}).fill('Ожидание привода дверей');await action.getByLabel('Ожидаемая дата (необязательно)',{exact:true}).fill('2026-12-04');await action.getByRole('button',{name:'Сохранить длительный ремонт',exact:true}).click();await action.waitFor({state:'hidden'});assert.equal(ticket.status,'LONG_REPAIR');
+   // Synthetic duty repair fixtures: visible prefill only, explicit keep and
+   // alternate selection must survive; confirm no automatic mutation.
+   const resetRepair=async(priority,width)=>{
+    Object.assign(ticket,{priority,status:priority==='ENTRAPMENT'?'NEW':'IN_PROGRESS',assigned_to:1,technician_name:'Тестовый дежурный',elevator:10,elevator_label:'AM-2041',elevator_factory_number:'AM-2041',in_repair:false,updated_at:'2026-11-27T00:31:00Z'});
+    await page.setViewportSize({width,height:915});await page.reload({waitUntil:'domcontentloaded'});await topbar.waitFor();await openTicket();
+    await dialog.locator('.ticket-detail-main > .ticket-detail-section').first().waitFor();
+   };
+   for(const [width,selection] of [[390,''],[720,'2'],[1440,'3']]){
+    await resetRepair('NORMAL',width);
+    const before=writes.filter(w=>w.path.endsWith('/mark-repair/')).length;
+    await dialog.getByRole('region',{name:'Действия на месте'}).getByRole('button',{name:'Передать в ремонт',exact:true}).click();
+    const repair=page.getByRole('dialog',{name:'Передать в ремонт',exact:true});
+    const picker=repair.getByLabel('Исполнитель',{exact:true});
+    assert.equal(await picker.inputValue(),'2','Duty repair preselects uniquely pinned mechanic');
+    assert.equal(writes.filter(w=>w.path.endsWith('/mark-repair/')).length,before,'Opening the form does not send');
+    await picker.selectOption(selection);await repair.getByLabel('Причина ремонта',{exact:true}).fill('Синтетический ремонт');
+    await repair.getByRole('button',{name:'Передать в ремонт',exact:true}).click();await repair.waitFor({state:'hidden'});
+    const posted=writes.filter(w=>w.path.endsWith('/mark-repair/')).at(-1).body;
+    assert.deepEqual(posted,selection?{reason:'Синтетический ремонт',assigned_to:Number(selection)}:{reason:'Синтетический ремонт'});
+    assert.equal(ticket.assigned_to,selection?Number(selection):1);
+   }
+   await resetRepair('ENTRAPMENT',390);
+   const beforeTransfer=writes.filter(w=>w.path.endsWith('/transfer-to-repair/')).length;
+   await dialog.getByRole('region',{name:'Действия на месте'}).getByRole('button',{name:'Перевести в ремонт',exact:true}).click();
+   const transfer=page.getByRole('dialog',{name:'Перевести в ремонт',exact:true});
+   assert.equal(await transfer.getByLabel('Исполнитель',{exact:true}).inputValue(),'2');
+   const submit=transfer.getByRole('button',{name:'Перевести в ремонт',exact:true});
+   assert(await submit.isDisabled(),'Emergency release still explicitly required');
+   assert.equal(writes.filter(w=>w.path.endsWith('/transfer-to-repair/')).length,beforeTransfer);
+   await transfer.getByLabel('Люди освобождены из кабины',{exact:true}).check();
+   await submit.click();await transfer.waitFor({state:'hidden'});
+   assert.equal(ticket.assigned_to,2);assert.equal(ticket.priority,'NORMAL');
+   assert.deepEqual(writes.filter(w=>w.path.endsWith('/transfer-to-repair/')).at(-1).body,{description:'',people_released:true,assigned_to:2,expected_updated_at:'2026-11-27T00:31:00Z'});
   }else{assert.equal(await dialog.getByRole('button',{name:'Добавить результат',exact:true}).count(),0);assert.equal(await dialog.getByLabel('Добавить комментарий',{exact:true}).count(),0);assert.equal(await dialog.getByRole('button',{name:'Добавить фото',exact:true}).count(),0);}
   assert.deepEqual(errors,[],role+' runtime errors');console.log('PASS ticket detail '+role+': timeline, permissions, action forms, 320–2560, installed PWA fixed scale');await context.close();
  }
